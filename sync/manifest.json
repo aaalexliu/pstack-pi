@@ -1658,8 +1658,13 @@
       "source": "skills/principle-laziness-protocol/SKILL.md",
       "destination": "skills/principle-laziness-protocol/SKILL.md",
       "expectedBlob": "016c3c7c8dfffd995c1a02135a62248e6625879b",
-      "reason": "Let the model load this principle by itself: drop `disable-model-invocation: true`.",
+      "reason": "Count drift from the tool that owns state as cost, so the smallest diff goes through that tool's update path. Let the model load this principle by itself: drop `disable-model-invocation: true`.",
       "transforms": [
+        {
+          "find": "- **Minimize the diff.** Make the smallest change that solves the problem. Fewer lines beat \"elegant\" boilerplate.",
+          "replace": "- **Minimize the diff.** Choose the smallest change that leaves the system correct and maintainable. When a tool owns state, change its source and use its update path so later updates preserve the result. Count drift and recovery work as complexity, not just lines of code.",
+          "count": 1
+        },
         {
           "find": "disable-model-invocation: true\n",
           "replace": "",
@@ -1728,11 +1733,11 @@
       "source": "skills/principle-never-block-on-the-human/SKILL.md",
       "destination": "skills/principle-never-block-on-the-human/SKILL.md",
       "expectedBlob": "4f59bdc69f79d536b30b0014a563ed3be05b8b62",
-      "reason": "Name every call that is costly to undo, not only irreversible actions, as one that still needs the human. Let the model load this principle by itself: drop `disable-model-invocation: true`.",
+      "reason": "Name every call that is costly to undo, not only irreversible actions, as one that still needs the human, and leave access grants to the human. Let the model load this principle by itself: drop `disable-model-invocation: true`.",
       "transforms": [
         {
           "find": "- Irreversible actions (force-push, delete production data, send external messages) still require confirmation.",
-          "replace": "- Calls that are costly to undo still need the human: force-push, deleting data, outside messages, a data model or public API, a migration, money.",
+          "replace": "- Calls that are costly to undo still need the human: force-push, deleting data, outside messages, a data model or public API, a migration, money.\n- Access is the human's to grant. When a permission or login blocks the requested path, name the grant or login you need and keep doing other work. Switch routes only if the new one keeps the same outcome.",
           "count": 1
         },
         {
