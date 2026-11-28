@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { findHint, grepHint, registerSearchGuard, searchGuardReason } from '../../extensions/pstack/search-guard.ts';
+import { findHint, grepHint, osascriptHint, registerSearchGuard, searchGuardReason } from '../../extensions/pstack/search-guard.ts';
 
 const home = '/Users/someone';
 const repo = '/Users/someone/dev/app';
@@ -117,6 +117,30 @@ test('a cd in a child shell does not move later commands in the parent', () => {
   ]) assert.equal(reason(command), undefined, command);
 });
 
+test('blocks osascript in any form', () => {
+  for (const command of [
+    `osascript -e 'tell application "Finder" to delete POSIX file "/Applications/App.app"'`,
+    `osascript -e 'quit app "App"'`,
+    `osascript -e 'tell application "System Events" to keystroke "v" using command down'`,
+    'osascript -l JavaScript -e "Application(\'Finder\').home()"',
+    'osascript ~/scripts/quit.scpt',
+    '/usr/bin/osascript -e "beep"',
+    'sleep 1 && osascript -e "beep"',
+    'bash -c "osascript -e beep"',
+    'echo $(osascript -e "path to desktop")',
+    'osascript <<EOF\ntell application "Finder" to activate\nEOF',
+  ]) assert.equal(reason(command), osascriptHint, command);
+});
+
+test('allows commands that only mention osascript', () => {
+  for (const command of [
+    'echo "osascript -e beep"',
+    'rg -n osascript src',
+    'mv /Applications/App.app ~/.Trash/',
+    'pkill -x App',
+  ]) assert.equal(reason(command), undefined, command);
+});
+
 test('the tool_call hook blocks only bash calls that trip the guard', async () => {
   /** @type {Map<string, (event: any, ctx: any) => any>} */
   const handlers = new Map();
@@ -128,6 +152,7 @@ test('the tool_call hook blocks only bash calls that trip the guard', async () =
   const call = (toolName, input) => onToolCall({ type: 'tool_call', toolCallId: 'call', toolName, input }, ctx);
   assert.deepEqual(await call('bash', { command: 'grep -rn foo .' }), { block: true, reason: grepHint });
   assert.deepEqual(await call('bash', { command: 'find / -name foo' }), { block: true, reason: findHint });
+  assert.deepEqual(await call('bash', { command: `osascript -e 'quit app "App"'` }), { block: true, reason: osascriptHint });
   assert.equal(await call('bash', { command: 'rg -n foo' }), undefined);
   assert.equal(await call('read', { path: 'grep -r' }), undefined);
 });
