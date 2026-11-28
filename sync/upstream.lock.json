@@ -1007,10 +1007,10 @@
       "source": "skills/principle-laziness-protocol/SKILL.md",
       "blob": "016c3c7c8dfffd995c1a02135a62248e6625879b",
       "mode": "100644",
-      "adaptationSha256": "3feecba5b82e656b5747dde7fd562015f00d750317505cec47dd932e1a0098bc",
+      "adaptationSha256": "44fb24060ac76835c82702fdcc094206c68aa5da359433af0efaf024f8174f9a",
       "output": {
         "destination": "skills/principle-laziness-protocol/SKILL.md",
-        "sha256": "44ec0cc302105cff3da36e1d192aba697a5dffd6c42ec3bf37df447b8a960960",
+        "sha256": "408ee8e0f9a1dc631538b7435c98e2da2391311e28b0ea1a680ed67cb5b0f784",
         "mode": "100644"
       }
     },
@@ -1062,10 +1062,10 @@
       "source": "skills/principle-never-block-on-the-human/SKILL.md",
       "blob": "4f59bdc69f79d536b30b0014a563ed3be05b8b62",
       "mode": "100644",
-      "adaptationSha256": "bd56ac3909325239bc8fc5335b61a0f69994572113cb81772044d19a4d2d1d61",
+      "adaptationSha256": "2bf196a9693becee4fb0e0a2c4dff29a66d4c0ce7e8b0d2e5db8154fb0c22367",
       "output": {
         "destination": "skills/principle-never-block-on-the-human/SKILL.md",
-        "sha256": "1ed962a0e85ab2c73da205b01eaf835e902231c726c52689efaa17adab53998e",
+        "sha256": "a4eac0d0ec8c427690113cf3386d3e548c09d1d908e103594752b78c98692bf8",
         "mode": "100644"
       }
     },

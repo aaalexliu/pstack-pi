@@ -526,7 +526,17 @@
       "reversible proceeds": "Reversible actions (write code, edit notes, split tasks) should proceed without blocking."
     },
     "pi": {
-      "costly calls": "Calls that are costly to undo still need the human: force-push, deleting data, outside messages, a data model or public API, a migration, money."
+      "costly calls": "Calls that are costly to undo still need the human: force-push, deleting data, outside messages, a data model or public API, a migration, money.",
+      "access grants": "Access is the human's to grant. When a permission or login blocks the requested path, name the grant or login you need and keep doing other work. Switch routes only if the new one keeps the same outcome."
+    }
+  },
+  "skills/principle-laziness-protocol/SKILL.md": {
+    "upstream": {
+      "consolidate decisions": "Put it behind one source of truth and pass the result as a simple flag."
+    },
+    "pi": {
+      "owner update path": "When a tool owns state, change its source and use its update path so later updates preserve the result.",
+      "drift is complexity": "Count drift and recovery work as complexity, not just lines of code."
     }
   },
   "skills/poteto-mode/worker.md": {

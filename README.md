@@ -259,7 +259,7 @@ Its `pstack` tree is `71d8e1d1d718e2149dc43b2535618064f29cba6b`.
 It copies 36 files, transforms 69, and explicitly omits 446. No file uses `replace`.
 Transforms change only reviewed commands, frontmatter, paths, runtime sections, or proof steps, leaving all other source bytes intact.
 Each transformation requires its locked source blob and exact match count.
-Even execution-ownership changes use targeted transforms rather than rewritten copies. The Investigation playbook stays a narrow transform. Each of the 24 principle skills drops only its `disable-model-invocation: true` line, so the model can load it by itself. `principle-never-block-on-the-human` also changes one line to name every call that is costly to undo.
+Even execution-ownership changes use targeted transforms rather than rewritten copies. The Investigation playbook stays a narrow transform. Each of the 24 principle skills drops only its `disable-model-invocation: true` line, so the model can load it by itself. `principle-laziness-protocol` also counts drift from the tool that owns state as cost. `principle-never-block-on-the-human` also names every call that is costly to undo, and leaves access grants to the human.
 
 Pi-owned files live in `additions/`, apart from the 551 upstream paths, and ship as written. `SYNCING.md` describes how `npm run check:content` checks them.
 
