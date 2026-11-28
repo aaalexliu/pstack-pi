@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 
 export const grepHint = 'Blocked: `grep -r` without `--exclude-dir` walks node_modules and other dependency folders. Use `rg PATTERN [PATH]`, which skips .gitignore matches (add `-uu` to search them), or `git grep` from the repo root. To keep grep, add `--exclude-dir=node_modules`. This is a routine redirect, not a papercut.';
 export const findHint = 'Blocked: `find` from `~` or `/` walks the whole home folder or disk. Start from the folder you mean, add `-maxdepth 3` or less, or use `rg --files PATH | rg NAME`. To locate a program, ask `command -v`, `brew --prefix`, or the tool itself. This is a routine redirect, not a papercut.';
+export const osascriptHint = 'Blocked: `osascript` sends Apple Events, so macOS asks the user to let this terminal control another app (Automation) or the whole Mac (Accessibility), and the command hangs until they answer. Use a plain command instead: trash with `mv PATH ~/.Trash/`, open with `open PATH` or `open -a App`, quit with `pkill -x Name` or `kill PID`, read settings with `defaults read`, and drive a window with `agent-desktop`. If no plain command can do it, ask the user before you script an app. This is a routine redirect, not a papercut.';
 
 const maxFindDepth = 3;
 
@@ -339,6 +340,7 @@ export function searchGuardReason(command: string, cwd: string, home: string = h
       }
       if ((name === 'grep' || name === 'egrep' || name === 'fgrep' || name === 'ggrep') && grepIsUnboundedRecursive(args)) return grepHint;
       if ((name === 'find' || name === 'gfind') && findIsHomeWide(args, current, home)) return findHint;
+      if (name === 'osascript') return osascriptHint;
     }
     return undefined;
   };
