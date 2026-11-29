@@ -9,7 +9,7 @@ The runner keeps process only where a stopped or absent model cannot act for its
 1. **Start or resume the lead** on any event since its last start.
 2. **Ask you** when the lead stopped with nothing handed in and the ticket is not assigned to you: assign you, then comment.
 
-Around those two moves the runner makes 24 kinds of write and process start, across Linear, tmux and the disk. The [mechanism ledger](#mechanism-ledger) lists each one, the PR that added it, and how often it has fired.
+Around those two moves the runner makes 25 kinds of write and process start, across Linear, tmux and the disk. The [mechanism ledger](#mechanism-ledger) lists each one, the PR that added it, and how often it has fired.
 
 Linear is an event log. An event is anything in Linear on the ticket or its sub-issues: a comment, a state, delegate, assignee, label, title or description change. Only events by someone other than `runnerUser` count, and not those of integrations such as GitHub or Slack. Leads post with the runner's token, so the runner's own moves and its leads' never wake anyone.
 
@@ -213,7 +213,7 @@ The first label that names a repo in the config picks the repo. With no such lab
 
 ## Mechanism ledger
 
-Every mechanism in `runner.ts` and `routines.ts`: 24 writes and processes, 27 facts, 18 config fields, 9 other inputs and 15 timers. [ledger.test.ts](ledger.test.ts) fails when the ledger misses a config field, a state file, a Linear mutation or a tmux command the code has, or names a config field or function the code no longer has. It cannot check the timers, the "Paid for by" column or the "Fired" column; a person fills those in.
+Every mechanism in `runner.ts` and `routines.ts`: 25 writes and processes, 27 facts, 18 config fields, 9 other inputs and 15 timers. [ledger.test.ts](ledger.test.ts) fails when the ledger misses a config field, a state file, a Linear mutation or a tmux command the code has, or names a config field or function the code no longer has. It cannot check the timers, the "Paid for by" column or the "Fired" column; a person fills those in.
 
 The last column counts fires on the one live host from 2026-11-14 to 2026-11-17 10:00 EST. It has three sources:
 
@@ -246,6 +246,7 @@ The runner does not log a Linear write, a webhook delivery or a pass, so those r
 | Process: the investigator, `pi -p` with `stall.md` | `investigate` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105) | 0 |
 | Process: `/bin/sh -c` for `linearTokenCommand` (each Linear call), `ghTokenCommand` (each start) and `webhookSecretCommand` (once) | `gql`, `envScript`, `main` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61), [#74](https://github.com/aaalexliu/pstack-pi/pull/74), [#110](https://github.com/aaalexliu/pstack-pi/pull/110): tokens never land on disk | Log does not show it |
 | Process: `git fetch`, `git worktree prune`, `git worktree add` | `makeWorktree`, `worktree` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61), [#68](https://github.com/aaalexliu/pstack-pi/pull/68) | 12 worktrees |
+| Process: `git fetch origin main` and `git checkout --detach origin/main` in the runner's own checkout, then exit for launchd when runner code changed | `deploy`, `redeploy` | [ALE-406](https://linear.app/aaalexliu/issue/ALE-406), [#160](https://github.com/aaalexliu/pstack-pi/pull/160): the checkout sat 8 commits behind main, so two merged reviewer fixes never ran | New, no history |
 | Process: `memory_pressure -Q` | `freeMemory` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). None found | Each pass. It blocked 0 starts in the log |
 | Process: an HTTP server on `127.0.0.1:<webhookPort>` | `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) | Started once, 2026-11-17 09:56 EST. Deliveries: log does not show it |
 | File: the ticket's worktree folder and branch `job/<key>-<slug>` | `makeWorktree`, `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | 12 |
@@ -330,7 +331,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | Mechanism | Where | Paid for by | Fired |
 | --- | --- | --- | --- |
 | Poll every `pollSeconds`, with no webhook | `main` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Ran until 2026-11-17 09:56 EST. Passes: log does not show it |
-| Routine check every `pollSeconds` | `main`, `createDueRoutines` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) | Runs; 0 routines to file |
+| Routine check, then the checkout update, every `pollSeconds` | `main`, `createDueRoutines`, `redeploy` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70), [#160](https://github.com/aaalexliu/pstack-pi/pull/160) | Runs; 0 routines to file. Checkout update: new, no history |
 | Heartbeat every 30 s, with a webhook | `main`, `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) | Since 2026-11-17 09:56 EST. Log does not show it |
 | Backup poll every 10 minutes, with a webhook | `main`, `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110). None found | Every 10 minutes for 10 minutes; 0 "missed:" lines |
 | Quiet limit while idle: `stallMinutes` | `checkStall`, `heartbeat` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105): a lead sat idle for 21 hours | 1 nudge |
@@ -361,7 +362,7 @@ The runner reads `~/.config/job-runner/config.json`, or the file named by `JOB_R
 | `repos` | Linear label name to `{path, base}`. `path` is a local clone with an `origin` remote |
 | `models` | `lead` and `review`, each a `pi --model` value. The lead passes `review` to its reviewer. Pick `review` from a different model family than `lead`, such as OpenAI against Anthropic, so the reviewer does not share its author's blind spots |
 | `thinking` | The lead's `pi --thinking` level. Default `high` |
-| `pollSeconds` | Seconds between polls with no webhook, and between routine checks. Default 30 |
+| `pollSeconds` | Seconds between polls with no webhook, and between routine checks and checkout updates. Default 30 |
 | `webhookSecretCommand` | Optional. A shell command that prints the Linear webhook signing secret, such as `security find-generic-password -s linear-runner-webhook -w`. Without it the runner polls every `pollSeconds` |
 | `webhookPort` | The port on 127.0.0.1 the webhook listens on, at `/linear`. Default 8787 |
 | `maxLeads` | Leads that run at once. Default 2 |
@@ -384,6 +385,14 @@ node runner/runner.ts --once
 ```
 
 `--dry-run` prints each ticket's next move and writes nothing. `--once` runs one full poll, with no webhook server, and exits; leads keep running in tmux. For a daemon, copy [launchd.example.plist](launchd.example.plist) to `~/Library/LaunchAgents/local.job-runner.plist`, fill in the placeholders, and `launchctl bootstrap gui/$(id -u)` it. Its `PATH` must reach `node` 24 or later, `pi`, `gh`, `git`, `curl` and `tmux`, and `gh` must be logged in to the account that pushes. Run the runner from a pstack-pi checkout: it loads `subagent-done.ts` and the prompts from there.
+
+## How the checkout gets updated
+
+The daemon updates the checkout it runs from, which is `~/dev/pstack-pi-runner` on alex-m1, by itself. Every `pollSeconds`, between passes, it runs `git fetch origin main`. When HEAD is behind `origin/main`, it runs `git checkout --detach origin/main` and logs `Moved the runner checkout ...`. So the next lead and the next `review.ts` round run a merged `runner/` change within one poll, with no manual step. A running lead keeps its system prompt, and it reads any prompt or script it opens after the move at the new commit.
+
+- When the move changes the runner's own code (`runner/*.ts`, tests aside), the runner waits for queued passes, exits, and launchd (`KeepAlive`) starts it on the new code. Leads keep running in tmux.
+- A checkout on a branch never moves. A checkout with local edits, staged or not, doesn't move either, and the runner logs the edits as an error every poll until they go. To deploy again, commit or drop the edits, or check the checkout out detached.
+- `--once` and `--dry-run` never move the checkout. Installing the Pi package (`pi update`) is a separate step.
 
 ## Set up the webhook
 

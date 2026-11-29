@@ -1615,7 +1615,7 @@ test('deploy moves a detached runner checkout to origin/main, says whether the r
     writeFileSync(path.join(checkout, 'runner/runner.ts'), 'hand patch\n');
     if (stage) git(checkout, 'add', 'runner/runner.ts');
     commit('runner/prompts/lead.md');
-    assert.equal(await deploy(checkout), false);
+    await assert.rejects(deploy(checkout), /has local edits/);
     assert.equal(head(), code, `a checkout with ${stage ? 'staged' : 'unstaged'} edits stays put`);
     assert.equal(readFileSync(path.join(checkout, 'runner/runner.ts'), 'utf8'), 'hand patch\n');
     git(checkout, 'reset', '-q', '--hard');

@@ -495,12 +495,10 @@ async function makeWorktree(repo: Repo, w: Work) {
 }
 
 const CHECKOUT = fileURLToPath(new URL('..', import.meta.url));
-/** The origin/main commit the runner last said it could not move to, so it says so once per merge. */
-let heldBack = '';
 
 /**
  * Moves the checkout the runner runs from to `origin/main`, so the next lead and `review.ts` round run merged runner
- * changes. A checkout on a branch or with local edits is someone's work, so it stays put, and the runner says so once.
+ * changes. A checkout on a branch or with local edits is someone's work, so it stays put; edits fail the move, so each poll logs them.
  * Returns whether the move changed the runner's own code, which this process loaded when it started.
  */
 export async function deploy(dir = CHECKOUT): Promise<boolean> {
@@ -509,11 +507,7 @@ export async function deploy(dir = CHECKOUT): Promise<boolean> {
   const [from, to] = [await must('git', ['rev-parse', 'HEAD'], dir), await must('git', ['rev-parse', 'origin/main'], dir)];
   if (from === to) return false;
   const edits = await must('git', ['status', '--porcelain', '--untracked-files=no'], dir);
-  if (edits) {
-    if (heldBack !== to) console.error(`The runner checkout ${dir} has local edits, so it stays at ${from.slice(0, 7)}, not origin/main ${to.slice(0, 7)}:\n${edits}`);
-    heldBack = to;
-    return false;
-  }
+  if (edits) throw new Error(`The runner checkout ${dir} has local edits, so it stays at ${from.slice(0, 7)}, not origin/main ${to.slice(0, 7)}:\n${edits}`);
   await must('git', ['checkout', '--quiet', '--detach', to], dir);
   console.log(`Moved the runner checkout ${dir} from ${from.slice(0, 7)} to origin/main ${to.slice(0, 7)}`);
   return (await run('git', ['diff', '--quiet', from, to, '--', 'runner/*.ts', ':!runner/*.test.ts'], dir)).code !== 0;
