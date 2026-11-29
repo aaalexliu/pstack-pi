@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { findHint, grepHint, osascriptHint, registerSearchGuard, searchGuardReason } from '../../extensions/pstack/search-guard.ts';
 
@@ -139,6 +143,51 @@ test('allows commands that only mention osascript', () => {
     'mv /Applications/App.app ~/.Trash/',
     'pkill -x App',
   ]) assert.equal(reason(command), undefined, command);
+});
+
+test('blocks git stash only in a repo with a linked worktree', (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'stash-guard-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  /** @param {string} dir @param {string[]} args */
+  const git = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { stdio: 'ignore' });
+  /** @param {string} command @param {string} dir */
+  const check = (command, dir) => searchGuardReason(command, dir, root);
+  /** @param {string} command @param {string} dir */
+  const assertBlocked = (command, dir) => {
+    const reason = check(command, dir) ?? '';
+    for (const alternative of [/^Blocked:/u, /git commit/u, /git worktree add/u, /git diff/u, /git apply/u]) assert.match(reason, alternative, `${command} in ${dir}`);
+  };
+  const main = join(root, 'main');
+  const linked = join(root, 'linked');
+  const plain = join(root, 'plain');
+  for (const dir of [main, plain]) {
+    git(root, 'init', '-q', dir);
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'init');
+  }
+  const writes = ['git stash', 'git stash -u', 'git stash push -m fix', 'git stash save fix', 'git stash pop', 'git stash apply stash@{0}', 'git stash drop', 'git stash clear', 'git stash branch tmp'];
+  const reads = ['git stash list', 'git stash show -p', 'git stash create'];
+
+  for (const command of [...writes, ...reads]) assert.equal(check(command, main), undefined, command);
+
+  git(main, 'worktree', 'add', '-q', linked);
+  for (const dir of [main, linked]) {
+    for (const command of writes) assertBlocked(command, dir);
+    for (const command of reads) assert.equal(check(command, dir), undefined, `${command} in ${dir}`);
+  }
+  for (const command of [
+    `git -C ${main} stash pop`,
+    'git -C ~/main stash pop',
+    'git -C $HOME/linked stash',
+    `cd ${linked} && git stash`,
+    'cd ~/linked && git stash drop',
+    `git -c core.pager=cat --no-pager -C ${linked} stash push`,
+    `bash -c "cd ${main} && git stash pop"`,
+  ]) assertBlocked(command, plain);
+  for (const command of writes) assert.equal(check(command, plain), undefined, command);
+  assert.equal(check('git -C ~/plain stash', main), undefined);
+  assert.equal(check(`cd ${plain} && git stash`, main), undefined);
+  assert.equal(check("git -C '~/main' stash", plain), undefined, 'a quoted ~ names a folder called ~');
+  assert.equal(check('git stash', root), undefined, 'outside any repo');
 });
 
 test('the tool_call hook blocks only bash calls that trip the guard', async () => {
