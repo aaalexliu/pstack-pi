@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { format } from 'node:util';
 import { createHmac } from 'node:crypto';
-import { commands, main, nextMove, put, readState, renderStatus, serve, signed, startBlock, type Config, type Ticket } from './runner.ts';
+import { commands, deploy, main, nextMove, put, readState, renderStatus, serve, signed, startBlock, type Config, type Ticket } from './runner.ts';
 import { ticket as ticketCommand } from './ticket.ts';
 
 type FakeComment = { id: string; body: string; url?: string; createdAt: string; user: { name: string } | null; botActor?: { name: string } | null; parentId?: string; reactions?: { emoji: string; user: { name: string } }[] };
@@ -1575,4 +1575,57 @@ test('the heartbeat finds live leads from tagged tmux sessions, after a restart 
     await srv.heartbeat();
     assert.match(readFileSync(file, 'utf8'), /ALE-1/, 'a webhook pass about another ticket does not drop it');
   } finally { await srv.close(); }
+});
+
+test('deploy moves a detached runner checkout to origin/main, says whether the runner code changed, and leaves a branch alone', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'job-runner-deploy-'));
+  const [origin, dev, checkout] = ['origin.git', 'dev', 'checkout'].map((name) => path.join(root, name));
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
+  execFileSync('git', ['clone', '-q', origin, dev], { stdio: 'ignore' });
+  const commit = (file: string) => {
+    mkdirSync(path.dirname(path.join(dev, file)), { recursive: true });
+    writeFileSync(path.join(dev, file), `${file} ${Math.random()}\n`);
+    git(dev, 'add', '-A');
+    git(dev, '-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', file);
+    git(dev, 'push', '-q', 'origin', 'main');
+    return git(dev, 'rev-parse', 'HEAD');
+  };
+  const first = commit('runner/runner.ts');
+  execFileSync('git', ['clone', '-q', origin, checkout], { stdio: 'ignore' });
+  git(checkout, 'checkout', '-q', '--detach', first);
+  const head = () => git(checkout, 'rev-parse', 'HEAD');
+
+  assert.equal(await deploy(checkout), false, 'nothing merged');
+  assert.equal(head(), first);
+
+  const prompt = commit('runner/prompts/lead.md');
+  assert.equal(await deploy(checkout), false, 'a prompt change needs no runner restart');
+  assert.equal(head(), prompt);
+
+  const test = commit('runner/runner.test.ts');
+  assert.equal(await deploy(checkout), false, 'neither does a test change');
+  assert.equal(head(), test);
+
+  const code = commit('runner/ticket.ts');
+  assert.equal(await deploy(checkout), true, 'a runner code change needs a restart');
+  assert.equal(head(), code);
+
+  // Edits that do not touch the merged files: git alone would carry them forward onto the new commit.
+  for (const stage of [false, true]) {
+    writeFileSync(path.join(checkout, 'runner/runner.ts'), 'hand patch\n');
+    if (stage) git(checkout, 'add', 'runner/runner.ts');
+    commit('runner/prompts/lead.md');
+    assert.equal(await deploy(checkout), false);
+    assert.equal(head(), code, `a checkout with ${stage ? 'staged' : 'unstaged'} edits stays put`);
+    assert.equal(readFileSync(path.join(checkout, 'runner/runner.ts'), 'utf8'), 'hand patch\n');
+    git(checkout, 'reset', '-q', '--hard');
+  }
+  const after = commit('runner/prompts/lead.md');
+  assert.equal(await deploy(checkout), false);
+  assert.equal(head(), after, 'a clean checkout moves again');
+
+  git(checkout, 'checkout', '-q', '-b', 'mine');
+  commit('runner/review.ts');
+  assert.equal(await deploy(checkout), false);
+  assert.equal(head(), after, 'a checkout on a branch stays put');
 });

@@ -494,6 +494,11 @@ async function makeWorktree(repo: Repo, w: Work) {
   mkdirSync(path.join(w.dir, '.runner'), { recursive: true });
 }
 
+/** Nothing moves the checkout the runner runs from yet, so merged runner changes never reach leads and reviewers. */
+export async function deploy(_dir?: string): Promise<boolean> {
+  return false;
+}
+
 /** Edits the ticket's one status comment, or posts it if Linear has none yet. */
 async function status(ctx: Ctx, w: Work, state: string) {
   const body = renderStatus(w, sessionId(w), ctx.config.host, state);
