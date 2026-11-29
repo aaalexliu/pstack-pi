@@ -1,12 +1,12 @@
 ---
 name: poteto-lite
-description: "poteto-mode's working method inside one session: a playbook per task, principles read in full, proof on the real surface. Leaves out swarms, panels, merge gates and prose rules. Use for /skill:poteto-lite."
+description: "poteto-mode's working method at lower cost: a playbook per task, principles read in full, proof on the real surface, and a lead that may fan out to a few parallel subagents. Leaves out the swarm skill, panels, merge gates and prose rules. Use for /skill:poteto-lite."
 disable-model-invocation: true
 ---
 
 # Poteto lite
 
-Work this task the way poteto-mode does, but in this one session. The parts of poteto-mode that fan work out to many agents, gate a merge, or restyle prose are left out on purpose. They cost quota and time, and the user's own instructions already say how to ship and how to write. Where a playbook and the user's instructions disagree, the user's instructions win.
+Work this task the way poteto-mode does, at lower cost. You stay the lead and may fan out to a few parallel subagents. The parts of poteto-mode that run panels or large swarms, gate a merge, or restyle prose are left out on purpose. They cost quota and time, and the user's own instructions already say how to ship and how to write. Where a playbook and the user's instructions disagree, the user's instructions win.
 
 Paths below are relative to this file.
 
@@ -24,14 +24,23 @@ Paths below are relative to this file.
 - **Say no when no is the answer.** Asked whether to do something, or shown an approach, give your real judgment.
 - **Keep a log on long or unattended work** with the `show-me-your-work` skill.
 
+## Subagents
+
+A lead may fan out. Keep a small or tightly coupled change in this session, and a simple question or a focused diagnosis too, because a subagent for those costs more than it saves. When the work splits into pieces that share no files, such as separate investigations, disjoint modules or competing experiments, run the pieces as parallel subagents.
+
+- Run at most four at once. If the work needs more, or a second batch, say what it would spend and ask first.
+- Use `poteto-agent` with the playbook's role for a subagent that writes, and `general-purpose` for read-only work, each with `wait: true`. The first line of every kickoff is `Read <path> before anything else.`, with `<path>` the absolute path of `../../../skills/poteto-mode/worker.md`. The user's rules reach a subagent no other way.
+- Give each one an exact scope, acceptance checks, and its own worktree or scratch path. A branch alone does not keep two writers apart in one checkout.
+- You own their work. Review each diff and write the summary yourself.
+
 ## Where a playbook says something else
 
 The playbooks were written for full poteto-mode. When a step says one of these, do the right-hand side.
 
 | A playbook step says | Do this here |
 | --- | --- |
-| Delegate the investigation, the implementation or the mechanical edits to a subagent, or use `poteto-agent` | Do it in this session. Start one subagent only for bulk that would flood the context, such as a long log or a wide search, or to wait on CI. |
-| `arena`, `swarm`, `interrogate`, a fan-out, the throughput checkpoint, a "mandatory" panel | Skip it. If a panel or a fan-out looks worth its cost, say what it would spend and ask first. |
+| Delegate the investigation, the implementation or the mechanical edits to a subagent | Follow it when the piece is independent, under the Subagents section above. Do a small or coupled piece yourself. |
+| `arena`, `swarm`, `interrogate`, a "mandatory" panel | Skip it. These send one brief to many agents or models. If one looks worth its cost, say what it would spend and ask first. |
 | A reasoning level above `high` | Use at most `high`. |
 | `unslop`, `technical-writing` | Skip them. The user's writing rules apply. |
 | A second review or sign-off before handing back, such as a cross-vendor check or an independent verifier for each PR | One fresh review per PR or fix commit, sized to the change. |

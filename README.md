@@ -271,7 +271,7 @@ Pi-owned files live in `additions/`, apart from the 551 upstream paths, and ship
 | `additions/skills/deeper/SKILL.md` | Turns a task into a deeper prompt. It predates upstream `sharpen`, which the manifest omits in its favor. |
 | `additions/skills/show-me/` | Adapts the MIT-licensed `show-me` skill from [humanlayer/skills](https://github.com/humanlayer/skills) with bug views and set nodes. Ships the license notice in `references/humanlayer-license.md`. |
 | `additions/skills/intake/SKILL.md` | Tells any session that files a ticket for an agent to check the ask against the project's decisions in a fresh session, write Goal, Reference and Not doing, then delegate it. The [job runner](runner/README.md) leads read those headings. |
-| `additions/skills/poteto-lite/SKILL.md` | Runs poteto-mode's playbooks and principles inside one session. It leaves out swarms, panels, merge gates and prose rules, for a user whose own instructions cover those. Call it with `/skill:poteto-lite`. |
+| `additions/skills/poteto-lite/SKILL.md` | Runs poteto-mode's playbooks and principles at lower cost. The lead may fan out to four parallel subagents. It leaves out the swarm skill, panels, merge gates and prose rules, for a user whose own instructions cover those. Call it with `/skill:poteto-lite`. |
 | `additions/skills/list-writing/SKILL.md` | Turns the checklist in [Agent text at scale](https://fsdatalab.github.io/blog/agent-text-at-scale/) into rules for lists and breakdowns. |
 
 Cursor distribution metadata, guides, branding assets, Cloud Automations, unbundled playbooks, and unsupported scripts remain omitted.
