@@ -347,10 +347,12 @@ function hasLinkedWorktrees(dir: string, gitOptions: string[] = []): boolean {
   return result.stdout.split('\n').filter((line) => line.startsWith('worktree ')).length > 1;
 }
 
-// `gh pr merge`, or a `gh api` call that merges or queues a merge through REST or GraphQL.
+// `gh pr merge`, or a `gh api` call that merges or queues a merge through REST or GraphQL. `-R`/`--repo` may sit before
+// or between the subcommands, so the check reads only the words that are not options or their values.
 function ghMerges(args: Word[]): boolean {
-  if (args[0]?.text === 'pr') return args[1]?.text === 'merge';
-  return args[0]?.text === 'api' && args.some((arg) => /\/pulls\/[^/\s]+\/merge\b|mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest/u.test(arg.text));
+  const words = args.filter((arg, index) => !arg.text.startsWith('-') && !['-R', '--repo'].includes(args[index - 1]?.text ?? '')).map((arg) => arg.text);
+  if (words[0] === 'pr') return words[1] === 'merge';
+  return words[0] === 'api' && args.some((arg) => /\/pulls\/[^/\s]+\/merge\b|mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest/u.test(arg.text));
 }
 
 export function searchGuardReason(command: string, cwd: string, home: string = homedir(), env: NodeJS.ProcessEnv = process.env): string | undefined {
