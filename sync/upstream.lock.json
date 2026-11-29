@@ -542,10 +542,10 @@
       "source": "skills/poteto-mode/SKILL.md",
       "blob": "057af2d980ae336d8a64910b7ca95946e2c1bbdf",
       "mode": "100644",
-      "adaptationSha256": "d223e717c7ae8c7f1dc0f40eb7cc9c723e218f12438c8e76455db74eb9c3fead",
+      "adaptationSha256": "c68b9214cde9fa7332e2432457a831fa1ee2310023d8bd4fe0b14e8a30dab5a1",
       "output": {
         "destination": "skills/poteto-mode/SKILL.md",
-        "sha256": "796732068a19ca0ad6859747fa50b5a107bebe3b41e1bcdd4e12bc99a36dc3be",
+        "sha256": "978c12167b8f7919a30cf56855df7c07b7ab35b2db1e8fb6ffa6d8f0c4f06e81",
         "mode": "100644"
       }
     },
@@ -636,10 +636,10 @@
       "source": "skills/poteto-mode/playbooks/investigation.md",
       "blob": "854d56f69388e24d0d9262cb6b545e1484873ca1",
       "mode": "100644",
-      "adaptationSha256": "1f6aacbb011366cf81421ac31cdd15d11303347195b93f9ae12188b1b4e29176",
+      "adaptationSha256": "3ee58513f1fe00e67701a9db883aa7b04d846678eab2630c7ecddf537af14ab1",
       "output": {
         "destination": "skills/poteto-mode/playbooks/investigation.md",
-        "sha256": "e55cff31f05ccdde5412b635013de2bafddc3efd27780e19992161a73af8d44f",
+        "sha256": "234bfd4c2537cb75e775f6e4d2ba6e9f3725008dd915cef3e25cc9b984ce522a",
         "mode": "100644"
       }
     },
@@ -658,10 +658,10 @@
       "source": "skills/poteto-mode/playbooks/opening-a-pr.md",
       "blob": "e7367ed4cc37c48caafcc1b20d1a66146e22976c",
       "mode": "100644",
-      "adaptationSha256": "41d7abd0ca1f78bfbebcbfe9948f1aa3bc0c74bdd1e18b610394d083788bdd45",
+      "adaptationSha256": "c04ffca51dfd05abad07d3365426bd8448f41658583c27a4daf7409cb28419d0",
       "output": {
         "destination": "skills/poteto-mode/playbooks/opening-a-pr.md",
-        "sha256": "811ba7447667fdffd2a12c467d3f90b5c4032dd5b1ea54c0d261524969b00149",
+        "sha256": "cd796f91d6950c8e4e79f213c802b5f2a8d6e2a30e84177673d0e335a332d6b8",
         "mode": "100644"
       }
     },

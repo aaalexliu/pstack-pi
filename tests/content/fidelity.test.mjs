@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { parseManifest } from '../../scripts/sync-upstream.mjs';
 
@@ -111,6 +111,17 @@ test('small reference repairs leave every other upstream byte intact', async () 
     const entry = manifest.files.find((file) => file.kind !== 'omit' && file.destination === destination);
     assert.ok(entry?.kind === 'transform');
     assert.deepEqual(entry.transforms, [{ find: before, replace: after, count: 1 }]);
+  }
+});
+
+// Alex cut these from poteto-mode on 2026-11-28 (ALE-385); his own rules replace them.
+test('poteto-mode routes to no merge gate, prose skill, or ../ path', async () => {
+  const files = ['SKILL.md', 'worker.md', ...(await readdir(new URL('../../skills/poteto-mode/playbooks/', import.meta.url))).map((name) => `playbooks/${name}`)];
+  for (const file of files) {
+    const text = await read(`skills/poteto-mode/${file}`);
+    for (const cut of [/babysit/iu, /\*\*Shipping\*\*|Local Shipping gates/u, /unslop/iu, /technical-writing/iu, /\.\.\//u]) {
+      assert.doesNotMatch(text, cut, `${file} still has ${cut}`);
+    }
   }
 });
 
