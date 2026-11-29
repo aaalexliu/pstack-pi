@@ -10,7 +10,8 @@ export const stashHint = 'Blocked: this repo has linked worktrees, and all of th
 
 const maxFindDepth = 3;
 
-type Word = { text: string; quoted: boolean };
+// `quotedStart` means a quote or backslash opens the word, so the shell leaves a leading `~` alone.
+type Word = { text: string; quoted: boolean; quotedStart: boolean };
 // A child runs in its own shell: a subshell, substitution, pipeline member, or background job. Its `cd` stays inside it.
 type Item = { kind: 'command'; words: Word[]; child: boolean } | { kind: 'child'; items: Item[] };
 type Parsed = { items: Item[]; end: number };
@@ -49,6 +50,7 @@ function parseScript(command: string, start: number, closer?: ')' | '`'): Parsed
   let words: Word[] = [];
   let text = '';
   let quoted = false;
+  let quotedStart = false;
   let started = false;
   let dropNext = false;
   let piped = false;
@@ -57,10 +59,11 @@ function parseScript(command: string, start: number, closer?: ')' | '`'): Parsed
   const endWord = (): void => {
     if (started) {
       if (dropNext) dropNext = false;
-      else words.push({ text, quoted });
+      else words.push({ text, quoted, quotedStart });
     }
     text = '';
     quoted = false;
+    quotedStart = false;
     started = false;
   };
   const endCommand = (separator: string): void => {
@@ -87,7 +90,7 @@ function parseScript(command: string, start: number, closer?: ')' | '`'): Parsed
     }
     if (char === '\\') {
       if (next === '\n') { index += 2; continue; }
-      if (next !== undefined) { text += next; started = true; }
+      if (next !== undefined) { quotedStart ||= !started; text += next; started = true; }
       index += 2;
       continue;
     }
@@ -95,6 +98,7 @@ function parseScript(command: string, start: number, closer?: ')' | '`'): Parsed
       const close = command.indexOf("'", index + 1);
       const stop = close === -1 ? command.length : close;
       text += command.slice(index + 1, stop);
+      quotedStart ||= !started;
       started = true;
       quoted = true;
       index = stop + 1;
@@ -102,6 +106,7 @@ function parseScript(command: string, start: number, closer?: ')' | '`'): Parsed
     }
     if (char === '"') {
       index++;
+      quotedStart ||= !started;
       started = true;
       quoted = true;
       while (index < command.length && command[index] !== '"') {
@@ -327,7 +332,7 @@ function stashGitOptions(args: Word[], home: string): string[] | undefined {
     const value = args[index];
     if (!gitArgOptions.has(option) || !value) continue;
     // The shell expands `~` and `$HOME` before git sees them; a quoted `~` stays literal.
-    options.push(value.quoted && value.text.startsWith('~') ? value.text : expandHome(value.text, home) ?? value.text);
+    options.push(value.quotedStart && value.text.startsWith('~') ? value.text : expandHome(value.text, home) ?? value.text);
     index++;
   }
   if (args[index]?.text !== 'stash') return undefined;

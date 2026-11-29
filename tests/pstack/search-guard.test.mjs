@@ -170,6 +170,7 @@ test('blocks git stash only in a repo with a linked worktree', (t) => {
   for (const command of [...writes, ...reads]) assert.equal(check(command, main), undefined, command);
 
   git(main, 'worktree', 'add', '-q', linked);
+  git(main, 'worktree', 'add', '-q', '--detach', join(root, 'linked two'));
   for (const dir of [main, linked]) {
     for (const command of writes) assertBlocked(command, dir);
     for (const command of reads) assert.equal(check(command, dir), undefined, `${command} in ${dir}`);
@@ -180,13 +181,19 @@ test('blocks git stash only in a repo with a linked worktree', (t) => {
     'git -C $HOME/linked stash',
     `cd ${linked} && git stash`,
     'cd ~/linked && git stash drop',
+    'git -C ~/"linked two" stash',
+    "git -C ~/'linked two' stash pop",
+    'git -C ~/linked\\ two stash apply',
     `git -c core.pager=cat --no-pager -C ${linked} stash push`,
     `bash -c "cd ${main} && git stash pop"`,
   ]) assertBlocked(command, plain);
   for (const command of writes) assert.equal(check(command, plain), undefined, command);
   assert.equal(check('git -C ~/plain stash', main), undefined);
   assert.equal(check(`cd ${plain} && git stash`, main), undefined);
-  assert.equal(check("git -C '~/main' stash", plain), undefined, 'a quoted ~ names a folder called ~');
+  assert.equal(check('git -C ~/"plain" stash', main), undefined);
+  for (const command of ["git -C '~/main' stash", 'git -C "~/linked two" stash', 'git -C \\~/main stash']) {
+    assert.equal(check(command, plain), undefined, `a quoted ~ names a folder called ~: ${command}`);
+  }
   assert.equal(check('git stash', root), undefined, 'outside any repo');
 });
 
