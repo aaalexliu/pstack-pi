@@ -542,10 +542,10 @@
       "source": "skills/poteto-mode/SKILL.md",
       "blob": "057af2d980ae336d8a64910b7ca95946e2c1bbdf",
       "mode": "100644",
-      "adaptationSha256": "739e9a383ac5be141a75fecb45e4891a3c7bf582e6d60a086c46f26f2d046344",
+      "adaptationSha256": "9aa5198e347324fba5ab0a17dc6221cd2a9dd8602f0619c612bbc1f769838212",
       "output": {
         "destination": "skills/poteto-mode/SKILL.md",
-        "sha256": "2fd4405044a83a4cec4fd4e4f15f74e21a170296df8f3dd7c54bf592275c21d3",
+        "sha256": "bafadf8e79aa5d7108d52d973d54763e1c4a09e0959991046790f6939b5e4d0f",
         "mode": "100644"
       }
     },

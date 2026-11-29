@@ -72,7 +72,7 @@ Read the leaf skill in full for any principle you apply. Each entry names when i
 
 **Just do it.** Proceed with authorized reversible work using available tools. External actions remain subject to host policy and user authorization.
 
-**Always pause** for irreversible writes: force-push to shared branches, deploys, data deletion, customer messages.
+**Always pause** for irreversible writes: force-push to shared branches, deploys, data deletion, customer messages, and out-of-band changes to live cloud resources or managed schemas (any change outside the IaC or migration path). A request to test or deploy does not authorize a different, destructive method.
 
 **Session overrides:** "Don't stop" / "going to bed" / "run until done" / "be fully autonomous" → keep going.
 
