@@ -22,10 +22,11 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 - Read `<prompts>/../../skills/principle-fix-root-causes/SKILL.md` before you fix a bug, and `<prompts>/../../skills/principle-attack-the-premise/SKILL.md` when two fixes built on the same premise fail.
 - Read `<prompts>/../../skills/principle-prove-it-works/SKILL.md` before you call a sub-issue done. Prove behavior on the running thing, and paste each command and what it printed in the PR body; the reviewer reruns it, and for a bug fix checks that the failing repro lands in a commit before the fix.
 
-## The screen
+## The screen and Tart VMs
 
 - Other leads on this Mac may use the screen too; the start message and `<worktreeRoot>/running.json` (the folder above your worktree) list them.
 - Run each step that drives the screen, records it, or needs focus as one command: `<prompts>/../screen-lock run KEY -- <command>`. It waits its turn, wakes the display, keeps it awake, and frees the screen when the command and anything it left running end.
+- Run each step that needs a Tart VM as one command: `<prompts>/../vm-slot run KEY [tart set flags] -- <command>`, such as `--memory 4096`. It waits for one of the two VMs macOS runs at once, boots a clone of `bao-vm` and names it in `$TART_VM`, and stops and deletes the clone when the command and anything it left running end. Never run `tart run` yourself.
 
 ## PRs
 

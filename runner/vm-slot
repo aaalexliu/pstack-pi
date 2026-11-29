@@ -1,0 +1,95 @@
+#!/bin/sh
+# vm-slot run KEY [tart set flags...] -- <command> [args...]
+# Runs the command with a Tart VM of its own, so leads take turns with the two VMs macOS lets run at once.
+# It waits for one of two slots, clones $VM_SLOT_BASE (default bao-vm) as vm-slot-N, applies the tart set flags,
+# boots the clone, and runs the command with TART_VM=vm-slot-N. Each slot is a kernel file lock (lockf) on an open
+# file that the command and its children inherit, as in screen-lock, so the slot stays held while any of them runs
+# and frees itself when the last one ends, however it ends. A detached watcher waits for that lock, then stops and
+# deletes the clone. Whoever takes a slot first deletes a clone that slot left behind, so a reboot or a killed
+# watcher leaves nothing for long either. A VM started outside vm-slot still uses one of the two, so a run with a
+# slot waits until fewer than two VMs run. The lock file names its last holder. VM_SLOT_DIR (default /tmp) holds
+# the lock files and each clone's `tart run` log.
+if [ $# -lt 4 ] || [ "$1" != run ]; then
+  echo 'usage: vm-slot run KEY [tart set flags...] -- <command> [args...]' >&2
+  exit 64
+fi
+key=$2
+shift 2
+# Tart's set flags hold no spaces, so a plain string carries them.
+flags=
+while [ $# -gt 0 ] && [ "$1" != -- ]; do flags="$flags $1"; shift; done
+if [ $# -lt 2 ]; then
+  echo 'usage: vm-slot run KEY [tart set flags...] -- <command> [args...]' >&2
+  exit 64
+fi
+shift
+dir=${VM_SLOT_DIR:-/tmp}
+base=${VM_SLOT_BASE:-bao-vm}
+
+take() {
+  for n in 1 2; do
+    exec 9>>"$dir/vm-slot-$n.lock" || exit 73
+    if lockf -s -t 0 9; then slot=$n; return 0; fi
+  done
+  return 1
+}
+if ! take; then
+  echo "vm-slot: $key waits for a VM slot, held by $(cat "$dir/vm-slot-1.lock") and $(cat "$dir/vm-slot-2.lock")" >&2
+  # macOS lockf busy-loops on flock when it waits on an fd, burning a core, so poll once a second instead.
+  until take; do sleep 1; done
+fi
+vm=vm-slot-$slot
+lock=$dir/$vm.lock
+log=$dir/$vm.log
+clean() { tart stop --timeout 2 "$vm" > /dev/null 2>&1; tart delete "$vm" > /dev/null 2>&1; }
+clean
+echo "$key since $(date "+%-I:%M %p %Z")" > "$lock"
+
+# Job control gives the watcher and `tart run` process groups of their own, so a kill aimed at the lead's group
+# misses them, and neither holds fd 9, so neither keeps the slot. Only those two run with job control on.
+set -m
+(
+  trap '' HUP INT TERM
+  exec 9>&- 8>>"$lock"
+  until lockf -s -t 0 8; do sleep 1; done
+  clean
+) < /dev/null > /dev/null 2>&1 &
+set +m
+
+tart clone "$base" "$vm" || exit 1
+if [ -n "$flags" ]; then
+  # shellcheck disable=SC2086
+  tart set "$vm" $flags || exit 1
+fi
+others() { tart list --source local | awk -v vm="$vm" 'NR > 1 && $NF == "running" && $2 != vm { print $2 }' | paste -sd ' ' -; }
+said=
+while :; do
+  running=$(others)
+  if [ "$(echo "$running" | wc -w)" -ge 2 ]; then
+    [ -n "$said" ] || echo "vm-slot: $key holds slot $slot and waits for one of the two running VMs to stop: $running" >&2
+    said=1
+    sleep 2
+    continue
+  fi
+  set -m
+  (trap '' HUP INT; exec tart run --no-graphics "$vm") 9>&- < /dev/null > "$log" 2>&1 &
+  pid=$!
+  set +m
+  deadline=$(($(date +%s) + 300))
+  until tart exec "$vm" true > /dev/null 2>&1; do
+    if ! kill -0 "$pid" 2> /dev/null; then
+      # Another VM started between the check and the run.
+      grep -q 'exceeds the system limit' "$log" && continue 2
+      echo "vm-slot: $key: tart run $vm stopped: $(tail -n 3 "$log")" >&2
+      exit 1
+    fi
+    if [ "$(date +%s)" -gt "$deadline" ]; then
+      echo "vm-slot: $key: $vm did not answer tart exec in 300 s; its log is $log" >&2
+      exit 1
+    fi
+    sleep 1
+  done
+  break
+done
+export TART_VM=$vm
+exec "$@"
