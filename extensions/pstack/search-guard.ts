@@ -7,6 +7,7 @@ export const grepHint = 'Blocked: `grep -r` without `--exclude-dir` walks node_m
 export const findHint = 'Blocked: `find` from `~` or `/` walks the whole home folder or disk. Start from the folder you mean, add `-maxdepth 3` or less, or use `rg --files PATH | rg NAME`. To locate a program, ask `command -v`, `brew --prefix`, or the tool itself. This is a routine redirect, not a papercut.';
 export const osascriptHint = 'Blocked: `osascript` sends Apple Events, so macOS asks the user to let this terminal control another app (Automation) or the whole Mac (Accessibility), and the command hangs until they answer. Use a plain command instead: trash with `mv PATH ~/.Trash/`, open with `open PATH` or `open -a App`, quit with `pkill -x Name` or `kill PID`, read settings with `defaults read`, notify with `cmux notify`, and drive a window with `agent-desktop`. If no plain command can do it, ask the user before you script an app. This is a routine redirect, not a papercut.';
 export const stashHint = 'Blocked: this repo has linked worktrees, and all of them share one stash list, so another agent\'s `git stash` between your push and pop swaps their changes with yours. Keep your changes out of the stash: make a temp commit (`git commit -m wip`, later `git reset HEAD~`), use a throwaway branch or `git worktree add`, or save a patch with `git diff --binary > /tmp/NAME.patch` and restore it with `git apply /tmp/NAME.patch`. `git stash list` and `git stash show` still run. This is a routine redirect, not a papercut.';
+export const mergeHint = 'Blocked: JOB_RUNNER_NO_MERGE is set, so Alex merges this repo\'s PRs, never an agent. Once every check on the head passed and the latest review names it with `verdict: clean`, ask him to merge with `ticket.ts ask`: the PR link, the review verdict, and "comment here once merged", since a merge on GitHub does not wake you. Then leave the ticket In Review and end. A sub-lead ends its turn with the PR ready instead.';
 
 const maxFindDepth = 3;
 
@@ -346,7 +347,14 @@ function hasLinkedWorktrees(dir: string, gitOptions: string[] = []): boolean {
   return result.stdout.split('\n').filter((line) => line.startsWith('worktree ')).length > 1;
 }
 
-export function searchGuardReason(command: string, cwd: string, home: string = homedir()): string | undefined {
+// `gh pr merge`, or a `gh api` call that merges or queues a merge through REST or GraphQL.
+function ghMerges(args: Word[]): boolean {
+  if (args[0]?.text === 'pr') return args[1]?.text === 'merge';
+  return args[0]?.text === 'api' && args.some((arg) => /\/pulls\/[^/\s]+\/merge\b|mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest/u.test(arg.text));
+}
+
+export function searchGuardReason(command: string, cwd: string, home: string = homedir(), env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const noMerge = env.JOB_RUNNER_NO_MERGE === '1';
   const visit = (items: Item[], start: string | undefined): string | undefined => {
     let current = start;
     for (const item of items) {
@@ -376,6 +384,7 @@ export function searchGuardReason(command: string, cwd: string, home: string = h
       if ((name === 'grep' || name === 'egrep' || name === 'fgrep' || name === 'ggrep') && grepIsUnboundedRecursive(args)) return grepHint;
       if ((name === 'find' || name === 'gfind') && findIsHomeWide(args, current, home)) return findHint;
       if (name === 'osascript') return osascriptHint;
+      if (noMerge && name === 'gh' && ghMerges(args)) return mergeHint;
       if (name === 'git') {
         const gitOptions = stashGitOptions(args, home);
         if (gitOptions && hasLinkedWorktrees(current ?? cwd, gitOptions)) return stashHint;

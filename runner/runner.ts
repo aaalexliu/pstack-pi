@@ -7,7 +7,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDueRoutines, parseSchedule, ROUTINE_MARK, type Routine } from './routines.ts';
 
-export type Repo = { path: string; base: string };
+/**
+ * A repo a ticket's label names. `worktreeRoot` puts its ticket worktrees in their own folder, since git and Pi may pick
+ * an account by folder; state and `running.json` stay under the top-level one. With `merge: false`, Alex merges its PRs.
+ */
+export type Repo = { path: string; base: string; worktreeRoot?: string; merge?: boolean };
 export type Config = {
   linearTokenCommand: string;
   /** Optional. Prints a GitHub token; the lead and its subagents get it as GH_TOKEN. */
@@ -105,6 +109,10 @@ export function loadConfig(file: string): Config {
     if (!raw[key]) throw new Error(`${file}: missing "${key}"`);
   }
   if (!raw.models.lead || !raw.models.review) throw new Error(`${file}: "models" needs "lead" and "review"`);
+  for (const [label, r] of Object.entries<Record<string, unknown>>(raw.repos)) {
+    if ('merge' in r && typeof r.merge !== 'boolean') throw new Error(`${file}: "repos.${label}.merge" must be true or false`);
+    if ('worktreeRoot' in r && !(typeof r.worktreeRoot === 'string' && path.isAbsolute(r.worktreeRoot))) throw new Error(`${file}: "repos.${label}.worktreeRoot" must be an absolute path`);
+  }
   for (const r of raw.routines ?? []) parseSchedule(r.schedule);
   return { thinking: 'high', pollSeconds: 30, webhookPort: 8787, maxLeads: 2, minFreeMemoryPercent: 20, stallMinutes: 5, toolQuietMinutes: 60, host: os.hostname().replace(/\.local$/, ''), ...raw };
 }
@@ -540,6 +548,9 @@ async function status(ctx: Ctx, w: Work, state: string) {
   else await ctx.linear.comment(w.id, body);
 }
 
+/** Whether Alex merges the ticket's PRs, not its lead: its repo says `merge: false`. */
+const alexMerges = (config: Config, w: Pick<Work, 'repo'>) => !!w.repo && config.repos[w.repo].merge === false;
+
 /** The first message of each lead start: the ticket, the facts it needs to reach Linear, the events since its last start, and the other running leads. */
 function startMessage(ctx: Ctx, w: Work, events: Event[], running: Work[]) {
   return [
@@ -550,6 +561,10 @@ function startMessage(ctx: Ctx, w: Work, events: Event[], running: Work[]) {
     '',
     `Linear issue id: ${w.id}. Team: ${ctx.config.team}. Alex in Linear: ${ctx.config.askAssignee}.`,
     `${w.repo ? `Branch: ${w.branch}. Base: ${ctx.config.repos[w.repo].base}.` : `No repo label yet, so you run in a folder with no repo. Repo labels: ${Object.keys(ctx.config.repos).join(', ')}.`} Review model: ${w.models.review}. Prompts: ${PROMPTS}.`,
+    ...(alexMerges(ctx.config, w) ? [
+      'Alex merges in this repo, never you; `gh pr merge` is blocked. Once every check on the head passed and the latest review names it with `verdict: clean`, ' +
+      'ask him to merge with `ticket.ts ask`: the PR link, the review verdict, and "comment here once merged", since a merge on GitHub does not wake you. Leave the ticket In Review and end.',
+    ] : []),
     '',
     'Events since your last start:',
     ...events.map((e) => `- ${e.at} ${e.what}`),
@@ -587,6 +602,8 @@ function envScript(ctx: Ctx, w: Work, name: string, failed: string) {
     ...tokens.flatMap(([env, command]) => [`${env}=$(sh -c ${sh(command)} 2>${sh(stderr)}) || failed ${sh(`the ${env} command \`${command.replace(/\s*\n\s*/g, ' ')}\``)}`, `export ${env}`]),
     `rm -f ${sh(stderr)}`,
     ...[...keep, ...tokens.map(([env]) => env)].map((env) => `${tmuxEnv} ${env} "$${env}"`),
+    // pstack's bash guard refuses `gh pr merge` while this is set, in the lead, its subagents and its sub-leads.
+    alexMerges(ctx.config, w) ? `export JOB_RUNNER_NO_MERGE=1; ${tmuxEnv} JOB_RUNNER_NO_MERGE 1` : `unset JOB_RUNNER_NO_MERGE; ${tmuxEnv} -r JOB_RUNNER_NO_MERGE`,
   ];
 }
 
@@ -755,7 +772,7 @@ async function ask(ctx: Ctx, w: Work, why: string, detail = '') {
 }
 
 /**
- * The ticket's worktree is the shortest folder named for its key, so a title change or a sub-lead's worktree does not move it.
+ * The ticket's worktree is the shortest folder named for its key under its repo's `worktreeRoot`, so a title change or a sub-lead's worktree does not move it.
  * With no repo label, the lead runs in `job-<key>` with no repo, so the repo's worktree starts its own lead once the label lands.
  */
 export function workFor(config: Config, issue: Issue): Work {
@@ -763,12 +780,13 @@ export function workFor(config: Config, issue: Issue): Work {
   const description = issue.description ?? '';
   const line = (key: string) => new RegExp(`^${key}:\\s*(\\S+)`, 'im').exec(description)?.[1];
   const prefix = `job-${issue.identifier.toLowerCase()}-`;
-  const existing = existsSync(config.worktreeRoot) ? readdirSync(config.worktreeRoot).filter((name) => name.startsWith(prefix)).sort((a, b) => a.length - b.length)[0] : undefined;
+  const root = (repo && config.repos[repo].worktreeRoot) || config.worktreeRoot;
+  const existing = existsSync(root) ? readdirSync(root).filter((name) => name.startsWith(prefix)).sort((a, b) => a.length - b.length)[0] : undefined;
   const slug = issue.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40).replace(/^-+|-+$/g, '');
   const folder = existing ?? `${prefix}${slug}`;
   return {
     id: issue.id, key: issue.identifier, title: issue.title, url: issue.url, description, repo,
-    branch: repo && `job/${folder.slice(4)}`, dir: path.join(config.worktreeRoot, repo ? folder : prefix.slice(0, -1)),
+    branch: repo && `job/${folder.slice(4)}`, dir: path.join(root, repo ? folder : prefix.slice(0, -1)),
     models: { lead: line('(?:Lead|Implement) model') ?? config.models.lead, review: line('Review model') ?? config.models.review },
   };
 }

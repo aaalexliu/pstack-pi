@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { format } from 'node:util';
 import { createHmac } from 'node:crypto';
-import { commands, deploy, main, nextMove, put, readState, renderStatus, serve, signed, startBlock, type Config, type Ticket } from './runner.ts';
+import { commands, deploy, loadConfig, main, nextMove, put, readState, renderStatus, serve, signed, startBlock, type Config, type Ticket } from './runner.ts';
 import { ticket as ticketCommand } from './ticket.ts';
 
 type FakeComment = { id: string; body: string; url?: string; createdAt: string; user: { name: string } | null; botActor?: { name: string } | null; parentId?: string; reactions?: { emoji: string; user: { name: string } }[] };
@@ -71,7 +71,7 @@ const args = process.argv.slice(2);
 const at = args.find((a) => a.startsWith('@'));
 fs.appendFileSync(${JSON.stringify(file('pi.log'))}, JSON.stringify({
   input: at ? fs.readFileSync(at.slice(1), 'utf8') : '', model: args[args.indexOf('--model') + 1], session: args[args.indexOf('--session-id') + 1],
-  cwd: process.cwd(), extension: args[args.indexOf('-e') + 1], autoExit: process.env.PI_SUBAGENT_AUTO_EXIT, token: process.env.LINEAR_TOKEN, ghToken: process.env.GH_TOKEN,
+  cwd: process.cwd(), extension: args[args.indexOf('-e') + 1], autoExit: process.env.PI_SUBAGENT_AUTO_EXIT, token: process.env.LINEAR_TOKEN, ghToken: process.env.GH_TOKEN, noMerge: process.env.JOB_RUNNER_NO_MERGE,
   piVars: Object.keys(process.env).filter((k) => /^(PI|PSTACK|CMUX)_/.test(k)).sort(),
 }) + '\\n');
 `, { mode: 0o755 });
@@ -1016,6 +1016,64 @@ test('an existing worktree is reused, never removed', async () => {
   await t.run('--once');
   assert.equal(readFileSync(path.join(dir, 'uncommitted.txt'), 'utf8'), 'keep me');
   assert.equal(t.leads().length, 1);
+});
+
+test('a repo with its own worktreeRoot gets its ticket worktrees there and finds them again; state, running.json and other repos stay under the top-level root', async () => {
+  const mine = issue(1);
+  const theirs = issue(2, { labels: ['work'] });
+  const t = setup([mine, theirs], { maxLeads: 3 });
+  const own = path.join(t.root, 'work-repos');
+  t.config.repos.work = { path: t.repo, base: 'main', worktreeRoot: own };
+  await t.run('--once');
+  const dir = path.join(own, 'job-ale-2-job-number-2');
+  const cwd = (n: string) => t.leads().filter((l) => l.input.startsWith(`Issue ${n}:`)).map((l) => l.cwd);
+  assert.deepEqual(cwd('ALE-2'), [realpathSync(dir)]);
+  assert.equal(git(dir, 'branch', '--show-current'), 'job/ale-2-job-number-2');
+  assert.ok(!existsSync(t.dirOf(2)), 'nothing for ALE-2 under the top-level root');
+  assert.deepEqual(cwd('ALE-1'), [realpathSync(t.dirOf(1))], 'a repo with no worktreeRoot of its own keeps the top-level one');
+  assert.equal(readStateOf(t.config, 2).dir, dir, 'the state file stays under the top-level root and names the repo\'s folder');
+  assert.deepEqual(readdirSync(own), ['job-ale-2-job-number-2']);
+  // A renamed ticket keeps its folder: the runner looks for it under the repo's root.
+  theirs.title = 'Renamed';
+  theirs.comments.push({ id: 'h1', body: 'Go on.', createdAt: later(), user: { name: ALEX } });
+  t.setLive('ALE-2');
+  t.tag('ALE-2');
+  writeFileSync(path.join(t.root, 'paths.json'), JSON.stringify({ 'ALE-2': dir }));
+  await t.run('--once');
+  const running = JSON.parse(readFileSync(path.join(t.config.worktreeRoot, 'running.json'), 'utf8')) as { key: string; worktree: string }[];
+  assert.deepEqual(running.map((r) => [r.key, r.worktree]), [['ALE-2', dir]], 'running.json stays under the top-level root and lists the live lead in its own folder');
+  t.setLive();
+  await t.run('--once');
+  assert.deepEqual(cwd('ALE-2'), [realpathSync(dir), realpathSync(dir)]);
+  assert.deepEqual(readdirSync(own), ['job-ale-2-job-number-2']);
+});
+
+test('a merge: false repo tells its lead that Alex merges and sets JOB_RUNNER_NO_MERGE for it and its tmux session; any other repo clears it', async () => {
+  const t = setup([issue(1), issue(2, { labels: ['work'] })], { maxLeads: 3 });
+  t.config.repos.work = { path: t.repo, base: 'main', merge: false };
+  // A stray value in the runner's own environment must not reach a lead that merges.
+  process.env.JOB_RUNNER_NO_MERGE = '1';
+  try { await t.run('--once'); } finally { delete process.env.JOB_RUNNER_NO_MERGE; }
+  const lead = (n: number) => t.leads().find((l) => l.input.startsWith(`Issue ALE-${n}:`));
+  const rule = 'Alex merges in this repo, never you; `gh pr merge` is blocked.';
+  assert.equal(lead(2).noMerge, '1');
+  assert.ok(lead(2).input.includes(rule), 'the start message carries the rule');
+  assert.match(lead(2).input, /ticket\.ts ask`: the PR link, the review verdict, and "comment here once merged"[^\n]*Leave the ticket In Review and end\./);
+  assert.ok(t.tmux().some((a) => a.join(' ') === 'set-environment -t =ALE-2 JOB_RUNNER_NO_MERGE 1'), 'subagent windows and sub-leads get it too');
+  assert.equal(lead(1).noMerge, undefined, 'a default repo merges as before');
+  assert.ok(!lead(1).input.includes('Alex merges'));
+  assert.ok(t.tmux().some((a) => a.join(' ') === 'set-environment -t =ALE-1 -r JOB_RUNNER_NO_MERGE'));
+});
+
+test('loadConfig refuses a repo merge that is not true or false, and a repo worktreeRoot that is not an absolute path', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'job-runner-config-'));
+  const file = path.join(dir, 'config.json');
+  const base = { linearTokenCommand: 'true', team: 'ALE', runnerUser: RUNNER, askAssignee: ALEX, models: { lead: 'a', review: 'b' }, worktreeRoot: dir };
+  const load = (repo: Record<string, unknown>) => { writeFileSync(file, JSON.stringify({ ...base, repos: { work: { path: dir, base: 'main', ...repo } } })); return loadConfig(file); };
+  assert.throws(() => load({ merge: 'false' }), /"repos\.work\.merge" must be true or false/);
+  assert.throws(() => load({ worktreeRoot: 'relative/dir' }), /"repos\.work\.worktreeRoot" must be an absolute path/);
+  assert.deepEqual(load({ merge: false, worktreeRoot: '/abs/dir' }).repos.work, { path: dir, base: 'main', merge: false, worktreeRoot: '/abs/dir' });
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test('a lead that cannot start becomes an ask, not a retry every poll', async () => {

@@ -12,9 +12,9 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 ## Build
 
 - Plan the work as pieces you can verify alone, ordered so each one proves itself, as `<prompts>/../../skills/principle-sequence-verifiable-units/SKILL.md` describes; read it. File each as a sub-issue with `ticket.ts sub-issue`, its body a goal and a Done when. To replan, cancel a dropped sub-issue with a one-line reason, and file new work as a new sub-issue.
-- Do a sub-issue yourself, or start a sub-lead to drive it: make its worktree first with `git worktree add "$PWD-<sub-issue key>" -b <branch> origin/<base>` (the runner watches session logs only under that name), then call `subagent` with agent `sub-lead`, `cwd` set to that full path, and `model` set to your own model. Its brief names the sub-issue key, goal and Done when, KEY, the base branch, the review model and the prompts folder. Sub-leads cannot start subagents.
+- Do a sub-issue yourself, or start a sub-lead to drive it: make its worktree first with `git worktree add "$PWD-<sub-issue key>" -b <branch> origin/<base>` (the runner watches session logs only under that name), then call `subagent` with agent `sub-lead`, `cwd` set to that full path, and `model` set to your own model. Its brief names the sub-issue key, goal and Done when, KEY, the base branch, the review model, the prompts folder, and whether Alex merges. Sub-leads cannot start subagents.
 - Take one sub-issue through build, review and merge before you fan out. Sub-leads suit later sub-issues that can run in parallel; when each depends on the one before, do them yourself in order.
-- Wait for every sub-lead, and judge it by its pushes and PRs, not its status text. A sub-issue is done only when its PR is merged: if a sub-lead returns before that, resume it with `subagent_resume`. After two retries, replan, for example by doing it yourself.
+- Wait for every sub-lead, and judge it by its pushes and PRs, not its status text. A sub-issue is done only when its PR is merged: if a sub-lead returns before that (or, when Alex merges, before its PR is ready), resume it with `subagent_resume`. After two retries, replan, for example by doing it yourself.
 - Stay in the ticket's repo. A ticket about agent tooling (pstack-pi, agent-memory, agent-orchestration, dotfiles) may change any of those repos when the work calls for it.
 - Make the smallest change that meets the goal. Read `<prompts>/../../skills/principle-subtract-before-you-add/SKILL.md` before you add to code, and `<prompts>/../../skills/principle-test-behavior-not-implementation/SKILL.md` before you write or change a test.
 - Stop and ask only when a wrong reading would be costly to undo: a data model or public API, a migration, money, anything outside this Mac, or a choice later work builds on. Decide the rest yourself and say what you decided.
@@ -24,7 +24,7 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 
 ## The screen and Tart VMs
 
-- Other leads on this Mac may use the screen too; the start message and `<worktreeRoot>/running.json` (the folder above your worktree) list them.
+- Other leads on this Mac may use the screen too; the start message and the `running.json` it names list them.
 - Run each step that drives the screen, records it, or needs focus as one command: `<prompts>/../screen-lock run KEY -- <command>`. It waits its turn, wakes the display, keeps it awake, and frees the screen when the command and anything it left running end.
 - Run each step that needs a Tart VM as one command: `<prompts>/../vm-slot run KEY [tart set flags] -- <command>`, such as `--memory 4096`. It waits for one of the two VMs macOS runs at once, boots a clone of `bao-vm` and names it in `$TART_VM`, and stops and deletes the clone when the command and anything it left running end. Never run `tart run` yourself.
 
@@ -44,6 +44,7 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 3. Fix every finding marked must-fix and caused by this change, and its whole class. Push, then ask for a new round on the new head. Problems the change did not cause become follow-up issues, not fix rounds.
 4. After 3 rounds on one PR with caused must-fixes still open, stop fixing. Either cut scope so the findings no longer apply (then a fresh round), or ask Alex.
 5. Merge with `gh pr merge --squash` only when every check on the head commit passed (`gh pr checks <url> --watch`) and the latest review record names that head commit with `verdict: clean`. A push after the review needs a new round.
+6. When the start message or your brief says Alex merges, never merge: once step 5 holds, a lead asks him as the start message says and ends; a sub-lead ends its turn with the PR ready.
 
 ## Finish
 

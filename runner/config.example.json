@@ -6,7 +6,8 @@
   "askAssignee": "Your Name",
   "repos": {
     "web-app": { "path": "/Users/you/dev/web-app", "base": "main" },
-    "dotfiles": { "path": "/Users/you/dev/dotfiles", "base": "main" }
+    "dotfiles": { "path": "/Users/you/dev/dotfiles", "base": "main" },
+    "client-app": { "path": "/Users/you/dev/client/app", "base": "main", "worktreeRoot": "/Users/you/dev/client/job-worktrees", "merge": false }
   },
   "models": { "lead": "anthropic/claude-opus-5-5", "review": "openai/gpt-6.1-sol" },
   "thinking": "high",

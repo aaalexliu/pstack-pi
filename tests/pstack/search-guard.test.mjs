@@ -4,7 +4,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { findHint, grepHint, osascriptHint, registerSearchGuard, searchGuardReason } from '../../extensions/pstack/search-guard.ts';
+import { findHint, grepHint, mergeHint, osascriptHint, registerSearchGuard, searchGuardReason } from '../../extensions/pstack/search-guard.ts';
 
 const home = '/Users/someone';
 const repo = '/Users/someone/dev/app';
@@ -145,6 +145,34 @@ test('allows commands that only mention osascript', () => {
   ]) assert.equal(reason(command), undefined, command);
 });
 
+test('blocks a PR merge while JOB_RUNNER_NO_MERGE is set, and only then', () => {
+  const noMerge = { JOB_RUNNER_NO_MERGE: '1' };
+  const merges = [
+    'gh pr merge --squash https://github.com/owner/app/pull/7',
+    'gh pr merge 7 --auto --squash',
+    'GH_TOKEN=x gh pr merge 7',
+    '/opt/homebrew/bin/gh pr merge 7',
+    'gh pr checks 7 --watch && gh pr merge 7 --squash',
+    'bash -c "gh pr merge 7"',
+    'gh api -X PUT repos/owner/app/pulls/7/merge -f merge_method=squash',
+    "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+  ];
+  for (const command of merges) {
+    assert.equal(searchGuardReason(command, repo, home, noMerge), mergeHint, command);
+    assert.equal(searchGuardReason(command, repo, home, {}), undefined, `merges are fine without the variable: ${command}`);
+    assert.equal(searchGuardReason(command, repo, home, { JOB_RUNNER_NO_MERGE: '' }), undefined, `an empty value is unset: ${command}`);
+  }
+  for (const command of [
+    'gh pr create --fill',
+    'gh pr checks 7 --watch',
+    'gh pr view 7 --json mergedAt,mergeStateStatus',
+    'gh api repos/owner/app/pulls/7',
+    'echo "gh pr merge 7"',
+    'git merge origin/main',
+  ]) assert.equal(searchGuardReason(command, repo, home, noMerge), undefined, command);
+});
+
 test('blocks git stash only in a repo with a linked worktree', (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'stash-guard-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -210,5 +238,12 @@ test('the tool_call hook blocks only bash calls that trip the guard', async () =
   assert.deepEqual(await call('bash', { command: 'find / -name foo' }), { block: true, reason: findHint });
   assert.deepEqual(await call('bash', { command: `osascript -e 'quit app "App"'` }), { block: true, reason: osascriptHint });
   assert.equal(await call('bash', { command: 'rg -n foo' }), undefined);
+  assert.equal(await call('bash', { command: 'gh pr merge 7' }), undefined);
+  process.env.JOB_RUNNER_NO_MERGE = '1';
+  try {
+    assert.deepEqual(await call('bash', { command: 'gh pr merge 7' }), { block: true, reason: mergeHint });
+  } finally {
+    delete process.env.JOB_RUNNER_NO_MERGE;
+  }
   assert.equal(await call('read', { path: 'grep -r' }), undefined);
 });
