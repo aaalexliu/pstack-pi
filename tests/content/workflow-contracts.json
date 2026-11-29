@@ -183,6 +183,8 @@
       "reasoning level per spawn": "Pass it as the `subagent` `thinking` field (`off`, `minimal`, `low`, `medium`, or `high`), which overrides the role's level.",
       "effort stops at high": "Never pass a level above `high`. A role that starts above `high` runs at `high`.",
       "no raise past high": "No step raises reasoning above `high`.",
+      "panel seats capped": "Panel seats keep their configured level, up to `high`.",
+      "verification capped": "Verification always runs on the `swarm-worker` role at its starting level, up to `high`.",
       "panels approved": "The user approved `swarm`, `arena` and `interrogate` inside this mode. That answers any rule to ask before a large swarm, so start one when a step calls for it, without asking first or arguing its cost.",
       "one level deep": "The parent alone orchestrates, one level deep: it starts every subagent, swarm and panel, and no child starts one.",
       "fan out up to ten": "Hand work to subagents when the pieces are independent. Keep small or coupled work yourself. Up to ten run at once, and one message holds at most ten parallel `subagent` calls with `wait: true`. If the work needs more than ten, ask the user first.",

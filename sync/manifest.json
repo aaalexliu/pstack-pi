@@ -1155,6 +1155,16 @@
           "find": "two Opus 5.5 xhigh runs of the same brief",
           "replace": "two Opus 5.5 `high` runs of the same brief",
           "count": 1
+        },
+        {
+          "find": "Panel seats keep their configured level.",
+          "replace": "Panel seats keep their configured level, up to `high`.",
+          "count": 1
+        },
+        {
+          "find": "Verification always runs on the `swarm-worker` role at its starting level.",
+          "replace": "Verification always runs on the `swarm-worker` role at its starting level, up to `high`.",
+          "count": 1
         }
       ]
     },

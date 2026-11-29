@@ -116,7 +116,7 @@ On 2026-11-28 Alex made poteto-mode the mode he calls by hand and cut it in plac
 | One level deep: the parent starts every subagent, swarm and panel, and no child starts one | `skills/poteto-mode/SKILL.md`, Subagents defaults | Depth is one level. The subagents extension already gives children no spawning tool. |
 | Fan out when independent, up to ten at once, and ask for more; was "at most eight parallel calls, four running at once" | `skills/poteto-mode/SKILL.md`, Subagents defaults | Fan-out when independent, up to 10. |
 | "Ten running at once" in place of "four", and ten calls per message in place of eight | `skills/swarm/SKILL.md`, `skills/arena/SKILL.md`, `skills/figure-it-out/SKILL.md`, `skills/maintain-verification-skill/SKILL.md`, in their existing transforms | Matches the `maxConcurrent` default of 10. |
-| Effort stops at `high`: no `xhigh` in the `thinking` list, never pass above `high`, raise only up to `high`, and the Fable exception counts `high` runs | `skills/poteto-mode/SKILL.md`, four transforms | No step raises reasoning above `high`. The upstream `raise and lower` contract becomes `lower for judgment and routine`. |
+| Effort stops at `high`: no `xhigh` in the `thinking` list, never pass above `high`, raise only up to `high`, panel seats and verification keep their level only up to `high`, and the Fable exception counts `high` runs | `skills/poteto-mode/SKILL.md`, six transforms | No step raises reasoning above `high`. The upstream `raise and lower` contract becomes `lower for judgment and routine`. |
 
 Two lines keep "shipping" in its plain sense and route to no merge gate: "Shipping UI / IDE / CLI" in `SKILL.md` and "`interrogate` before shipping" in `playbooks/feature.md`.
 
