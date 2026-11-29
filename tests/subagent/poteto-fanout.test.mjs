@@ -110,6 +110,14 @@ test('poteto-fanout reports children, peak concurrency and nested spawns for eac
   ]);
   assert.match(run(home, [join(project, 'serial.jsonl')]), /\n {2}most running at once: 1, first at 11\/28\/2026, 10:00 AM UTC\n/u);
 
+  // A wait child that finished within a second reports elapsed 0.
+  writeSession(join(project, 'quick.jsonl'), [
+    header('09:59:00'),
+    call('10:00:00', 'subagent', { agent: 'scout', wait: true, task: 'quick' }, 'k'),
+    result('10:00:00', 'k', { elapsed: 0, sessionFile: child('quick') }),
+  ]);
+  assert.match(run(home, [join(project, 'quick.jsonl')]), /\n {2}most running at once: 1, first at 11\/28\/2026, 10:00 AM UTC\n/u);
+
   const old = new Date('2026-11-01T00:00:00Z');
   utimesSync(join(project, 'poteto.jsonl'), old, old);
   assert.equal(run(home, ['--since', '2026-11-02']), 'No poteto-mode sessions found.\n');
