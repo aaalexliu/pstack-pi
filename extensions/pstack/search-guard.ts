@@ -1,10 +1,12 @@
 import { isToolCallEventType, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 
 export const grepHint = 'Blocked: `grep -r` without `--exclude-dir` walks node_modules and other dependency folders. Use `rg PATTERN [PATH]`, which skips .gitignore matches (add `-uu` to search them), or `git grep` from the repo root. To keep grep, add `--exclude-dir=node_modules`. This is a routine redirect, not a papercut.';
 export const findHint = 'Blocked: `find` from `~` or `/` walks the whole home folder or disk. Start from the folder you mean, add `-maxdepth 3` or less, or use `rg --files PATH | rg NAME`. To locate a program, ask `command -v`, `brew --prefix`, or the tool itself. This is a routine redirect, not a papercut.';
 export const osascriptHint = 'Blocked: `osascript` sends Apple Events, so macOS asks the user to let this terminal control another app (Automation) or the whole Mac (Accessibility), and the command hangs until they answer. Use a plain command instead: trash with `mv PATH ~/.Trash/`, open with `open PATH` or `open -a App`, quit with `pkill -x Name` or `kill PID`, read settings with `defaults read`, notify with `cmux notify`, and drive a window with `agent-desktop`. If no plain command can do it, ask the user before you script an app. This is a routine redirect, not a papercut.';
+export const stashHint = 'Blocked: this repo has linked worktrees, and all of them share one stash list, so another agent\'s `git stash` between your push and pop swaps their changes with yours. Keep your changes out of the stash: make a temp commit (`git commit -m wip`, later `git reset HEAD~`), use a throwaway branch or `git worktree add`, or save a patch with `git diff --binary > /tmp/NAME.patch` and restore it with `git apply /tmp/NAME.patch`. `git stash list` and `git stash show` still run. This is a routine redirect, not a papercut.';
 
 const maxFindDepth = 3;
 
@@ -19,6 +21,9 @@ const xargsArgFlags = new Set(['-I', '-J', '-L', '-n', '-P', '-R', '-S', '-s', '
 const grepArgFlags = new Set(['e', 'f', 'm', 'A', 'B', 'C', 'd', 'D']);
 const grepLongArgFlags = new Set(['--regexp', '--file', '--max-count', '--after-context', '--before-context', '--context', '--devices', '--label', '--color', '--colour', '--binary-files', '--include', '--exclude', '--exclude-from']);
 const shells = new Set(['sh', 'bash', 'zsh', 'dash']);
+const gitArgOptions = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix']);
+// These stash subcommands neither read nor change the shared stash list.
+const safeStashCommands = new Set(['list', 'show', 'create']);
 
 function base(word: string): string {
   return word.slice(word.lastIndexOf('/') + 1);
@@ -311,6 +316,31 @@ function changeDirectory(args: Word[], cwd: string | undefined, home: string): s
   return cwd === undefined ? undefined : resolve(cwd, expanded);
 }
 
+// For a `git stash` that reads or changes the stash list, returns the git options before `stash`, such as `-C DIR`.
+function stashGitOptions(args: Word[], home: string): string[] | undefined {
+  const options: string[] = [];
+  let index = 0;
+  while (args[index]?.text.startsWith('-')) {
+    const option = args[index].text;
+    options.push(option);
+    index++;
+    const value = args[index];
+    if (!gitArgOptions.has(option) || !value) continue;
+    // The shell expands `~` and `$HOME` before git sees them; a quoted `~` stays literal.
+    options.push(value.quoted && value.text.startsWith('~') ? value.text : expandHome(value.text, home) ?? value.text);
+    index++;
+  }
+  if (args[index]?.text !== 'stash') return undefined;
+  if (safeStashCommands.has(args[index + 1]?.text ?? '')) return undefined;
+  return options;
+}
+
+function hasLinkedWorktrees(dir: string, gitOptions: string[] = []): boolean {
+  const result = spawnSync('git', [...gitOptions, 'worktree', 'list', '--porcelain'], { cwd: dir, encoding: 'utf8', timeout: 5000 });
+  if (result.status !== 0) return false;
+  return result.stdout.split('\n').filter((line) => line.startsWith('worktree ')).length > 1;
+}
+
 export function searchGuardReason(command: string, cwd: string, home: string = homedir()): string | undefined {
   const visit = (items: Item[], start: string | undefined): string | undefined => {
     let current = start;
@@ -341,6 +371,10 @@ export function searchGuardReason(command: string, cwd: string, home: string = h
       if ((name === 'grep' || name === 'egrep' || name === 'fgrep' || name === 'ggrep') && grepIsUnboundedRecursive(args)) return grepHint;
       if ((name === 'find' || name === 'gfind') && findIsHomeWide(args, current, home)) return findHint;
       if (name === 'osascript') return osascriptHint;
+      if (name === 'git') {
+        const gitOptions = stashGitOptions(args, home);
+        if (gitOptions && hasLinkedWorktrees(current ?? cwd, gitOptions)) return stashHint;
+      }
     }
     return undefined;
   };
