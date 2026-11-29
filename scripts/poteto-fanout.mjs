@@ -139,9 +139,10 @@ function analyze(file, entries) {
 
 /** @param {Run[]} runs */
 function peak(runs) {
-  // Starts sort before ends at the same instant, so a run with no recorded
-  // end and nothing written after its launch still counts.
-  const events = runs.flatMap((run) => [[run.start, 1], [run.end, -1]]).sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  // At one instant, recorded ends come before starts, so back-to-back runs do
+  // not overlap. Open runs end after starts, so one launched at the parent's
+  // last entry still counts.
+  const events = runs.flatMap((run) => [[run.start, 1, 1], [run.end, -1, run.open ? 2 : 0]]).sort((a, b) => a[0] - b[0] || a[2] - b[2]);
   let running = 0;
   let most = 0;
   let at = NaN;
