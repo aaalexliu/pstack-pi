@@ -494,9 +494,42 @@ async function makeWorktree(repo: Repo, w: Work) {
   mkdirSync(path.join(w.dir, '.runner'), { recursive: true });
 }
 
-/** Nothing moves the checkout the runner runs from yet, so merged runner changes never reach leads and reviewers. */
-export async function deploy(_dir?: string): Promise<boolean> {
-  return false;
+const CHECKOUT = fileURLToPath(new URL('..', import.meta.url));
+/** The origin/main commit the runner last said it could not move to, so it says so once per merge. */
+let heldBack = '';
+
+/**
+ * Moves the checkout the runner runs from to `origin/main`, so the next lead and `review.ts` round run merged runner
+ * changes. A checkout on a branch or with local edits is someone's work, so it stays put, and the runner says so once.
+ * Returns whether the move changed the runner's own code, which this process loaded when it started.
+ */
+export async function deploy(dir = CHECKOUT): Promise<boolean> {
+  if ((await run('git', ['symbolic-ref', '-q', 'HEAD'], dir)).code === 0) return false;
+  await must('git', ['fetch', '--quiet', 'origin', 'main'], dir);
+  const [from, to] = [await must('git', ['rev-parse', 'HEAD'], dir), await must('git', ['rev-parse', 'origin/main'], dir)];
+  if (from === to) return false;
+  const edits = await must('git', ['status', '--porcelain', '--untracked-files=no'], dir);
+  if (edits) {
+    if (heldBack !== to) console.error(`The runner checkout ${dir} has local edits, so it stays at ${from.slice(0, 7)}, not origin/main ${to.slice(0, 7)}:\n${edits}`);
+    heldBack = to;
+    return false;
+  }
+  await must('git', ['checkout', '--quiet', '--detach', to], dir);
+  console.log(`Moved the runner checkout ${dir} from ${from.slice(0, 7)} to origin/main ${to.slice(0, 7)}`);
+  return (await run('git', ['diff', '--quiet', from, to, '--', 'runner/*.ts', ':!runner/*.test.ts'], dir)).code !== 0;
+}
+
+/** Deploys between passes. When the runner's code changed, it exits so launchd starts it again on that code; leads keep running in tmux. */
+async function redeploy(stop: () => Promise<unknown>) {
+  try {
+    if (!(await deploy())) return;
+  } catch (error) {
+    console.error('moving the runner checkout to origin/main failed; the next poll tries again', error);
+    return;
+  }
+  console.log('The runner code changed, so the runner exits for launchd to start it again');
+  await stop();
+  process.exit(0);
 }
 
 /** Edits the ticket's one status comment, or posts it if Linear has none yet. */
@@ -970,9 +1003,10 @@ export async function main(argv: string[], config: Config, fetchFn: typeof fetch
     if (!secret) throw new Error('webhookSecretCommand printed nothing');
     const runner = await serve(config, fetchFn, secret);
     console.log(`Listening for Linear webhooks on 127.0.0.1:${runner.port}/linear; backup poll every 10m`);
-    setInterval(() => void runner.heartbeat(), 30_000);
-    // Routines keep their own timer: the ticket a routine files then starts through its webhook.
-    void (async () => { for (;;) { await createDueRoutines(config, fetchFn); await sleep(config.pollSeconds * 1000); } })();
+    const beat = setInterval(() => void runner.heartbeat(), 30_000);
+    // Routines and the deploy keep their own timer: the ticket a routine files then starts through its webhook.
+    const stop = () => { clearInterval(beat); return runner.close(); };
+    void (async () => { for (;;) { await createDueRoutines(config, fetchFn); await redeploy(stop); await sleep(config.pollSeconds * 1000); } })();
     for (;;) {
       await runner.audit();
       await sleep(600_000);
@@ -993,6 +1027,7 @@ export async function main(argv: string[], config: Config, fetchFn: typeof fetch
     }
     [said, next] = [next, new Set()];
     if (once) return;
+    await redeploy(async () => {});
     await sleep(config.pollSeconds * 1000);
   }
 }
