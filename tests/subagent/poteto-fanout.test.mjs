@@ -100,6 +100,16 @@ test('poteto-fanout reports children, peak concurrency and nested spawns for eac
 
 `);
 
+  // Two wait children back to back: the second starts the second the first ends.
+  writeSession(join(project, 'serial.jsonl'), [
+    header('09:59:00'),
+    call('10:00:00', 'subagent', { agent: 'scout', wait: true, task: 'one' }, 's1'),
+    result('10:01:00', 's1', { elapsed: 60, sessionFile: child('one') }),
+    call('10:01:00', 'subagent', { agent: 'scout', wait: true, task: 'two' }, 's2'),
+    result('10:02:00', 's2', { elapsed: 60, sessionFile: child('two') }),
+  ]);
+  assert.match(run(home, [join(project, 'serial.jsonl')]), /\n {2}most running at once: 1, first at 11\/28\/2026, 10:00 AM UTC\n/u);
+
   const old = new Date('2026-11-01T00:00:00Z');
   utimesSync(join(project, 'poteto.jsonl'), old, old);
   assert.equal(run(home, ['--since', '2026-11-02']), 'No poteto-mode sessions found.\n');
