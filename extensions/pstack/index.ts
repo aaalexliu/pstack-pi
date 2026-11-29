@@ -6,6 +6,7 @@ import { Type } from 'typebox';
 import { roles, loadModelConfig, modelConfigPath, formatModelChoice } from '../subagent/model-config.ts';
 import { registerBashHeadTail } from './bash-head-tail.ts';
 import { registerExport } from './export-session.ts';
+import { registerImageBudget } from './image-budget.ts';
 import { registerPapercuts } from './papercuts.ts';
 import { registerReadCloseMatches } from './read-close-matches.ts';
 import { registerReadOrder } from './read-order.ts';
@@ -82,6 +83,7 @@ export default function pstack(pi: ExtensionAPI): void {
   registerReadOrder(pi);
   registerSearchGuard(pi);
   registerExport(pi);
+  registerImageBudget(pi);
 
   pi.registerTool({
     name: 'pstack_config',
