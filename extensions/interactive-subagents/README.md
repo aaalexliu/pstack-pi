@@ -62,7 +62,7 @@ In pstack-pi, settings live under the `interactiveSubagents` key of pstack-pi's 
 {
   "version": 1,
   "interactiveSubagents": {
-    "maxConcurrent": 4,
+    "maxConcurrent": 10,
     "cmuxLayout": "grid"
   }
 }
@@ -70,7 +70,7 @@ In pstack-pi, settings live under the `interactiveSubagents` key of pstack-pi's 
 
 | Key             | Default  | Meaning                                                                                                                       |
 | --------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `maxConcurrent` | `4`      | Most children one parent runs at once. Extra `subagent` calls return a queued result and start when a slot frees.      |
+| `maxConcurrent` | `10`     | Most children one parent runs at once. Extra `subagent` calls return a queued result and start when a slot frees.      |
 | `cmuxLayout`    | `"grid"` | `"grid"`: one pane per child in a 2x2 grid. `"tabs"`: every child is a tab in one pane. Both live in the `agents:` workspace. |
 
 Children can also use pstack-pi's own agents from the package's `agents/` and `additions/agents/` folders. A user or project agent with the same name overrides them, and they override the agents bundled here.
