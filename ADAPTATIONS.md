@@ -41,7 +41,7 @@ The manifest contains the exact ordered `find`, `replace`, and `count` values fo
 | `skills/maintain-verification-skill/SKILL.md` | Pi skill paths/commands, bounded source readers, parent driving, and authorized publication. Drive and fix through `.agents/verify`, treat a skill step that repeats the command as drift, and end a run that changed the command with one no-argument run. |
 | `skills/make-bot-ui/SKILL.md` | Replace Cursor routine/secret-card UI assumptions with documented service access and private local secret setup. Keep the webhook protocol. |
 | `skills/no-comments/SKILL.md` | Pi reviewer and skill commands; parent applies deletions and owns external checks. |
-| `skills/poteto-mode/SKILL.md` | Remove unsupported frontmatter, Cursor plugins, and `Task` defaults. The worker.md kickoff line goes in the `subagent` `task` field. Writers spawn as `poteto-agent` and readers as `general-purpose`. Defaults name `wait: true`, an explicit `role`, bounded parallel batches, and the `/skill:setup-pstack` role map in place of the Cursor rule file. The default model slugs become role models and panel pools, because Pi ships no model ids. Match the model to the job passes the level as the `subagent` `thinking` field, starts from the selector's `:<level>` suffix, keeps the upstream xhigh cap, and drops the fast-slug rule because Pi has no fast mode. Resume names `subagent_resume`. Add Pi boundaries, local Babysit and Shipping gates (without the `background` mode upstream dropped), string-checklist API examples, and one line naming the unbundled playbooks and their fallbacks, because the index derives `playbooks/<title>.md` from each title. Point principle leaves at sibling paths such as `../principle-prove-it-works/SKILL.md` or `/skill:principle-prove-it-works` so Pi's skill-relative base does not invent `principles/`. Explanations lead with the surrounding workflow, one concrete example, and no coined phase name. During live design discussion, confirm or delegate widespread edits and stop when the user asks why. |
+| `skills/poteto-mode/SKILL.md` | Remove unsupported frontmatter, Cursor plugins, and `Task` defaults. The worker.md kickoff line goes in the `subagent` `task` field. Writers spawn as `poteto-agent` and readers as `general-purpose`. Defaults name `wait: true`, an explicit `role`, bounded parallel batches, and the `/skill:setup-pstack` role map in place of the Cursor rule file. The default model slugs become role models and panel pools, because Pi ships no model ids. Match the model to the job passes the level as the `subagent` `thinking` field, starts from the selector's `:<level>` suffix, keeps the upstream xhigh cap, and drops the fast-slug rule because Pi has no fast mode. Resume names `subagent_resume`. Add Pi boundaries, string-checklist API examples, and one line naming the unbundled playbooks and their fallbacks, because the index derives `playbooks/<title>.md` from each title. Name principle leaves as sibling skills such as `/skill:principle-prove-it-works` so Pi's skill-relative base does not invent `principles/`. Explanations lead with the surrounding workflow, one concrete example, and no coined phase name. During live design discussion, confirm or delegate widespread edits and stop when the user asks why. |
 | `skills/poteto-mode/worker.md` | Use the one PR style: area-colon titles and only the Why, What changed, Scope and Verification sections, with risk and rejected alternatives folded into Scope. The rest ships verbatim, because every `subagent` kickoff tells the child to read it first. |
 | `skills/poteto-mode/playbooks/investigation.md` | Explanations lead with the surrounding workflow, a concrete example, and no coined phase name. |
 | `skills/poteto-mode/playbooks/authoring-a-skill.md` | Replace Cursor built-in create-skill with Pi skill-authoring docs or an installed create-skill / figure-it-out path. |
@@ -96,6 +96,24 @@ The manifest contains the exact ordered `find`, `replace`, and `count` values fo
 | `skills/unslop/SKILL.md` | Add rule 34 in upstream's one-line style: reject a coined local name for a step or phase. Say what happens, or use a name the code, the docs, or the user already use. |
 | `skills/why/SKILL.md` | Present the answer as a workflow and one concrete example before the evidence, with no coined phase name. |
 >>>>>>> sync-2f87c85/skills-misc
+
+## Alex's poteto-mode cuts
+
+On 2026-11-28 Alex made poteto-mode the mode he calls by hand and cut it in place ([ALE-385](https://linear.app/aaalexliu/issue/ALE-385)). Each cut below is its own transform. Its reason is his decision, not a host limit, so the fidelity contracts it broke were removed with it. `tests/content/fidelity.test.mjs` fails if a cut route comes back.
+
+| Cut | Where | Decision |
+| --- | --- | --- |
+| The `PR status` bullet routing to Babysit and Shipping | `skills/poteto-mode/SKILL.md` | Merge gates go; his own rules say how to land a PR. The `shipping chain` contract goes with it. |
+| The local Babysit and Shipping gate sections | `skills/poteto-mode/SKILL.md`, in the transform that adds Host boundary | Merge gates go. |
+| Babysit and Shipping in the playbook list and in the unbundled-playbooks line | `skills/poteto-mode/SKILL.md` | Merge gates go. |
+| "Opening a PR does not start a babysit." | `skills/poteto-mode/playbooks/opening-a-pr.md` | Merge gates go. The `babysit separate` contract goes with it. |
+| "no babysit" | `skills/poteto-mode/playbooks/investigation.md` | Merge gates go. |
+| The `unslop` and `technical-writing` routes, now one bullet pointing at the user's own writing rules | `skills/poteto-mode/SKILL.md` | Prose routes go; his writing rules apply. |
+| "unslopped prose" in the description, now "plain prose" | `skills/poteto-mode/SKILL.md` | Prose routes go. |
+| Step 4, "Apply the **unslop** skill to the reply" | `skills/poteto-mode/playbooks/investigation.md` | Prose routes go. |
+| `../<name>/SKILL.md` and `../principle-prove-it-works/SKILL.md`, now `/skill:<name>` | `skills/poteto-mode/SKILL.md` | No path climbs with `../`. A path stays only for the mode's own `playbooks/`. |
+
+Two lines keep "shipping" in its plain sense and route to no merge gate: "Shipping UI / IDE / CLI" in `SKILL.md` and "`interrogate` before shipping" in `playbooks/feature.md`.
 
 ## Preserved behavior and host limits
 
