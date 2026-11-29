@@ -136,6 +136,7 @@
     "extensions/profiles/index.ts",
     "extensions/pstack/bash-head-tail.ts",
     "extensions/pstack/export-session.ts",
+    "extensions/pstack/image-budget.ts",
     "extensions/pstack/index.ts",
     "extensions/pstack/mode.ts",
     "extensions/pstack/papercut-journal.ts",
