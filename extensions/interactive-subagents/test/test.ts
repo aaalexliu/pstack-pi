@@ -1413,9 +1413,9 @@ function writePstackSettings(agentDir: string, settings: unknown) {
 describe("interactiveSubagents in pstack-pi settings", () => {
   it("uses the defaults when the file or the key is missing", () => {
     withTempDir((dir) => {
-      assert.deepEqual(loadSubagentsConfig(dir), { maxConcurrent: 4, cmuxLayout: "grid" });
+      assert.deepEqual(loadSubagentsConfig(dir), { maxConcurrent: 10, cmuxLayout: "grid" });
       writePstackSettings(dir, { version: 1 });
-      assert.deepEqual(loadSubagentsConfig(dir), { maxConcurrent: 4, cmuxLayout: "grid" });
+      assert.deepEqual(loadSubagentsConfig(dir), { maxConcurrent: 10, cmuxLayout: "grid" });
     });
   });
 

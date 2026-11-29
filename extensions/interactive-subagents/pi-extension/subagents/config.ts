@@ -14,7 +14,7 @@ export interface SubagentsConfig {
 }
 
 export const DEFAULT_SUBAGENTS_CONFIG: SubagentsConfig = {
-  maxConcurrent: 4,
+  maxConcurrent: 10,
   cmuxLayout: "grid",
 };
 

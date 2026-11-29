@@ -119,7 +119,7 @@ test('packed simultaneous delegates both run as separate children and leave unre
   });
 });
 
-test('eight subagent wait calls in one message run four at a time and one failure does not cancel siblings', { timeout: 25000 }, async (t) => {
+test('with maxConcurrent 4, eight subagent wait calls in one message run four at a time and one failure does not cancel siblings', { timeout: 25000 }, async (t) => {
   const observer = observation(t, 5);
   const prompt = 'mixed-parallel-parent';
   const tasks = Array.from({ length: 8 }, (_, index) => ({ name: `Mixed ${index}`, agent: 'general-purpose', task: `mixed-child-${index}`, wait: true }));
@@ -152,6 +152,10 @@ test('eight subagent wait calls in one message run four at a time and one failur
     return { marker: task.task, steps };
   })];
   await runPiSmoke({ startFixture: () => startConcurrentProvider(routes), prompt, expectedRequests: 11, expectedText: 'Sibling isolation verified.', keepArtifacts: true,
+    setup: async (paths) => {
+      await mkdir(path.join(paths.profile, 'pstack-pi'), { recursive: true });
+      await writeFile(path.join(paths.profile, 'pstack-pi', 'settings.json'), JSON.stringify({ version: 1, interactiveSubagents: { maxConcurrent: 4 } }));
+    },
     onSpawn: (pid) => observer.start(pid),
     verify: async (run) => {
       const ends = tasks.map((_, index) => run.events.find((event) => event.type === 'tool_execution_end' && event.toolCallId === `mixed-${index}`));

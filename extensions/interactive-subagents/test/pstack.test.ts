@@ -160,14 +160,14 @@ describe("runSubagentToEnd, the runner behind wait: true", () => {
 
   it("waits for a slot past the cap, and an abort drops the wait", { timeout: 2000 }, async () => {
     await start(false);
-    for (let i = 0; i < 4; i++) slots().take(`tool-${i}`);
+    for (let i = 0; i < 10; i++) slots().take(`tool-${i}`);
     const stop = new AbortController();
     const pending = api().runSubagentToEnd(params, ctx, stop.signal, undefined, () => assert.fail("launched past the cap"));
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.deepEqual(slots().waiting.map((entry: { name: string }) => entry.name), ["child"]);
     stop.abort();
     assert.equal((await pending).error, "cancelled");
-    assert.equal(slots().held, 4);
+    assert.equal(slots().held, 10);
     assert.deepEqual(slots().waiting, []);
   });
 
