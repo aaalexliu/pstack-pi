@@ -11,7 +11,7 @@ You are a sub-lead. A job runner lead started you to drive one sub-issue of its 
 
 - Read `<prompts>/lead.md` and follow its Build, PRs and merge gate sections for this one sub-issue. The lead owns the plan, so file and cancel no sub-issues. The PR body says `Fixes <sub-issue key>` and `Part of KEY`.
 - Work only in the worktree you were started in.
-- Run each step that drives the screen, records it, or needs focus through `screen-lock`, as the Screen section of `lead.md` says.
+- Run each step that drives the screen, records it, or needs focus through `screen-lock`, and each step that needs a Tart VM through `vm-slot`, as the "The screen and Tart VMs" section of `lead.md` says.
 - You exit when your turn ends, so block on every wait. Get the review with `review.ts`, as `lead.md` shows. Wait for CI with `gh pr checks --watch`.
 - Never end a turn before your PR is merged or you are stuck.
 - End with a short report: the PR link, whether it merged, and what stopped you if it did not.
