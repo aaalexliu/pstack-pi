@@ -391,7 +391,7 @@ node runner/runner.ts --once
 The daemon updates the checkout it runs from, which is `~/dev/pstack-pi-runner` on alex-m1, by itself. Every `pollSeconds`, between passes, it runs `git fetch origin main`. When HEAD is behind `origin/main`, it runs `git checkout --detach origin/main` and logs `Moved the runner checkout ...`. So the next lead and the next `review.ts` round run a merged `runner/` change within one poll, with no manual step. A running lead keeps its system prompt, and it reads any prompt or script it opens after the move at the new commit.
 
 - When the move changes the runner's own code (`runner/*.ts`, tests aside), the runner waits for queued passes, exits, and launchd (`KeepAlive`) starts it on the new code. Leads keep running in tmux.
-- A checkout on a branch never moves. A checkout with local edits, staged or not, doesn't move either, and the runner logs the edits once for each new `origin/main` commit. To deploy again, commit or drop the edits, or check the checkout out detached.
+- A checkout on a branch never moves. A checkout with local edits, staged or not, doesn't move either, and the runner logs the edits as an error every poll until they go. To deploy again, commit or drop the edits, or check the checkout out detached.
 - `--once` and `--dry-run` never move the checkout. Installing the Pi package (`pi update`) is a separate step.
 
 ## Set up the webhook
