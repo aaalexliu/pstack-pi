@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { copyCheckout, copyOff } from './checkout.ts';
 import { configFile, linearClient, loadConfig, type Config, type Work } from './runner.ts';
 
 const USAGE = `usage: ticket show [SUB-ISSUE KEY]
@@ -11,6 +13,7 @@ const USAGE = `usage: ticket show [SUB-ISSUE KEY]
        ticket cancel <SUB-ISSUE KEY> <file>
        ticket ask <file>
        ticket label <repo label>
+       ticket checkout <SUB-ISSUE KEY>
 A <file> of - reads standard input.`;
 
 class Usage extends Error {}
@@ -44,7 +47,7 @@ const local = (at: string) => new Date(at).toLocaleString('en-US', { month: 'sho
  */
 export async function ticket(argv: string[], o: { cwd: string; config?: Config; fetchFn?: typeof fetch; stdin?: () => string }): Promise<string> {
   const [command, ...args] = argv;
-  const arity: Record<string, number[]> = { show: [0, 1], comment: [1, 2], 'sub-issue': [2], done: [0, 1], cancel: [2], ask: [1], label: [1] };
+  const arity: Record<string, number[]> = { show: [0, 1], comment: [1, 2], 'sub-issue': [2], done: [0, 1], cancel: [2], ask: [1], label: [1], checkout: [1] };
   if (!command || !arity[command]?.includes(args.length)) throw new Usage(USAGE);
   const body = (file: string) => {
     const text = file === '-' ? (o.stdin ?? (() => readFileSync(0, 'utf8')))() : readFileSync(file, 'utf8');
@@ -105,6 +108,28 @@ export async function ticket(argv: string[], o: { cwd: string; config?: Config; 
     await linear.comment(id, reason);
     await linear.setState(id, 'Canceled', true);
     return `Commented on ${args[0]} and moved it to Canceled.`;
+  }
+  if (command === 'checkout') {
+    // The sub-lead's own repo: a copy-on-write copy of the lead's checkout, at the path the runner watches for its heartbeat.
+    await child(args[0]);
+    const repo = config.repos[work.repo];
+    if (!repo) throw new Error(`${work.key} has no repo label, so there is nothing to check out`);
+    const [dir, branch] = [`${work.dir}-${args[0]}`, `${work.branch}-${args[0].toLowerCase()}`];
+    if (existsSync(dir)) return `${dir} already exists; use it as it is.`;
+    let fellBack = '';
+    // A linked worktree's `.git` is a file naming the repo's worktree entry, so a copy of it would share that entry.
+    if (existsSync(copyOff(config))) fellBack = `${copyOff(config)} exists`;
+    else if (!statSync(path.join(work.dir, '.git')).isDirectory()) fellBack = `${work.dir} is a linked worktree, not a copy`;
+    else {
+      try { await copyCheckout(work.dir, dir, branch, repo.base); } catch (error) {
+        rmSync(dir, { recursive: true, force: true });
+        fellBack = `the copy failed: ${error instanceof Error ? error.message : String(error)}\nFile a Linear ticket with this error, and write its link into ${copyOff(config)} so later checkouts make worktrees until it is fixed.`;
+      }
+    }
+    if (!fellBack) return `Made ${dir} on ${branch}, a copy-on-write copy with its own .git.`;
+    execFileSync('git', ['fetch', '-q', 'origin', repo.base], { cwd: work.dir, stdio: 'ignore' });
+    execFileSync('git', ['worktree', 'add', '-q', '-b', branch, dir, `origin/${repo.base}`], { cwd: work.dir, stdio: 'ignore' });
+    return `Made ${dir} on ${branch} as a linked worktree, which shares your stash and branches, since ${fellBack}`;
   }
   if (command === 'label') {
     // Only a label the runner maps to a repo: the lead picks it, and the runner then starts a lead in that repo's worktree.
