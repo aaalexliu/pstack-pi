@@ -625,9 +625,9 @@ test('a label or title change by Alex starts the lead; the GitHub integration mo
   job.comments.push({ id: 'h1', body: 'Go on.', createdAt: new Date(link + 100).toISOString(), user: { name: ALEX } });
   await t.run('--once');
   assert.doesNotMatch(t.leads()[1].input, /In Review/, 'Linear credits the integration\'s move to the PR author');
-  for (const [k, change] of [{ addedLabelIds: ['l1'] }, { toTitle: 'Better name' }].entries()) {
+  for (const change of [{ addedLabelIds: ['l1'] }, { toTitle: 'Better name' }]) {
     const before = t.leads().length;
-    job.history.push({ createdAt: new Date(link + 5000 + k).toISOString(), actor: { name: ALEX }, ...change });
+    job.history.push({ createdAt: later(), actor: { name: ALEX }, ...change });
     await t.run('--once');
     assert.equal(t.leads().length, before + 1, JSON.stringify(change));
   }
