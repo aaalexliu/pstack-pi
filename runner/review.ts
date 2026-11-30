@@ -2,15 +2,21 @@
 // review.ts <pr> --round <n> --trigger first|fix|rebase
 // Runs one review round of the lead prompt's merge gate. It reads the PR head and base (and, for a rebase, the merge base
 // it sits on; for a later round, the head the last record reviewed), takes asked_by from $PI_SESSION_ID, gives the reviewer a new session id, runs it with `pi -p` and prompts/review.md,
-// and waits. Then it finds that session's record on the PR, checks the record names the same head, session, round and
+// and waits. The reviewer runs in its own process session with its output in a log file, so a caller killed by a bash
+// timeout leaves it running. A file per PR head in the temp folder names that reviewer: a later call for the same head
+// waits on it, or reads its record if it already posted, and starts a new reviewer only when it ended with no record.
+// Then it finds that session's record on the PR, checks the record names the same head, session, round and
 // asker, and prints it. Exit 0 on `verdict: clean`, 2 on `must-fix`, 1 when the record is missing or wrong, 64 on bad use.
 // The ticket's key, title, description and review model come from the .runner/work.json the runner writes, found as
 // `ticket.ts` finds it, so it works in a sub-lead's worktree too. When a `Fixes` line in the PR body names a sub-issue
 // of the ticket, that sub-issue is the reviewer's goal, and the ticket and its other sub-issues are context only.
 // JOB_RUNNER_PI replaces the pi binary, for tests.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { configFile, linearClient, loadConfig } from './runner.ts';
 import { findWork } from './ticket.ts';
 
@@ -94,7 +100,15 @@ if (strays.length) console.error(`review: ${strays.join(', ')} ${strays.length >
 const siblings = subIssues.filter((s) => !goals.includes(s) && s.state.type !== 'canceled');
 const section = (s: SubIssue) => [`${s.identifier} (${s.state.name}): ${s.title} (${s.url})`, '', s.description ?? ''];
 
-const sessionId = randomUUID();
+type Round = { sessionId: string; pid: number; name: string; round: string; trigger: string; askedBy: string; log: string };
+const roundFile = path.join(os.tmpdir(), 'job-runner-reviews', `${repo.replace('/', '-')}-${head.number}-${head.headRefOid}.json`);
+const recordOf = (sessionId: string) => records().filter((body) => fields(body).session_id === sessionId).at(-1);
+// A process whose command line names the session id is that reviewer, not a later process that reused its pid.
+const running = (r: Round) => spawnSync('ps', ['-o', 'command=', '-p', String(r.pid)], { encoding: 'utf8' }).stdout?.includes(r.sessionId);
+const earlier = existsSync(roundFile) ? JSON.parse(readFileSync(roundFile, 'utf8')) as Round : undefined;
+const joined = earlier && (running(earlier) || recordOf(earlier.sessionId)) ? earlier : undefined;
+
+const sessionId = joined?.sessionId ?? randomUUID();
 const name = `review ${work.key} PR ${head.number} round ${round}`;
 // The reviewer reads the diff file by file against the base, and a later round starts from the last head reviewed.
 const lastHead = round > 1 ? records().map((body) => fields(body).head).filter(Boolean).at(-1) : undefined;
@@ -118,17 +132,33 @@ const task = (goals.length ? [
   '',
   work.description,
 ]).join('\n');
-console.error(`review: ${name}, head ${head.headRefOid}, session ${sessionId}, model ${work.models.review}`);
-const reviewer = spawnSync(process.env.JOB_RUNNER_PI || 'pi',
-  ['-p', '--session-id', sessionId, '--name', name, '--model', work.models.review, '--append-system-prompt', REVIEW_PROMPT, task],
-  { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'inherit'] });
-const said = () => `The reviewer exited ${reviewer.status ?? reviewer.signal} and said:\n${reviewer.stdout ?? String(reviewer.error)}`;
+let reviewer: Round;
+if (joined) {
+  reviewer = joined;
+  console.error(`review: ${joined.name} already ran or runs on head ${head.headRefOid}, session ${joined.sessionId}, log ${joined.log}; waiting on it`);
+} else {
+  const log = roundFile.replace(/\.json$/, `-${sessionId}.log`);
+  mkdirSync(path.dirname(roundFile), { recursive: true });
+  const out = openSync(log, 'w');
+  const child = spawn(process.env.JOB_RUNNER_PI || 'pi',
+    ['-p', '--session-id', sessionId, '--name', name, '--model', work.models.review, '--append-system-prompt', REVIEW_PROMPT, task],
+    { detached: true, stdio: ['ignore', out, out] });
+  reviewer = { sessionId, pid: child.pid!, name, round: String(round), trigger: fullTrigger, askedBy, log };
+  writeFileSync(roundFile, JSON.stringify(reviewer));
+  console.error(`review: ${name}, head ${head.headRefOid}, session ${sessionId}, model ${work.models.review}, log ${log}`);
+}
+while (running(reviewer)) await sleep(1000);
+const said = () => `The reviewer ended and said:\n${readFileSync(reviewer.log, 'utf8')}`;
 
-const record = records().filter((body) => fields(body).session_id === sessionId).at(-1);
+const record = recordOf(sessionId);
 if (!record) fail(`no runner-review record with session_id ${sessionId} on ${head.url}. ${said()}`);
 const got = fields(record);
-const want = { head: head.headRefOid, round: String(round), trigger: fullTrigger, asked_by: askedBy };
+const want = { head: head.headRefOid, round: reviewer.round, trigger: reviewer.trigger, asked_by: reviewer.askedBy };
 const wrong = Object.entries(want).filter(([field, value]) => got[field] !== value);
-if (wrong.length) fail(`the record does not match this round: ${wrong.map(([field, value]) => `${field} is ${got[field] ?? 'missing'}, not ${value}`).join('; ')}. Ask for a new round.\n\n${record}`);
+if (wrong.length) {
+  // A wrong record ends this reviewer's claim on the head, so asking again starts a new one.
+  rmSync(roundFile, { force: true });
+  fail(`the record does not match this round: ${wrong.map(([field, value]) => `${field} is ${got[field] ?? 'missing'}, not ${value}`).join('; ')}. Ask for a new round.\n\n${record}`);
+}
 console.log(record);
 process.exit(got.verdict === 'clean' ? 0 : 2);

@@ -41,7 +41,7 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 ## The merge gate, for every PR
 
 1. Run `.agents/verify` if the repo has one. Fix failures before review.
-2. Run `<prompts>/../review.ts <pr url> --round <r> --trigger first|fix|rebase` (`fix` after fixing findings, `rebase` after a rebase, a full round) with a bash timeout of at least 900 seconds; it runs a fresh reviewer on the PR head, checks the record it posts on the PR, and prints it, exiting 0 on `verdict: clean`.
+2. Run `<prompts>/../review.ts <pr url> --round <r> --trigger first|fix|rebase` (`fix` after fixing findings, `rebase` after a rebase, a full round) with a bash timeout of at least 900 seconds; it runs a fresh reviewer on the PR head, checks the record it posts on the PR, and prints it, exiting 0 on `verdict: clean`. The reviewer runs apart from your call, so a timeout ends only your wait: run the same command again, and it waits on that reviewer, or prints its record if it posted, instead of starting a new one.
 3. Fix every finding marked must-fix and caused by this change, and its whole class. Push, then ask for a new round on the new head. Problems the change did not cause become follow-up issues, not fix rounds.
 4. After 3 rounds on one PR with caused must-fixes still open, stop fixing. Either cut scope so the findings no longer apply (then a fresh round), or ask Alex.
 5. Merge with `gh pr merge --squash` only when every check on the head commit passed (`gh pr checks <url> --watch`) and the latest review record names that head commit with `verdict: clean`. A push after the review needs a new round.

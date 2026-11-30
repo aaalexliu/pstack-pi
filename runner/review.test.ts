@@ -215,13 +215,15 @@ test('a record for another head fails and says to ask again', () => {
   assert.equal(r.code, 1);
   assert.match(r.err, new RegExp(`head is d{40}, not ${HEAD}\\. Ask for a new round\\.`));
   assert.equal(r.out, '');
+  assert.equal(t.review(['7', '--round', '2', '--trigger', 'fix']).code, 1);
+  assert.equal(t.starts().length, 2, 'asking again starts a new reviewer');
 });
 
 test('no record fails and shows what the reviewer said', () => {
   const t = setup('none');
   const r = t.review(['7', '--round', '1', '--trigger', 'first']);
   assert.equal(r.code, 1);
-  assert.match(r.err, /no runner-review record with session_id [0-9a-f-]{36} on https:\/\/github.com\/owner\/repo\/pull\/7\. The reviewer exited 1 and said:\nI could not post\./);
+  assert.match(r.err, /no runner-review record with session_id [0-9a-f-]{36} on https:\/\/github.com\/owner\/repo\/pull\/7\. The reviewer ended and said:\nI could not post\./);
 });
 
 test('bad use prints usage, and a missing PI_SESSION_ID is refused before any reviewer starts', () => {
