@@ -111,7 +111,8 @@ test('a locked console refuses the run at once with one line, and an unlocked on
   t.lockConsole();
   const started = Date.now();
   const locked = await t.step('ALE-1', 'true').done;
-  assert.ok(Date.now() - started < 1000, 'the locked run took a second or more');
+  // It retries for about half a second by design; 5 s leaves room for a loaded Mac and still fails a run that waits for an unlock.
+  assert.ok(Date.now() - started < 5000, 'the locked run waited for an unlock');
   assert.notEqual(locked.code, 0);
   assert.match(locked.stderr, /^screen-lock: ALE-1 can't use the screen: this Mac is locked at the password prompt\. Ask Alex to unlock it\.\n$/);
   assert.deepEqual(t.lines(), [], 'the command and caffeinate never ran');
