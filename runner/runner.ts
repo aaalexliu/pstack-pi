@@ -347,12 +347,12 @@ const sessionId = (w: Work) => readOr(rf(w, 'session-id'))?.trim() ?? '';
  */
 type State = { seen: string; dir?: string; stall?: { nudgedAt: number; investigatedAt?: number } };
 const stateFile = (config: Config, key: string) => path.join(config.worktreeRoot, '.state', `${key}.json`);
-/** The state, or null if no lead ever started; a lead from before it has only `.runner/started`. `seen` must be an ISO UTC time, since events compare to it as strings. Throws on a corrupt file, or none where a lead ran: `poll` then counts only events from now. */
+/** The state, or null if no lead ever started. `seen` must be an ISO UTC time, since events compare to it as strings. Throws on a corrupt file, or none where a lead ran: `poll` then counts only events from now. */
 export function readState(config: Config, w: Pick<Work, 'dir' | 'key'>): State | null {
-  const file = stateFile(config, w.key), old = readOr(rf(w, 'started'))?.trim();
-  if (!existsSync(file) && !old) { if (existsSync(rf(w, 'session-id'))) throw new Error(`${file} is missing`); return null; }
+  const file = stateFile(config, w.key);
+  if (!existsSync(file)) { if (existsSync(rf(w, 'session-id'))) throw new Error(`${file} is missing`); return null; }
   let s: State | undefined;
-  try { s = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { seen: old }; } catch { /* corrupt */ }
+  try { s = JSON.parse(readFileSync(file, 'utf8')); } catch { /* corrupt */ }
   if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(String(s?.seen)) || !Number.isFinite(Date.parse(s!.seen)) || (s!.stall && typeof s!.stall.nudgedAt !== 'number')) throw new Error(`${file} is corrupt`);
   return s!.dir && s!.dir !== w.dir ? null : s!;
 }
@@ -607,7 +607,7 @@ async function launch(ctx: Ctx, w: Work, events: Event[], running: Work[]) {
   put(rf(w, 'input.md'), startMessage(ctx, w, events, running));
   // The heartbeat reads the ticket from here, so it needs no Linear call and survives a runner restart.
   put(rf(w, 'work.json'), JSON.stringify(w));
-  for (const file of ['takeover', 'held', 'started', 'passed', 'stall.json', START_FAILED]) rmSync(rf(w, file), { force: true });
+  for (const file of ['takeover', 'held', 'passed', 'stall.json', START_FAILED]) rmSync(rf(w, file), { force: true });
   const pi = (...extra: string[]) => [bin('pi'), '--session-id', sessionId(w), '-e', SUBAGENT_DONE,
     '--model', w.models.lead, '--thinking', ctx.config.thinking, '--append-system-prompt', path.join(PROMPTS, 'lead.md'), ...extra].map(sh).join(' ');
   put(rf(w, 'lead.sh'), [

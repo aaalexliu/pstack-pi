@@ -304,7 +304,6 @@ test('a delegated ticket starts one lead in tmux with the session, the subagent_
   assert.equal(status.length, 1);
   assert.match(status[0].body, /^\*\*Runner:\*\* Lead running/);
   assert.ok(Date.parse(readStateOf(t.config, 1).seen) > Date.parse('2026-01-02'), 'the one state file records the start');
-  assert.ok(!existsSync(path.join(dir, '.runner', 'started')));
 });
 
 test('a ticket filed already delegated starts its lead: Linear history has no delegation entry for it', async () => {
@@ -1152,17 +1151,14 @@ test('a corrupt state file under a live lead leaves the lead running; it counts 
   assert.match(t.asks()[0]?.body ?? '', /the lead stopped with nothing handed in/);
 });
 
-test('readState reads the start an older runner kept, and rejects a state it cannot trust', () => {
+test('readState rejects a state it cannot trust', () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'job-runner-state-'));
   const config = { worktreeRoot: root } as Config;
   const w = { key: 'ALE-1', dir: path.join(root, 'job-ale-1-x') };
   const runner = path.join(w.dir, '.runner');
   mkdirSync(runner, { recursive: true });
   assert.equal(readState(config, w), null, 'a ticket never started has no state');
-  put(path.join(runner, 'started'), '2026-01-01T00:00:00.000Z\n');
   put(path.join(runner, 'session-id'), 'abc');
-  assert.deepEqual(readState(config, w), { seen: '2026-01-01T00:00:00.000Z' }, 'an older lead start counts');
-  rmSync(path.join(runner, 'started'));
   assert.throws(() => readState(config, w), /ALE-1\.json is missing/);
   mkdirSync(path.join(root, '.state'));
   for (const bad of ['', 'null', '[]', '"x"', '{}', '{"seen":"soon"}', '{"seen":"1"}', '{"seen":1}', '{"seen":"2026-01-01"}', '{"seen":"2026-13-01T00:00:00Z"}', '{"seen":"2026-01-01T00:00:00Z","stall":{"nudgedAt":"x"}}']) {
@@ -1173,40 +1169,6 @@ test('readState reads the start an older runner kept, and rejects a state it can
   assert.deepEqual(readState(config, w), { seen: '2026-01-02T00:00:00Z', stall: { nudgedAt: 5 } });
   put(path.join(root, '.state', 'ALE-1.json'), JSON.stringify({ seen: '2026-01-02T00:00:00Z', dir: path.join(root, 'job-ale-1') }));
   assert.equal(readState(config, w), null, 'a lead that ran in another folder, such as one with no repo, is not this folder\'s lead');
-});
-
-test('a lead running under the old files keeps working: its old start counts, and its next start moves to the state file', async () => {
-  const job = issue(1, { state: 'In Progress' });
-  const t = setup([job], { stallMinutes: 5 });
-  const agent = path.join(t.root, 'agent');
-  process.env.PI_CODING_AGENT_DIR = agent;
-  try {
-    await t.run('--once');
-    const runner = path.join(t.dirOf(1), '.runner');
-    // As an older runner left a lead it started 20 minutes ago: no state file.
-    const started = new Date(Date.now() - 20 * 60000).toISOString();
-    rmSync(stateOf(t.config, 1));
-    put(path.join(runner, 'started'), started);
-    t.setLive('ALE-1');
-    await t.run('--once');
-    assert.deepEqual(t.tmux().filter((a) => a[0] === 'send-keys').map((a) => a.at(-1)!.slice(0, 20)), ['Escape', 'No progress from you', 'Enter'], 'quiet since its old start: one nudge');
-    assert.equal(readStateOf(t.config, 1).seen, started, 'the nudge wrote the old start into the state file');
-    assert.equal(t.asks().length, 0);
-    // An older lead that exited: only a comment after its start starts it again.
-    t.setLive();
-    rmSync(stateOf(t.config, 1));
-    put(path.join(runner, 'started'), later());
-    job.comments.push({ id: 'r-1', body: '**Needs Alex:** A or B?', createdAt: started, user: { name: RUNNER } });
-    await t.run('--once');
-    assert.equal(t.leads().length, 1, 'nothing since its start: the open ask is waited on');
-    job.comments.push({ id: 'c-1', body: 'Go on.', createdAt: later(), user: { name: ALEX } });
-    await t.run('--once');
-    assert.equal(t.leads().length, 2);
-    assert.match(t.leads()[1].input, /Events since your last start:\n- \S+ ALE-1: Alex Example commented: Go on\.\n\n/);
-    assert.ok(!existsSync(path.join(runner, 'started')), 'the start dropped the old file');
-  } finally {
-    delete process.env.PI_CODING_AGENT_DIR;
-  }
 });
 
 test('a refused folder gets no runner files; the failed attempt is kept outside it', async () => {
