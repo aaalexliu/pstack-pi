@@ -131,8 +131,10 @@ test('a third run waits while two hold slots, says who holds them, and starts on
   const third = hold('ALE-3');
   await until(() => third.stderr().includes('waits'));
   assert.match(third.stderr(), /^vm-slot: ALE-3 waits for a VM slot, held by ALE-1 since \d+:\d\d [AP]M \w+ and ALE-2 since /);
+  // A run that starts early calls tart at once, though its VM may boot slower than this wait, so watch tart, not the log.
+  const calls = t.calls();
   await setTimeout(1500);
-  assert.ok(!t.lines().some((line) => line.startsWith('ALE-3')), 'the third run started while two held slots');
+  assert.equal(t.calls(), calls, 'the third run used tart while two held slots');
   t.release('ALE-1');
   await until(() => t.lines().includes('ALE-3 start vm-slot-1'));
   assert.deepEqual(t.lines().slice(-2), ['ALE-1 end', 'ALE-3 start vm-slot-1']);
