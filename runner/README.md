@@ -21,7 +21,7 @@ Linear tells the runner about a change through a webhook, so the runner acts wit
 Linear webhook (Issue, Comment) -> POST 127.0.0.1:8787/linear
   bad Linear-Signature, or webhookTimestamp over 60 s off -> 401
   else 200 at once, then the work:
-    the issue id (an Issue's own id, a Comment's issueId) -> the open ticket it is, or whose sub-issue it is
+    the issue id (an Issue's own id, a Comment's issueId) -> the open ticket it is, whose sub-issue it is, or that it blocks
     not a ticket delegated to runnerUser                  -> nothing
     else the per-ticket read and event rule below, for that ticket only
     lead running -> pass the event to it
@@ -41,7 +41,7 @@ When an event by a person lands, by webhook or poll, the runner acks it within s
 
 - a comment gets a 👀 reaction (`reactionCreate`, emoji `eyes`). The runner skips a comment that already has its 👀, so webhook retries, the backup poll and restarts never add a second.
 - an event that is not a comment, such as a delegation, gets the status comment update when the lead starts.
-- when a limit blocks the start, the runner also replies "Seen. Waiting to start: <reason>" once.
+- when a limit or a blocker holds the start, the runner also replies "Seen. Waiting to start: <reason>" once.
 
 ### Events for a running lead
 
@@ -56,6 +56,11 @@ It names where the event happened (the ticket or a sub-issue), who did what, and
 ```text
 each pass, per open ticket delegated to runnerUser (Todo, or a started state such as In Progress or In Review):
   lead live in tmux            -> leave it; nudge it, then start an investigator, if it went quiet
+  Todo, any event, a Canceled "blocked by" issue
+                               -> assign Alex, then comment: "blocker <link> was canceled", once; wait while an ask is open;
+                                  his answer starts the lead
+  Todo, any event, a "blocked by" issue not Done
+                               -> wait; reply "Seen. Waiting to start: blocked by <link>" once
   any event since its start    -> start the lead; its start message lists the events, and it judges what they mean
                                   if a limit blocks the start: reply "Seen. Waiting to start: <reason>" once
   no event, open ask           -> wait (Alex assigned)
@@ -63,7 +68,7 @@ each pass, per open ticket delegated to runnerUser (Todo, or a started state suc
 order: the ticket whose oldest unseen event is oldest goes first
 ```
 
-The start rule reads one fact per ticket: `seen`, the time up to which the lead has seen every event. It lives in one state file per ticket, `<worktreeRoot>/.state/KEY.json`, never inside a folder the runner may have refused, and the runner writes it whole or not at all (temp file, flush, rename). A start sets `seen` to now and `dir` to the lead's folder, and the heartbeat counts from it. A state whose `dir` is another folder reads as no state, so a lead's first start in a new folder gets every event since the ticket was filed. A failed start and an event a live lead's log shows also move it, so only a new event retries a failed start. The stall check adds `stall` to the same file. In all the runner keeps 27 facts: 13 files, 1 tmux option, 5 marks in Linear and 8 in memory; the [mechanism ledger](#mechanism-ledger) lists them.
+The start rule reads one fact per ticket: `seen`, the time up to which the lead has seen every event. It lives in one state file per ticket, `<worktreeRoot>/.state/KEY.json`, never inside a folder the runner may have refused, and the runner writes it whole or not at all (temp file, flush, rename). A start sets `seen` to now and `dir` to the lead's folder, and the heartbeat counts from it. A state whose `dir` is another folder reads as no state, so a lead's first start in a new folder gets every event since the ticket was filed. A failed start and an event a live lead's log shows also move it, so only a new event retries a failed start. The stall check adds `stall` to the same file. In all the runner keeps 28 facts: 13 files, 1 tmux option, 6 marks in Linear and 8 in memory; the [mechanism ledger](#mechanism-ledger) lists them.
 
 A corrupt state file, or a missing one where a lead has run (the worktree has `.runner/session-id`), means the runner cannot tell which events the lead saw. It writes a fresh state whose `seen` is now, so it never starts a lead on its own. With nothing new, the next move asks you, "the runner lost its state (<file> is corrupt), so it counts only events from now", and your reply is a new event that starts the lead: the ticket is not stranded. A crash between the reset and the ask still ends in an ask, the usual "the lead stopped with nothing handed in". A live lead keeps running; if it exits with nothing new, that usual ask follows. A runner from before the state file kept the start in `<worktree>/.runner/started`; with no state file, the runner reads `seen` from it, and the next lead start deletes it along with the older `.runner/passed` and `.runner/stall.json`. It does not read `passed`, `stall.json` or `<worktreeRoot>/.attempts/KEY`: at the switch, an event an older runner passed to a live lead may start that lead once more after it exits, a quiet lead may get one more nudge, and a refused start is tried once more. On 2026-11-17 alex-m1 had no `passed` or `.attempts` file and one `stall.json`.
 
@@ -79,7 +84,7 @@ What Linear showed on 2026-11-16, and what the runner does with it:
 - History, comments and children all come newest first. The runner pages back through comments and history until it passes the lead's last start, so a busy ticket cannot hide an event past the first page of 25.
 - A comment does not move an issue's `updatedAt`, and a change on a sub-issue does not move its parent's. So the list query fetches, for the ticket and each sub-issue, `updatedAt` and the newest comment. When none of them is newer than the lead's last start, or than the last read that found no events, the runner skips the per-ticket read. A live lead costs no per-ticket read either.
 
-The runner and every lead share the app user's Linear budgets: 5,000 requests and 2,000,000 complexity points an hour. One poll is one list query of about 17 points, plus, for each ticket that changed, one read of about 310 points per changed issue in it. Complexity grows with each page size asked for, so the read asks only for the ticket and sub-issues that changed, 25 entries a page; asking for all 100 sub-issues at 50 a page cost 1,236 points. On a 429 the runner waits as long as `Retry-After` says, logs it, and tries again.
+The runner and every lead share the app user's Linear budgets: 5,000 requests and 2,000,000 complexity points an hour. One poll is one list query of about 200 points, most of it each ticket's "blocked by" relations (21 points without them on 13 tickets), plus, for each ticket that changed, one read of about 310 points per changed issue in it. Complexity grows with each page size asked for, so the read asks only for the ticket and sub-issues that changed, 25 entries a page; asking for all 100 sub-issues at 50 a page cost 1,236 points. On a 429 the runner waits as long as `Retry-After` says, logs it, and tries again.
 
 A live lead belongs to the lead: the runner never starts, restarts or kills it. Events reach it when you attach and type, or after it exits, since the next start lists them.
 
@@ -225,7 +230,7 @@ If any step fails, the runner removes the half-made copy and makes a linked work
 
 ## Mechanism ledger
 
-Every mechanism in `runner.ts`, `routines.ts` and `checkout.ts`: 25 writes and processes, 27 facts, 18 config fields, 9 other inputs and 15 timers. [ledger.test.ts](ledger.test.ts) fails when the ledger misses a config field, a state file, a Linear mutation or a tmux command the code has, or names a config field or function the code no longer has. It cannot check the timers, the "Paid for by" column or the "Fired" column; a person fills those in.
+Every mechanism in `runner.ts`, `routines.ts` and `checkout.ts`: 25 writes and processes, 28 facts, 18 config fields, 10 other inputs and 15 timers. [ledger.test.ts](ledger.test.ts) fails when the ledger misses a config field, a state file, a Linear mutation or a tmux command the code has, or names a config field or function the code no longer has. It cannot check the timers, the "Paid for by" column or the "Fired" column; a person fills those in.
 
 The last column counts fires on the one live host from 2026-11-14 to 2026-11-17 10:00 EST. It has three sources:
 
@@ -289,6 +294,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | Linear: a `Seen.` reply newer than the event means "acked" | `ack` | [#100](https://github.com/aaalexliu/pstack-pi/pull/100) | Log does not show it |
 | Linear: the runner's own 👀 means "reacted" | `react`, `eventsOf` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) | Log does not show it |
 | Linear: a `**Needs Alex:**` comment with no comment by `askAssignee` after it is an open ask | `nextMove`, `poll`, `ask` | [#109](https://github.com/aaalexliu/pstack-pi/pull/109): 62 asks in 26 minutes; the open ask is the circuit breaker | New, no history |
+| Linear: a `**Needs Alex:**` comment that links a Canceled blocker means the runner asked about it | `nextMove` | [ALE-452](https://linear.app/aaalexliu/issue/ALE-452): a canceled blocker gets one ask, and Alex's answer starts the lead | New, no history |
 | Linear: the `runner-routine <name> <time>` line marks a filed run | `createDueRoutines`, `newEvents` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) | 0 |
 | Memory: `quiet`, tickets read with no events, so they are not read again | `poll` | [#107](https://github.com/aaalexliu/pstack-pi/pull/107): the per-ticket read costs about 310 points of a shared budget | Log does not show it |
 | Memory: `reacted`, comments given a 👀 this run | `react` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) | Log does not show it |
@@ -336,6 +342,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | Ticket line `Lead model:` or `Implement model:` | `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61), [#68](https://github.com/aaalexliu/pstack-pi/pull/68) | Log does not show it |
 | Ticket line `Review model:` | `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Log does not show it |
 | Ticket line `Needs: screen` | `needsScreen`, `runningEntry`, `startMessage` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). [#108](https://github.com/aaalexliu/pstack-pi/pull/108) made it a note for other leads | On 7 of 12 tickets. 57 "Not starting" log lines before [#108](https://github.com/aaalexliu/pstack-pi/pull/108), none since |
+| Linear: the ticket's "blocked by" relations (`inverseRelations` of type `blocks`) | `blockersOf`, `nextMove`, `poll` | [ALE-452](https://linear.app/aaalexliu/issue/ALE-452): a ticket queued behind another had to sit in Backlog until someone moved it | New, no history |
 | The repo label | `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | 12 tickets |
 
 ### Timers and schedules
@@ -358,7 +365,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | A failed pass waits for the next pass | `poll`, `main` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | 0 "failed" lines |
 | A failed start waits for a new event | `poll`, `writeState` | [#109](https://github.com/aaalexliu/pstack-pi/pull/109): 62 asks in 26 minutes | 0 failed starts on disk |
 
-Size limits are not in the ledger: 100 sub-issues, pages of 25, a 1 MB webhook body, a 1 MB log tail and a passed event cut at 1,500 characters.
+Size limits are not in the ledger: 100 sub-issues, 50 relations to a ticket, pages of 25, a 1 MB webhook body, a 1 MB log tail and a passed event cut at 1,500 characters.
 
 ## Config
 
