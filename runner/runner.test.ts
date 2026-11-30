@@ -16,6 +16,8 @@ type FakeIssue = {
   id: string; identifier: string; title: string; description: string; url: string; createdAt: string;
   team: string; project?: string | null; state: string; delegate: string | null; assignee: string | null; parent: string | null; labels: string[]; comments: FakeComment[];
   history: FakeChange[];
+  /** Relations from other issues: `blocks` from an issue this one is blocked by. */
+  inverse?: { type: string; from: string }[];
 };
 
 const RUNNER = 'runner test';
@@ -152,6 +154,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       const page = open.slice(from, from + 100);
       return data({ issues: {
         nodes: page.map((i) => ({ ...listed(i), state: { type: TYPES[i.state] }, labels: { nodes: i.labels.map((name) => ({ name })) },
+          inverseRelations: { nodes: (i.inverse ?? []).slice(0, 50).map((r) => { const b = find(r.from); return { type: r.type, issue: { id: b.id, identifier: b.identifier, url: b.url, state: { type: TYPES[b.state] } } }; }), pageInfo: { hasNextPage: (i.inverse ?? []).length > 50 } },
           children: { nodes: issues.filter((c) => c.parent === i.id).reverse().map(listed), pageInfo: { hasNextPage: false } } })),
         pageInfo: { hasNextPage: from + 100 < open.length || faults.includes('NoCursor'), endCursor: faults.includes('NoCursor') ? null : String(from + 100) },
       } });
@@ -943,6 +946,64 @@ test('a blocked ticket with an event acks it once, in the comment thread, naming
   assert.equal(t.leads().length, 1);
 });
 
+test('a Todo ticket blocked by an open issue gets one ack naming it and no lead; a related issue does not hold it; it starts once the blocker is Done', async () => {
+  const blocker = issue(2, { delegate: null, state: 'In Progress' });
+  const job = issue(1, { inverse: [{ type: 'blocks', from: 'id-2' }, { type: 'related', from: 'id-3' }] });
+  const t = setup([job, blocker, issue(3, { delegate: null })]);
+  await t.run('--once');
+  await t.run('--once');
+  assert.equal(t.leads().length, 0);
+  assert.equal(job.state, 'Todo');
+  assert.deepEqual(job.comments.map((c) => c.body), ['Seen. Waiting to start: blocked by [ALE-2](https://linear.app/x/issue/ALE-2).']);
+  blocker.state = 'Done';
+  await t.run('--once');
+  assert.equal(t.leads().length, 1);
+  assert.equal(job.state, 'In Progress');
+  assert.match(t.leads()[0].input, /Events since your last start:\n- 2026-01-01T00:00:00Z The ticket was filed\.\n- 2026-01-01T00:00:01Z ALE-1: Alex Example delegated it to runner test\n/, 'the lead hears the events it waited on');
+});
+
+test('a Todo ticket with an open blocker past the 50 relations the runner reads waits and says why', async () => {
+  const related = Array.from({ length: 50 }, (_, k) => ({ type: 'related', from: `id-${k + 10}` }));
+  const job = issue(1, { inverse: [...related, { type: 'blocks', from: 'id-2' }] });
+  const t = setup([job, issue(2, { delegate: null, state: 'In Progress' }), ...related.map((_, k) => issue(k + 10, { delegate: null, state: 'Done' }))]);
+  await t.run('--once');
+  await t.run('--once');
+  assert.equal(t.leads().length, 0);
+  assert.deepEqual(job.comments.map((c) => c.body), ['Seen. Waiting to start: over 50 issues relate to it, more than the runner reads, so it cannot tell whether a blocker is open.']);
+});
+
+test('a webhook for a blocker that turned Done starts the ticket it blocks', async () => {
+  const blocker = issue(2, { delegate: null, state: 'In Progress' });
+  const job = issue(1, { inverse: [{ type: 'blocks', from: 'id-2' }] });
+  const t = setup([job, blocker]);
+  const srv = await t.serve();
+  try {
+    await srv.post({ type: 'Issue', data: { id: 'id-2' } });
+    assert.equal(t.leads().length, 0);
+    blocker.state = 'Done';
+    await srv.post({ type: 'Issue', data: { id: 'id-2' } });
+    assert.equal(t.leads().length, 1);
+  } finally { await srv.close(); }
+});
+
+test('a Canceled blocker gets one ask naming it and no lead; Alex\'s answer starts the lead', async () => {
+  const job = issue(1, { inverse: [{ type: 'blocks', from: 'id-2' }] });
+  const t = setup([job, issue(2, { delegate: null, state: 'Canceled' })]);
+  await t.run('--once');
+  await t.run('--once');
+  await t.run('--once');
+  assert.equal(t.leads().length, 0);
+  assert.equal(t.asks().length, 1);
+  assert.match(t.asks()[0].body, /^\*\*Needs Alex:\*\* blocker \[ALE-2\]\(https:\/\/linear\.app\/x\/issue\/ALE-2\) was canceled, so this work may no longer make sense\./);
+  assert.equal(job.assignee, ALEX);
+  assert.equal(job.state, 'Todo');
+  job.comments.push({ id: 'a1', body: 'Still do it.', createdAt: later(), user: { name: ALEX } });
+  await t.run('--once');
+  assert.equal(t.leads().length, 1);
+  assert.match(t.leads()[0].input, /Alex Example commented: Still do it\./);
+  assert.equal(t.asks().length, 1);
+});
+
 test('two screen tickets start together, and running.json lists the running leads with the screen flag', async () => {
   const screen = 'Make it work.\nNeeds: screen';
   const t = setup([issue(1, { description: screen }), issue(2, { description: screen }), issue(3)], { maxLeads: 3 });
@@ -1431,7 +1492,7 @@ test('--dry-run prints each move and writes nothing', async () => {
   assert.ok(!existsSync(t.config.worktreeRoot));
 });
 
-const ticket = (fields: Partial<Ticket>): Ticket => ({ state: 'started', assignee: null, asking: false, description: '', createdAt: '2026-01-01T00:00:00Z', mine: [], children: [], events: [], ...fields });
+const ticket = (fields: Partial<Ticket>): Ticket => ({ state: 'started', assignee: null, asking: false, description: '', createdAt: '2026-01-01T00:00:00Z', mine: [], children: [], events: [], blockers: [], ...fields });
 
 test('nextMove follows the model: start on an event, else wait on an open ask, else ask', () => {
   const started = '2026-01-02T00:00:00Z';
@@ -1445,6 +1506,9 @@ test('nextMove follows the model: start on an event, else wait on an open ask, e
   assert.deepEqual(nextMove(ticket({ description: 'Do it.\n\nrunner-routine audit 2026-01-01T09:00:00.000Z' }), null), { kind: 'start', events: [{ at: '2026-01-01T00:00:00Z', what: 'A routine filed this ticket.' }] }, 'a routine ticket starts on its creation');
   assert.deepEqual(nextMove(ticket({}), null), { kind: 'start', events: [{ at: '2026-01-01T00:00:00Z', what: 'The ticket was filed.' }] }, 'a ticket never started starts on its creation');
   assert.equal(nextMove(ticket({}), started).kind, 'ask', 'its creation counts once');
+  const open = { id: 'id-2', identifier: 'ALE-2', url: 'u2', state: { type: 'started' } };
+  assert.deepEqual(nextMove(ticket({ state: 'unstarted', blockers: [open] }), null).kind, 'hold');
+  assert.deepEqual(nextMove(ticket({ state: 'started', blockers: [open] }), null).kind, 'start', 'only a Todo ticket waits on its blockers');
 });
 
 const shells = ['sh', 'zsh'].filter((shell) => { try { execFileSync(shell, ['-c', 'true']); return true; } catch { return false; } });

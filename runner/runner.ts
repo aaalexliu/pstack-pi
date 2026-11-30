@@ -49,7 +49,11 @@ type Newest = { updatedAt: string; comments: { nodes: { createdAt: string }[] } 
 type Issue = Newest & {
   assignee: { name: string } | null; asked: { nodes: { createdAt: string }[] }; answered: { nodes: { createdAt: string }[] }; id: string; identifier: string; title: string; description: string | null; url: string; createdAt: string; state: { type: string }; labels: { nodes: { name: string }[] };
   children: { nodes: (Child & Newest)[]; pageInfo: { hasNextPage: boolean } };
+  /** Its relations from other issues. One of type `blocks` names an issue this ticket is blocked by. */
+  inverseRelations: { nodes: { type: string; issue: Blocker }[]; pageInfo: { hasNextPage: boolean } };
 };
+/** An issue a ticket is blocked by. `state.type` is `completed` for Done and `canceled` for Canceled. A ticket's `blockers` is null when it has more relations than the list query reads. */
+export type Blocker = { id: string; identifier: string; url: string; state: { type: string } };
 type Page<T> = { nodes: T[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
 /** A sub-issue of a ticket. */
 export type Child = { id: string; identifier: string; title: string; url: string; createdAt: string };
@@ -62,7 +66,7 @@ export type Event = { at: string; what: string; issue?: string; comment?: { id: 
  * What Linear says about a ticket this poll. `state` is the state type: `unstarted` for Todo, `started` for In Progress or In Review.
  * `asking` says an ask is open: the newest `**Needs Alex:**` comment has no comment by Alex after it. `events` and `mine`, the runner's comments, cover the ticket and its sub-issues back to the lead's last start.
  */
-export type Ticket = { state: string; assignee: string | null; asking: boolean; description: string; createdAt: string; mine: Comment[]; children: Child[]; events: Event[] };
+export type Ticket = { state: string; assignee: string | null; asking: boolean; description: string; createdAt: string; mine: Comment[]; children: Child[]; events: Event[]; blockers: Blocker[] | null };
 /** A ticket as the runner sees it this poll. With no repo label, `repo` and `branch` are empty and `dir` is a folder with no repo. */
 export type Work = { id: string; key: string; title: string; url: string; description: string; repo: string; branch: string; dir: string; models: { lead: string; review: string } };
 /**
@@ -79,15 +83,18 @@ type Ctx = {
   /** Per message typed into a live lead, when the runner last typed it, so it retypes at most once a minute. */
   typed: Map<string, number>;
 };
-/** The runner's move for an idle ticket. It mirrors `model/Ticket.tla`: wait, start the lead, or ask Alex. */
-export type Move = { kind: 'wait' } | { kind: 'start'; events: Event[] } | { kind: 'ask' };
+/**
+ * The runner's move for an idle ticket. It mirrors `model/Ticket.tla`: wait, start the lead, or ask Alex. `hold` is a
+ * start that waits on blockers, and an ask with `why` is about a canceled blocker; the model leaves blockers out.
+ */
+export type Move = { kind: 'wait' } | { kind: 'start'; events: Event[] } | { kind: 'hold'; events: Event[]; reason: string } | { kind: 'ask'; why?: string };
 
 /** Linear's canonical name for 👀. A reaction on a person's comment is the runner's ack that it saw it. */
 const EYES = 'eyes';
 const PROMPTS = fileURLToPath(new URL('./prompts/', import.meta.url));
 const SUBAGENT_DONE = fileURLToPath(new URL('../extensions/interactive-subagents/pi-extension/subagents/subagent-done.ts', import.meta.url));
 const NEWEST = 'updatedAt comments(first: 1) { nodes { createdAt } }';
-const ISSUE_FIELDS = `assignee { name } asked: comments(first: 1, filter: { body: { startsWith: "**Needs Alex:**" }, user: { name: { eq: $user } } }) { nodes { createdAt } } answered: comments(first: 1, filter: { user: { name: { eq: $alex } } }) { nodes { createdAt } } id identifier title description url createdAt state { type } labels { nodes { name } } ${NEWEST} children(first: 100) { nodes { id identifier title url createdAt ${NEWEST} } pageInfo { hasNextPage } }`;
+const ISSUE_FIELDS = `assignee { name } asked: comments(first: 1, filter: { body: { startsWith: "**Needs Alex:**" }, user: { name: { eq: $user } } }) { nodes { createdAt } } answered: comments(first: 1, filter: { user: { name: { eq: $alex } } }) { nodes { createdAt } } id identifier title description url createdAt state { type } labels { nodes { name } } ${NEWEST} children(first: 100) { nodes { id identifier title url createdAt ${NEWEST} } pageInfo { hasNextPage } } inverseRelations(first: 50) { nodes { type issue { id identifier url state { type } } } pageInfo { hasNextPage } }`;
 /** Variables a lead keeps from the runner's environment. Every other `PI_*` and `PSTACK_*` belongs to another session. */
 const KEEP_ENV = ['PI_AUTH_PROFILE', 'PI_CODING_AGENT_DIR', 'JOB_RUNNER_CONFIG'];
 /** The runner's config file. The lead's `ticket` command reads it too. */
@@ -426,6 +433,7 @@ async function pass(ctx: Ctx, w: Work, ticket: Ticket, events: Event[]) {
 }
 
 /** The newest change or comment Linear shows on the ticket or a sub-issue. A sub-issue's change does not touch the ticket's `updatedAt`, nor does a comment. */
+const blockersOf = (issue: Issue) => (issue.inverseRelations.pageInfo.hasNextPage ? null : issue.inverseRelations.nodes.filter((r) => r.type === 'blocks').map((r) => r.issue));
 const newest = (i: Newest) => [i.updatedAt, ...i.comments.nodes.map((c) => c.createdAt)].sort().at(-1)!;
 const touched = (issue: Issue) => [issue, ...issue.children.nodes].map(newest).sort().at(-1)!;
 
@@ -442,11 +450,24 @@ export function newEvents(ticket: Ticket, attempted: string | null): Event[] {
 /**
  * The runner's move for a ticket whose lead is not running. Any event since the lead's last start starts it, even one
  * assigned to Alex: the lead judges whether it answers its ask. With none, one assigned to Alex waits; any other gets an ask.
+ * A Todo ticket blocked by an issue that is not Done does not start. A Canceled blocker gets one ask, judged from the
+ * runner's own comments, and waits while an ask is open; Alex's answer starts the lead. Any other open blocker holds it.
  */
 export function nextMove(ticket: Ticket, attempted: string | null): Move {
   const events = newEvents(ticket, attempted);
-  if (events.length) return { kind: 'start', events };
-  return ticket.asking ? { kind: 'wait' } : { kind: 'ask' };
+  if (!events.length) return ticket.asking ? { kind: 'wait' } : { kind: 'ask' };
+  if (ticket.state !== 'unstarted') return { kind: 'start', events };
+  if (!ticket.blockers) return { kind: 'hold', events, reason: 'over 50 issues relate to it, more than the runner reads, so it cannot tell whether a blocker is open' };
+  const link = (b: Blocker) => `[${b.identifier}](${b.url})`;
+  const canceled = ticket.blockers.filter((b) => b.state.type === 'canceled');
+  if (canceled.length && ticket.asking) return { kind: 'wait' };
+  const unasked = canceled.filter((b) => !ticket.mine.some((c) => c.body.startsWith('**Needs Alex:**') && c.body.includes(link(b))));
+  if (unasked.length) {
+    const many = unasked.length > 1;
+    return { kind: 'ask', why: `${many ? 'blockers' : 'blocker'} ${unasked.map(link).join(', ')} ${many ? 'were' : 'was'} canceled, so this work may no longer make sense` };
+  }
+  const open = ticket.blockers.filter((b) => !['completed', 'canceled'].includes(b.state.type));
+  return open.length ? { kind: 'hold', events, reason: `blocked by ${open.map(link).join(', ')}` } : { kind: 'start', events };
 }
 
 /**
@@ -839,7 +860,7 @@ async function reapClosed(ctx: Ctx, open: Issue[]) {
 
 /**
  * One pass over the open tickets delegated to the runner. A full poll takes every one. A webhook pass takes `only`
- * the tickets an issue id names: the ticket itself, or the parent of a sub-issue. A ticket not
+ * the tickets an issue id names: the ticket itself, the parent of a sub-issue, or a ticket it blocks. A ticket not
  * delegated to the runner is not in the list, so a webhook about it does nothing. `audit` marks the backup poll,
  * which logs each event no webhook delivered.
  */
@@ -850,7 +871,8 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
   const issues = await linear.issues();
   if (!dryRun && !opts.only) await reapClosed(ctx, issues);
   const only = opts.only;
-  const mine = (i: Issue) => !only || only.includes(i.id) || i.children.nodes.some((c) => only.includes(c.id));
+  const mine = (i: Issue) => !only || only.includes(i.id) || i.children.nodes.some((c) => only.includes(c.id))
+    || !!blockersOf(i)?.some((b) => only.includes(b.id));
   for (const issue of issues) {
     // Lead slots and the screen count every live lead, so a webhook pass still looks at the tickets it does not act on.
     const w = workFor(config, issue);
@@ -873,7 +895,7 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
     // So any other assign, such as the GitHub link's when a PR links, is undone.
     const asking = (issue.asked.nodes[0]?.createdAt ?? '') > (issue.answered.nodes[0]?.createdAt ?? '');
     if (!dryRun && (asking || isLive) && asking !== (issue.assignee?.name === config.askAssignee)) { await linear.assign(issue.id, asking); issue.assignee = asking ? { name: config.askAssignee } : null; }
-    const ticket = seen && { state: issue.state.type, assignee: issue.assignee?.name ?? null, asking, description: w.description, createdAt: issue.createdAt, children: issue.children.nodes, ...seen };
+    const ticket = seen && { state: issue.state.type, assignee: issue.assignee?.name ?? null, asking, description: w.description, createdAt: issue.createdAt, children: issue.children.nodes, blockers: blockersOf(issue), ...seen };
     if (isLive) tickets.push({ w, live: true, ticket: ticket && ticket.events.length ? ticket : null });
     else if (ticket) tickets.push({ w, live: false, lost, ticket });
   }
@@ -906,17 +928,15 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
       const move = nextMove(ticket, readState(config, w)?.seen ?? null);
       if (dryRun) { console.log(`${w.key}: ${move.kind}`); continue; }
       if (move.kind === 'wait') continue;
-      if (move.kind === 'start') {
-        note(w, move.events);
-        await react(ctx, move.events);
-      }
       if (move.kind === 'ask') {
-        const failed = lost ? null : startFailure(w);
+        const failed = lost || move.why ? null : startFailure(w);
         if (failed) console.error(`${w.key}: ${failed.why}\n${failed.stderr}`);
-        await ask(ctx, w, lost ?? failed?.why ?? 'the lead stopped with nothing handed in', failed?.stderr);
+        await ask(ctx, w, move.why ?? lost ?? failed?.why ?? 'the lead stopped with nothing handed in', failed?.stderr);
         continue;
       }
-      const reason = startBlock({
+      note(w, move.events);
+      await react(ctx, move.events);
+      const reason = move.kind === 'hold' ? move.reason : startBlock({
         running: running.length, maxLeads: config.maxLeads, freeMemory: free, minFreeMemory: config.minFreeMemoryPercent,
       });
       if (reason) {
