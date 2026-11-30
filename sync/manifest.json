@@ -1165,6 +1165,11 @@
           "find": "Verification always runs on the `swarm-worker` role at its starting level.",
           "replace": "Verification always runs on the `swarm-worker` role at its starting level, up to `high`.",
           "count": 1
+        },
+        {
+          "find": "deploys, data deletion, customer messages.",
+          "replace": "deploys, data deletion, customer messages, and out-of-band changes to live cloud resources or managed schemas (any change outside the IaC or migration path). A request to test or deploy does not authorize a different, destructive method.",
+          "count": 1
         }
       ]
     },
