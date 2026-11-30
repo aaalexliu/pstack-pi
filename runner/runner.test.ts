@@ -154,7 +154,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       const page = open.slice(from, from + 100);
       return data({ issues: {
         nodes: page.map((i) => ({ ...listed(i), state: { type: TYPES[i.state] }, labels: { nodes: i.labels.map((name) => ({ name })) },
-          inverseRelations: { nodes: (i.inverse ?? []).map((r) => { const b = find(r.from); return { type: r.type, issue: { id: b.id, identifier: b.identifier, url: b.url, state: { type: TYPES[b.state] } } }; }) },
+          inverseRelations: { nodes: (i.inverse ?? []).slice(0, 50).map((r) => { const b = find(r.from); return { type: r.type, issue: { id: b.id, identifier: b.identifier, url: b.url, state: { type: TYPES[b.state] } } }; }), pageInfo: { hasNextPage: (i.inverse ?? []).length > 50 } },
           children: { nodes: issues.filter((c) => c.parent === i.id).reverse().map(listed), pageInfo: { hasNextPage: false } } })),
         pageInfo: { hasNextPage: from + 100 < open.length || faults.includes('NoCursor'), endCursor: faults.includes('NoCursor') ? null : String(from + 100) },
       } });
@@ -931,6 +931,16 @@ test('a Todo ticket blocked by an open issue gets one ack naming it and no lead;
   assert.equal(t.leads().length, 1);
   assert.equal(job.state, 'In Progress');
   assert.match(t.leads()[0].input, /Events since your last start:\n- 2026-01-01T00:00:00Z The ticket was filed\.\n- 2026-01-01T00:00:01Z ALE-1: Alex Example delegated it to runner test\n/, 'the lead hears the events it waited on');
+});
+
+test('a Todo ticket with an open blocker past the 50 relations the runner reads waits and says why', async () => {
+  const related = Array.from({ length: 50 }, (_, k) => ({ type: 'related', from: `id-${k + 10}` }));
+  const job = issue(1, { inverse: [...related, { type: 'blocks', from: 'id-2' }] });
+  const t = setup([job, issue(2, { delegate: null, state: 'In Progress' }), ...related.map((_, k) => issue(k + 10, { delegate: null, state: 'Done' }))]);
+  await t.run('--once');
+  await t.run('--once');
+  assert.equal(t.leads().length, 0);
+  assert.deepEqual(job.comments.map((c) => c.body), ['Seen. Waiting to start: over 50 issues relate to it, more than the runner reads, so it cannot tell whether a blocker is open.']);
 });
 
 test('a webhook for a blocker that turned Done starts the ticket it blocks', async () => {
