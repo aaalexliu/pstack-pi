@@ -49,6 +49,7 @@ else { console.error('fake gh: unexpected ' + args.join(' ')); process.exit(1); 
 `, { mode: 0o755 });
   writeFileSync(file('bin/pi'), `#!/usr/bin/env node
 const fs = require('node:fs');
+process.title = 'pi'; // as Pi does, so ps shows no arguments
 const args = process.argv.slice(2);
 fs.writeFileSync(${JSON.stringify(file('pi.json'))}, JSON.stringify(args));
 fs.appendFileSync(${JSON.stringify(file('pi.log'))}, args[args.indexOf('--session-id') + 1] + '\\n');
