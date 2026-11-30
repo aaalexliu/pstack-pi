@@ -972,6 +972,17 @@ test('a Todo ticket blocked by an open issue gets one ack naming it and no lead;
   assert.match(t.leads()[0].input, /Events since your last start:\n- 2026-01-01T00:00:00Z The ticket was filed\.\n- 2026-01-01T00:00:01Z ALE-1: Alex Example delegated it to runner test\n/, 'the lead hears the events it waited on');
 });
 
+test('a waiting ticket filed already delegated, with no history, gets one ack however many passes one runner makes', async () => {
+  const job = issue(1, { history: [], inverse: [{ type: 'blocks', from: 'id-2' }] });
+  const t = setup([job, issue(2, { delegate: null, state: 'In Progress' })]);
+  const srv = await t.serve();
+  try {
+    for (let pass = 0; pass < 5; pass++) await srv.audit();
+    assert.deepEqual(job.comments.map((c) => c.body), ['Seen. Waiting to start: blocked by [ALE-2](https://linear.app/x/issue/ALE-2).']);
+    assert.equal(t.leads().length, 0);
+  } finally { await srv.close(); }
+});
+
 test('a Todo ticket with an open blocker past the 50 relations the runner reads waits and says why', async () => {
   const related = Array.from({ length: 50 }, (_, k) => ({ type: 'related', from: `id-${k + 10}` }));
   const job = issue(1, { inverse: [...related, { type: 'blocks', from: 'id-2' }] });
