@@ -100,11 +100,14 @@ if (strays.length) console.error(`review: ${strays.join(', ')} ${strays.length >
 const siblings = subIssues.filter((s) => !goals.includes(s) && s.state.type !== 'canceled');
 const section = (s: SubIssue) => [`${s.identifier} (${s.state.name}): ${s.title} (${s.url})`, '', s.description ?? ''];
 
-type Round = { sessionId: string; pid: number; name: string; round: string; trigger: string; askedBy: string; log: string };
+type Round = { sessionId: string; pid: number; started: string; name: string; round: string; trigger: string; askedBy: string; log: string };
 const roundFile = path.join(os.tmpdir(), 'job-runner-reviews', `${repo.replace('/', '-')}-${head.number}-${head.headRefOid}.json`);
 const recordOf = (sessionId: string) => records().filter((body) => fields(body).session_id === sessionId).at(-1);
-// A process whose command line names the session id is that reviewer, not a later process that reused its pid.
-const running = (r: Round) => spawnSync('ps', ['-o', 'command=', '-p', String(r.pid)], { encoding: 'utf8' }).stdout?.includes(r.sessionId);
+// Pi renames its process, so ps shows no session id; a process with the reviewer's pid and start time is the reviewer,
+// not a later process that reused its pid.
+const startTime = (pid: number) => spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim();
+// A reviewer gone before its start time was read has no start time, and is not running.
+const running = (r: Round) => r.started !== '' && startTime(r.pid) === r.started;
 const earlier = existsSync(roundFile) ? JSON.parse(readFileSync(roundFile, 'utf8')) as Round : undefined;
 const joined = earlier && (running(earlier) || recordOf(earlier.sessionId)) ? earlier : undefined;
 
@@ -143,7 +146,7 @@ if (joined) {
   const child = spawn(process.env.JOB_RUNNER_PI || 'pi',
     ['-p', '--session-id', sessionId, '--name', name, '--model', work.models.review, '--append-system-prompt', REVIEW_PROMPT, task],
     { detached: true, stdio: ['ignore', out, out] });
-  reviewer = { sessionId, pid: child.pid!, name, round: String(round), trigger: fullTrigger, askedBy, log };
+  reviewer = { sessionId, pid: child.pid!, started: startTime(child.pid!), name, round: String(round), trigger: fullTrigger, askedBy, log };
   writeFileSync(roundFile, JSON.stringify(reviewer));
   console.error(`review: ${name}, head ${head.headRefOid}, session ${sessionId}, model ${work.models.review}, log ${log}`);
 }
