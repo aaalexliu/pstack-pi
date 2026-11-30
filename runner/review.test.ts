@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -20,7 +20,8 @@ const SUB_ISSUES = [
 /**
  * A fake `gh` that serves one PR and its reviews from files, and a fake `pi` reviewer that posts a record the way
  * prompts/review.md says, built from its own --session-id and the facts in its task. STUB_REVIEW bends that record:
- * `must-fix`, `other-head` (it reviewed some other commit), or `none` (it posted nothing). Linear, reached through a
+ * `must-fix`, `other-head` (it reviewed some other commit), `none` (it posted nothing), or `wait` (it posts only once the
+ * test writes the `go` file). Each start appends its session id to pi.log. Linear, reached through a
  * fetch the command loads with --import, serves ALE-9's sub-issues, or a 500 with `linear: 'down'`. `reviews` seeds the PR's earlier reviews.
  */
 function setup(stub = 'clean', o: { body?: string; linear?: 'down'; reviews?: string[] } = {}) {
@@ -48,12 +49,15 @@ else { console.error('fake gh: unexpected ' + args.join(' ')); process.exit(1); 
 `, { mode: 0o755 });
   writeFileSync(file('bin/pi'), `#!/usr/bin/env node
 const fs = require('node:fs');
+process.title = 'pi'; // as Pi does, so ps shows no arguments
 const args = process.argv.slice(2);
 fs.writeFileSync(${JSON.stringify(file('pi.json'))}, JSON.stringify(args));
+fs.appendFileSync(${JSON.stringify(file('pi.log'))}, args[args.indexOf('--session-id') + 1] + '\\n');
 const task = args.at(-1);
 const fact = (re) => task.match(re)[1];
 const mode = process.env.STUB_REVIEW;
 if (mode === 'none') { console.log('I could not post.'); process.exit(1); }
+for (let waited = 0; mode === 'wait' && !fs.existsSync(${JSON.stringify(file('go'))}) && waited < 60000; waited += 50) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
 const record = ['runner-review v1', 'verdict: ' + (mode === 'must-fix' ? 'must-fix' : 'clean'), 'caused_must_fix: ' + (mode === 'must-fix' ? 1 : 0),
   'head: ' + (mode === 'other-head' ? 'd'.repeat(40) : fact(/Head commit: (\\w+)\\./)), 'round: ' + fact(/round (\\d+),/), 'trigger: ' + fact(/trigger (.+?)\\. Head/),
   'agent: reviewer', 'model: review/model', 'session_id: ' + args[args.indexOf('--session-id') + 1], 'session_path: /tmp/x.jsonl',
@@ -62,24 +66,71 @@ const file = ${JSON.stringify(file('reviews.json'))};
 fs.writeFileSync(file, JSON.stringify([...JSON.parse(fs.readFileSync(file, 'utf8')), { body: record }]));
 console.log(record.split('\\n').slice(0, 4).join('\\n'));
 `, { mode: 0o755 });
+  const env = {
+    ...process.env, PATH: `${file('bin')}:${process.env.PATH}`, JOB_RUNNER_PI: file('bin/pi'), JOB_RUNNER_CONFIG: file('config.json'),
+    NODE_OPTIONS: `--import ${file('linear.mjs')}`, PI_SESSION_ID: LEAD, STUB_REVIEW: stub, TMPDIR: dir,
+  };
   /** Runs the command in the lead's worktree, or in `cwd` under the temp folder. */
-  const review = (args: string[], env: Record<string, string | undefined> = {}, cwd = 'job-ale-9-thing') => {
-    const r = spawnSync(REVIEW, args, {
-      encoding: 'utf8', cwd: file(cwd),
-      env: {
-        ...process.env, PATH: `${file('bin')}:${process.env.PATH}`, JOB_RUNNER_PI: file('bin/pi'), JOB_RUNNER_CONFIG: file('config.json'),
-        NODE_OPTIONS: `--import ${file('linear.mjs')}`, PI_SESSION_ID: LEAD, STUB_REVIEW: stub, ...env,
-      },
-    });
+  const review = (args: string[], extra: Record<string, string | undefined> = {}, cwd = 'job-ale-9-thing') => {
+    const r = spawnSync(REVIEW, args, { encoding: 'utf8', cwd: file(cwd), env: { ...env, ...extra } });
     return { code: r.status, out: r.stdout, err: r.stderr };
   };
+  /** Starts a shell command in the lead's worktree in its own process group, as Pi's bash tool does. */
+  const shell = (command: string) => spawn('/bin/sh', ['-c', command], { cwd: file('job-ale-9-thing'), env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const starts = () => existsSync(file('pi.log')) ? readFileSync(file('pi.log'), 'utf8').trim().split('\n') : [];
+  const go = () => writeFileSync(file('go'), '');
   const pi = () => JSON.parse(readFileSync(file('pi.json'), 'utf8')) as string[];
   const records = () => (JSON.parse(readFileSync(file('reviews.json'), 'utf8')) as { body: string }[]).map((r) => r.body);
   const linearReads = () => { try { return readFileSync(file('linear.log'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)); } catch { return []; } };
-  return { review, pi, records, linearReads };
+  return { review, shell, starts, go, pi, records, linearReads };
 }
 
 const field = (body: string, name: string) => body.match(new RegExp(`^${name}: (.*)$`, 'm'))?.[1];
+
+/** Waits up to 20 s for `done` to hold. */
+async function until(what: string, done: () => boolean) {
+  for (const end = Date.now() + 20_000; !done(); await new Promise((r) => setTimeout(r, 50))) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+  }
+}
+
+test("a bash timeout that kills review.ts's process group mid-round does not end the round: a rerun for that head waits on the same reviewer and prints its record", async (ctx) => {
+  const t = setup('wait');
+  ctx.after(t.go);
+  const killed = t.shell(`${REVIEW} 7 --round 1 --trigger first`);
+  await until('the first reviewer to start', () => t.starts().length === 1);
+  process.kill(-killed.pid!, 'SIGKILL');
+  await new Promise((r) => killed.once('exit', r));
+
+  const rerun = t.shell(`${REVIEW} 7 --round 1 --trigger first`);
+  let out = '';
+  let err = '';
+  rerun.stdout!.on('data', (d) => { out += d; });
+  rerun.stderr!.on('data', (d) => { err += d; });
+  const code = new Promise((r) => rerun.once('exit', r));
+  ctx.after(() => { try { process.kill(-rerun.pid!, 'SIGKILL'); } catch {} });
+  await until('the rerun to wait on the running reviewer', () => /waiting on it/.test(err));
+  assert.deepEqual(t.records(), [], 'the round has not posted yet');
+  t.go();
+  assert.equal(await code, 0, err);
+  assert.equal(t.starts().length, 1, 'the rerun started no reviewer');
+  const [record] = t.records();
+  assert.equal(field(record, 'session_id'), t.starts()[0]);
+  assert.equal(out.trim(), record);
+
+  const late = t.review(['7', '--round', '1', '--trigger', 'first']);
+  assert.equal(late.code, 0, late.err);
+  assert.equal(late.out.trim(), record, 'a call after the round posted prints its record');
+  assert.equal(t.starts().length, 1);
+});
+
+test('a rerun after a round that posted nothing starts a new reviewer', () => {
+  const t = setup('none');
+  assert.equal(t.review(['7', '--round', '1', '--trigger', 'first']).code, 1);
+  assert.equal(t.review(['7', '--round', '1', '--trigger', 'first']).code, 1);
+  assert.equal(t.starts().length, 2);
+  assert.notEqual(t.starts()[0], t.starts()[1]);
+});
 
 test('the record names the PR head the command read, the new session and the asking lead, and the command prints it', () => {
   const t = setup();
@@ -165,13 +216,15 @@ test('a record for another head fails and says to ask again', () => {
   assert.equal(r.code, 1);
   assert.match(r.err, new RegExp(`head is d{40}, not ${HEAD}\\. Ask for a new round\\.`));
   assert.equal(r.out, '');
+  assert.equal(t.review(['7', '--round', '2', '--trigger', 'fix']).code, 1);
+  assert.equal(t.starts().length, 2, 'asking again starts a new reviewer');
 });
 
 test('no record fails and shows what the reviewer said', () => {
   const t = setup('none');
   const r = t.review(['7', '--round', '1', '--trigger', 'first']);
   assert.equal(r.code, 1);
-  assert.match(r.err, /no runner-review record with session_id [0-9a-f-]{36} on https:\/\/github.com\/owner\/repo\/pull\/7\. The reviewer exited 1 and said:\nI could not post\./);
+  assert.match(r.err, /no runner-review record with session_id [0-9a-f-]{36} on https:\/\/github.com\/owner\/repo\/pull\/7\. The reviewer ended and said:\nI could not post\./);
 });
 
 test('bad use prints usage, and a missing PI_SESSION_ID is refused before any reviewer starts', () => {
