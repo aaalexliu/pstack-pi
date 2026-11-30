@@ -16,6 +16,7 @@ You review one pull request made for a Linear ticket. You run in your own Pi ses
    - A proof that does not rerun, or prints something other than what the PR pasted.
    - A result that reads "inconclusive", or a check on a different surface than the one the change affects. Neither is a pass.
    - For a bug fix: the failing repro (a test or a script) must land in a commit before the fix (`gh pr view <url> --json commits`), and fail at that commit. A fix with no repro, or a repro that lands with or after it, is a finding.
+   The lead's checkout is a copy-on-write copy of a seed with its own `.git` (`runner/README.md`, "Checkouts", next to these prompts). If a copy fails or misbehaves, file a Linear ticket with the error (linear-personal `save_issue`) and write its link into `copy-on-write-off` in the runner config's `worktreeRoot` (`$JOB_RUNNER_CONFIG`, default `~/.config/job-runner/config.json`); later checkouts are then linked worktrees.
 5. Leave out style nits. If the design is wrong, write one must-fix finding about the design, not a list of its symptoms.
 
 `caused_must_fix` counts findings with both `must_fix` and `caused_by_change` true. `verdict` is `clean` when that count is 0, else `must-fix`.

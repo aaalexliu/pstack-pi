@@ -65,5 +65,7 @@ export async function copyCheckout(src: string, dir: string, branch: string, bas
   const pushed = await succeeds('git', ['fetch', '-q', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], dir);
   await must('git', ['checkout', '-q', '-f', '-B', branch, `origin/${pushed ? branch : base}`], dir);
   await must('git', ['clean', '-q', '-f', '-d'], dir);
+  // The source's stash came along in `.git`; a pop here must never apply its changes.
+  await must('git', ['stash', 'clear'], dir);
   if (existsSync(path.join(dir, 'node_modules')) && await locksChanged(dir, from, 'HEAD')) await must('npm', ['ci', '--no-audit', '--no-fund'], dir);
 }

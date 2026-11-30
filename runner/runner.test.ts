@@ -502,6 +502,35 @@ test('ticket show KEY prints one of the ticket\'s sub-issues, from a sub-lead\'s
   for (const key of ['ALE-1', 'ALE-2', 'ALE-404']) await assert.rejects(t.ticket(subLead, 'show', key), new RegExp(`${key} is not one of ALE-1's sub-issues`));
 });
 
+test('ticket checkout gives a sub-lead its own copy of the lead\'s repo, or a linked worktree while copies are off', async () => {
+  const t = setup([issue(1)]);
+  await t.run('--once');
+  t.addIssue(issue(50, { parent: 'id-1', delegate: null, labels: [] }));
+  t.addIssue(issue(51, { parent: 'id-1', delegate: null, labels: [] }));
+  const lead = t.dirOf(1);
+  writeFileSync(path.join(lead, 'work.txt'), 'lead edit\n');
+  git(lead, 'stash', '-q');
+  writeFileSync(path.join(lead, 'work.txt'), 'lead edit in progress\n');
+  const sub = `${lead}-ALE-50`;
+  assert.equal(await t.ticket(lead, 'checkout', 'ALE-50'), `Made ${sub} on job/ale-1-job-number-1-ale-50, a copy-on-write copy with its own .git.`);
+  assert.equal(git(sub, 'rev-parse', '--git-common-dir'), '.git');
+  assert.equal(git(sub, 'branch', '--show-current'), 'job/ale-1-job-number-1-ale-50');
+  assert.equal(git(sub, 'rev-parse', 'HEAD'), git(t.repo, 'rev-parse', 'origin/main'));
+  assert.equal(git(sub, 'status', '--porcelain'), '', 'none of the lead\'s edits came along');
+  assert.equal(git(sub, 'stash', 'list'), '', 'nor its stash');
+  assert.ok(!existsSync(path.join(sub, '.runner')), 'nor its runner files');
+  assert.equal(readFileSync(path.join(lead, 'work.txt'), 'utf8'), 'lead edit in progress\n', 'the lead\'s checkout is untouched');
+  assert.match(await t.ticket(sub, 'show', 'ALE-50'), /^ALE-50: /, 'the sub-lead finds its ticket from there');
+  assert.equal(await t.ticket(lead, 'checkout', 'ALE-50'), `${sub} already exists; use it as it is.`);
+  await assert.rejects(t.ticket(lead, 'checkout', 'ALE-404'), /ALE-404 is not one of ALE-1's sub-issues/);
+
+  writeFileSync(path.join(t.config.worktreeRoot, 'copy-on-write-off'), 'https://linear.app/x/issue/ALE-9\n');
+  const off = await t.ticket(lead, 'checkout', 'ALE-51');
+  assert.match(off, /as a linked worktree, which shares your stash and branches, since .*copy-on-write-off exists$/);
+  assert.notEqual(git(`${lead}-ALE-51`, 'rev-parse', '--git-common-dir'), '.git');
+  assert.equal(git(`${lead}-ALE-51`, 'branch', '--show-current'), 'job/ale-1-job-number-1-ale-51');
+});
+
 test('ticket checks its arguments and its file before it calls Linear', async () => {
   const t = setup([issue(1)]);
   await t.run('--once');
