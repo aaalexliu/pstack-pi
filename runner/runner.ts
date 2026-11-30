@@ -30,7 +30,7 @@ export type Config = {
   /** The local port the webhook listens on, at `/linear`. Default 8787. */
   webhookPort: number;
   maxLeads: number;
-  minFreeMemoryPercent: number;
+  maxSwapInsPerMinute: number;
   stallMinutes: number;
   toolQuietMinutes: number;
   host: string;
@@ -99,7 +99,7 @@ const ISSUE_FIELDS = `assignee { name } asked: comments(first: 1, filter: { body
 const KEEP_ENV = ['PI_AUTH_PROFILE', 'PI_CODING_AGENT_DIR', 'JOB_RUNNER_CONFIG'];
 /** The runner's config file. The lead's `ticket` command reads it too. */
 export const configFile = () => process.env.JOB_RUNNER_CONFIG ?? path.join(os.homedir(), '.config', 'job-runner', 'config.json');
-const bin = (name: 'pi' | 'tmux' | 'memory_pressure') => process.env[`JOB_RUNNER_${name.toUpperCase()}`] ?? name;
+const bin = (name: 'pi' | 'tmux' | 'vm_stat') => process.env[`JOB_RUNNER_${name.toUpperCase()}`] ?? name;
 /**
  * Quotes one shell word. Plain words stay bare and simple ones get double quotes, so the status commands stay
  * readable. A word that starts with `=` is always quoted: zsh expands `=word` to a command path.
@@ -122,7 +122,7 @@ export function loadConfig(file: string): Config {
     if ('worktreeRoot' in r && !(typeof r.worktreeRoot === 'string' && path.isAbsolute(r.worktreeRoot))) throw new Error(`${file}: "repos.${label}.worktreeRoot" must be an absolute path`);
   }
   for (const r of raw.routines ?? []) parseSchedule(r.schedule);
-  return { thinking: 'high', pollSeconds: 30, webhookPort: 8787, maxLeads: 2, minFreeMemoryPercent: 20, stallMinutes: 5, toolQuietMinutes: 60, host: os.hostname().replace(/\.local$/, ''), ...raw };
+  return { thinking: 'high', pollSeconds: 30, webhookPort: 8787, maxLeads: 2, maxSwapInsPerMinute: 150_000, stallMinutes: 5, toolQuietMinutes: 60, host: os.hostname().replace(/\.local$/, ''), ...raw };
 }
 
 function run(cmd: string, args: string[], cwd: string): Promise<{ code: number; out: string }> {
@@ -326,10 +326,11 @@ export function renderStatus(w: Pick<Work, 'key' | 'dir' | 'branch'>, sessionId:
   ].join('\n');
 }
 
-/** Why a lead cannot start now, or null. `freeMemory` is the percentage macOS `memory_pressure -Q` reports as free. */
-export function startBlock(o: { running: number; maxLeads: number; freeMemory: number; minFreeMemory: number }): string | null {
+/** Why a lead cannot start now, or null. `swapIns` is the pages macOS swapped back in over the last minute. */
+export function startBlock(o: { running: number; maxLeads: number; swapIns: number; maxSwapIns: number }): string | null {
   if (o.running >= o.maxLeads) return `all ${o.maxLeads} lead slots are busy`;
-  if (o.freeMemory < o.minFreeMemory) return `only ${o.freeMemory}% of memory is free, under the ${o.minFreeMemory}% floor`;
+  const [now, max] = [o.swapIns, o.maxSwapIns].map((n) => n.toLocaleString('en-US'));
+  if (o.swapIns > o.maxSwapIns) return `the Mac swaps ${now} pages a minute back in, over the ${max} limit`;
   return null;
 }
 
@@ -831,13 +832,13 @@ export function workFor(config: Config, issue: Issue): Work {
   };
 }
 
-/** The free memory percentage from macOS `memory_pressure -Q`, or 100 where that tool does not exist. */
-async function freeMemory(): Promise<number> {
-  if (process.platform !== 'darwin' && !process.env.JOB_RUNNER_MEMORY_PRESSURE) return 100;
-  const { out } = await run(bin('memory_pressure'), ['-Q'], process.cwd());
-  const free = /free percentage:\s*(\d+)%/.exec(out)?.[1];
-  if (free === undefined) throw new Error(`memory_pressure -Q printed no free percentage:\n${tail(out, 5)}`);
-  return Number(free);
+/** Pages macOS swapped in a minute, from `vm_stat` over 10 s (`400K` is 400,000), or 0 where that tool does not exist. */
+async function swapInsPerMinute(): Promise<number> {
+  if (process.platform !== 'darwin' && !process.env.JOB_RUNNER_VM_STAT) return 0;
+  const { out } = await run(bin('vm_stat'), ['-c', '2', '10'], process.cwd());
+  const lines = out.trim().split('\n'), cell = /^(\d+)([KMG]?)$/.exec(lines[3]?.trim().split(/\s+/)[lines[1]?.trim().split(/\s+/).indexOf('swapins') ?? -1] ?? '');
+  if (!cell) throw new Error(`vm_stat -c 2 10 printed no swap-ins:\n${tail(out, 5)}`);
+  return Number(cell[1]) * 1000 ** ' KMG'.indexOf(cell[2] || ' ') * 6;
 }
 
 /**
@@ -866,7 +867,7 @@ async function reapClosed(ctx: Ctx, open: Issue[]) {
  */
 async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts: { only?: string[]; audit?: boolean } = {}) {
   const { config, linear } = ctx;
-  const free = await freeMemory();
+  let swapIns: number | undefined;
   const tickets: { w: Work; ticket: Ticket | null; live: boolean; lost?: string }[] = [];
   const issues = await linear.issues();
   if (!dryRun && !opts.only) await reapClosed(ctx, issues);
@@ -936,8 +937,10 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
       }
       note(w, move.events);
       await react(ctx, move.events);
+      // vm_stat takes 10 s, so a pass reads it once, and only when a slot is free.
+      if (move.kind !== 'hold' && running.length < config.maxLeads) swapIns ??= await swapInsPerMinute();
       const reason = move.kind === 'hold' ? move.reason : startBlock({
-        running: running.length, maxLeads: config.maxLeads, freeMemory: free, minFreeMemory: config.minFreeMemoryPercent,
+        running: running.length, maxLeads: config.maxLeads, swapIns: swapIns ?? 0, maxSwapIns: config.maxSwapInsPerMinute,
       });
       if (reason) {
         say(`Not starting ${w.key} yet: ${reason}`);
