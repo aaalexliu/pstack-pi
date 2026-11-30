@@ -15,7 +15,7 @@
   "webhookSecretCommand": "security find-generic-password -s linear-runner-webhook -w",
   "webhookPort": 8787,
   "maxLeads": 2,
-  "minFreeMemoryPercent": 20,
+  "maxSwapInsPerMinute": 150000,
   "stallMinutes": 5,
   "toolQuietMinutes": 60,
   "host": "build-mac",

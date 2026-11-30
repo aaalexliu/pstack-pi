@@ -97,9 +97,10 @@ else if (args[0] === 'kill-session') { if (!live.includes(target)) process.exit(
 else if (args[0] === 'set-option') { if (!/^=.+:$/.test(args[args.indexOf('-t') + 1] ?? '') || fs.existsSync(tagsFile + '.fail')) { console.error('no such session'); process.exit(1); } const tags = fs.existsSync(tagsFile) ? JSON.parse(fs.readFileSync(tagsFile, 'utf8')) : {}; fs.writeFileSync(tagsFile, JSON.stringify({ ...tags, [target]: args.at(-1) })); }
 else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? JSON.parse(fs.readFileSync(tagsFile, 'utf8')) : {}; const fields = { session_name: (k) => k, '@job-runner': (k) => tags[k] ?? '', session_path: (k) => paths[k] ?? ${JSON.stringify(file('worktrees'))} + '/job-' + k.toLowerCase() + '-job-number-' + k.slice(4) }; console.log(live.map((k) => args[args.indexOf('-F') + 1].replace(/#\\{([^}]+)\\}/g, (_, name) => fields[name](k)).replace(/[\\x00-\\x1f]/g, '_')).join('\\n')); }
 `, { mode: 0o755 });
-  writeFileSync(file('memory_pressure'), `#!/bin/sh\necho "System-wide memory free percentage: $(cat ${JSON.stringify(file('free'))} 2>/dev/null || echo 60)%"\n`, { mode: 0o755 });
+  // Prints vm_stat's columns, the running totals, then the pages swapped in over the window, from the `swapins` file.
+  writeFileSync(file('vm_stat'), `#!/bin/sh\n[ "$*" = "-c 2 10" ] || exit 2\necho 'Mach Virtual Memory Statistics: (page size of 16384 bytes)'\necho '    free  pageins  swapins swapouts'\necho '    4347  855276K 1289717K 1323252K'\necho "    5968     7318 $(cat ${JSON.stringify(file('swapins'))} 2>/dev/null || echo 0)        0"\n`, { mode: 0o755 });
   Object.assign(process.env, {
-    JOB_RUNNER_PI: file('pi'), JOB_RUNNER_TMUX: file('tmux'), JOB_RUNNER_MEMORY_PRESSURE: file('memory_pressure'),
+    JOB_RUNNER_PI: file('pi'), JOB_RUNNER_TMUX: file('tmux'), JOB_RUNNER_VM_STAT: file('vm_stat'),
     PI_SUBAGENT_NAME: 'outer session', PI_X2_TOKEN: 'outer', PSTACK_9: 'outer', CMUX_SURFACE_ID: 'outer', PI_AUTH_PROFILE: 'kept',
   });
 
@@ -107,7 +108,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     linearTokenCommand: `cat ${file('token')}`, team: 'ALE', runnerUser: RUNNER, askAssignee: ALEX,
     repos: { 'pstack-pi': { path: repo, base: 'main' } },
     models: { lead: 'lead-model', review: 'review-model' }, thinking: 'high', pollSeconds: 0.01, webhookPort: 0, maxLeads: options.maxLeads ?? 2,
-    minFreeMemoryPercent: 20, stallMinutes: options.stallMinutes ?? 30, toolQuietMinutes: 60, host: 'test-host', worktreeRoot: file('worktrees'),
+    maxSwapInsPerMinute: 150_000, stallMinutes: options.stallMinutes ?? 30, toolQuietMinutes: 60, host: 'test-host', worktreeRoot: file('worktrees'),
     ...(options.ghTokenCommand ? { ghTokenCommand: options.ghTokenCommand } : {}),
   };
   let nextId = 0;
@@ -283,7 +284,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     setLive: (...keys: string[]) => writeFileSync(file('live.json'), JSON.stringify(keys)),
     /** Marks sessions as the runner's, as its `set-option @job-runner` does. */
     tag: (...keys: string[]) => writeFileSync(file('tags.json'), JSON.stringify(Object.fromEntries(keys.map((k) => [k, k])))),
-    setFreeMemory: (percent: number) => writeFileSync(file('free'), `${percent}\n`),
+    setSwapIns: (pages: string) => writeFileSync(file('swapins'), `${pages}\n`),
   };
 }
 
@@ -1081,13 +1082,17 @@ test('a ticket with an event goes before a quiet ticket ahead of it in Linear or
   assert.deepEqual(t.printed.logs.filter((l) => /^ALE-\d: /.test(l)), ['ALE-2: start', 'ALE-1: wait']);
 });
 
-test('low free memory starts no lead', async () => {
+test('heavy swapping starts no lead, and the lead starts once swapping slows', async () => {
   const job = issue(1);
   const t = setup([job]);
-  t.setFreeMemory(12);
+  t.setSwapIns('30K');
   await t.run('--once');
   assert.equal(t.leads().length, 0);
   assert.equal(job.state, 'Todo');
+  assert.ok(t.printed.logs.includes('Not starting ALE-1 yet: the Mac swaps 180,000 pages a minute back in, over the 150,000 limit'));
+  t.setSwapIns('20000');
+  await t.run('--once');
+  assert.equal(t.leads().length, 1);
 });
 
 test('a ticket Linear no longer finds by id is skipped, and the poll goes on', async () => {
@@ -1540,11 +1545,11 @@ test('the status comment shows the commands', () => {
   assert.ok(body.includes(`\`ssh -t mini 'tmux attach -t "=ALE-7"'\``));
 });
 
-test('startBlock enforces lead slots and free memory', () => {
-  const base = { running: 0, maxLeads: 2, freeMemory: 40, minFreeMemory: 20 };
+test('startBlock enforces lead slots and swap-ins', () => {
+  const base = { running: 0, maxLeads: 2, swapIns: 150_000, maxSwapIns: 150_000 };
   assert.equal(startBlock(base), null);
   assert.match(startBlock({ ...base, running: 2 }) ?? '', /slots are busy/);
-  assert.match(startBlock({ ...base, freeMemory: 19 }) ?? '', /only 19% of memory is free/);
+  assert.match(startBlock({ ...base, swapIns: 150_001 }) ?? '', /swaps 150,001 pages a minute back in, over the 150,000 limit/);
 });
 
 const hasTmux = (() => { try { execFileSync('tmux', ['-V'], { stdio: 'ignore' }); return true; } catch { return false; } })();

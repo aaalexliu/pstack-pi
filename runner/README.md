@@ -187,7 +187,7 @@ statechart runner/model/Ticket.tla --config runner/model/Ticket.cfg --view runne
 
 The model leaves out:
 
-- the stall check, lead slots, memory and `running.json`;
+- the stall check, lead slots, swap-ins and `running.json`;
 - the kinds of event, which it folds into one `event` flag;
 - PRs, review, CI and merge, which the runner no longer touches; the audit prompt covers them;
 - a ticket you close or take back while the lead runs;
@@ -199,7 +199,7 @@ The model leaves out:
 Before it starts a lead, the runner checks two limits, and logs once why it waits:
 
 - At most `maxLeads` leads run at once. A live tmux session holds its slot, including while the lead waits on CI.
-- On macOS, no lead starts while `memory_pressure -Q` reports less than `minFreeMemoryPercent` free.
+- On macOS, no lead starts while the Mac swaps more than `maxSwapInsPerMinute` pages a minute back in. The runner reads that with `vm_stat -c 2 10`, which takes 10 s, so a pass reads it at most once, and only when a slot is free. Swapping is what slowed builds on alex-m1: on 2026-11-29 `npm run build:desktop` took 8 to 25 s while swap-ins ran under 60,000 pages a minute, and 199 s at about 400,000. Neither free memory nor load told those apart: `memory_pressure -Q` read 21 to 25% free through the slow build, and the 1-minute load read 233 at a 9 s build and 89 at the 199 s one ([ALE-402](https://linear.app/aaalexliu/issue/ALE-402)). This gate replaced a free-memory floor on `memory_pressure -Q`, which never held a start.
 The runner does not decide who uses the screen; leads take turns themselves. Each poll, and after each start, it writes the running leads to `<worktreeRoot>/running.json` (key, title, tmux session, worktree, Pi session id, and whether the ticket says `Needs: screen`), and each start message lists the same leads and names that file. A lead runs each step that drives the screen, records it, or needs focus as `runner/screen-lock run KEY -- <command>`. The command waits for the screen, wakes the display, keeps it awake with `caffeinate`, and frees the screen when the command ends. It takes a kernel file lock on `/tmp/screen.lock` with `lockf`, on an open file the command and its children inherit. The lock lasts while any of them runs and ends with the last one, however it ends, so no lock goes stale and no two steps overlap. A background job the command leaves running keeps the screen until it ends. The file names its last holder, and a waiting run prints it. Once a run holds the screen, it exits 75 without running the command if the Mac sits at the password prompt (`CGSSessionScreenIsLocked` in `ioreg -n Root -d1`), with one line telling the lead to ask Alex to unlock it; GUI tools only time out there. Display sleep raises the lock screen even with `sysadminctl -screenLock off`, and waking the display drops it without a password unless macOS has locked the user keybag, so a locked session first gets a wake and about half a second to unlock. `runner/screen-lock.test.ts` proves two runs take turns, a killed command does not block the next, killing `screen-lock` alone does not let the next run start while the command still runs, a locked console refuses the run, also after a wait, and a lock screen that a wake drops does not.
 
 Leads take turns with Tart VMs the same way, since macOS runs at most two and a third `tart run` fails with "The number of VMs exceeds the system limit". A lead runs each step that needs a VM as `runner/vm-slot run KEY [tart set flags] -- <command>`. It takes a `lockf` lock on `/tmp/vm-slot-1.lock` or `/tmp/vm-slot-2.lock`, or waits for one and prints who holds both. Holding slot N, it deletes any `vm-slot-N` clone left behind, clones `bao-vm` (`VM_SLOT_BASE`) as `vm-slot-N`, applies the flags with `tart set`, starts `tart run --no-graphics`, waits until `tart exec` answers, and runs the command with `TART_VM=vm-slot-N`. The command and its children inherit the lock, as with `screen-lock`. A watcher in its own process group waits for that lock to free, then runs `tart stop` and `tart delete`, so the clone goes when the last of them ends, however it ends; `tart run` runs in its own group too and does not hold the lock. A VM started outside `vm-slot` still counts, so a run that holds a slot waits until fewer than two VMs run, and names them. `tart run` logs to `/tmp/vm-slot-N.log`. `runner/vm-slot.test.ts`, on a fake `tart`, proves a third run waits while two hold slots and starts when one ends, a killed command leaves no clone, a background job keeps its VM until it ends, VMs started outside make a run wait, and a left-behind clone is replaced.
@@ -271,7 +271,7 @@ The runner does not log a Linear write, a webhook delivery or a pass, so those r
 | Process: `/bin/sh -c` for `linearTokenCommand` (each Linear call), `ghTokenCommand` (each start) and `webhookSecretCommand` (once) | `gql`, `envScript`, `main` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61), [#74](https://github.com/aaalexliu/pstack-pi/pull/74), [#110](https://github.com/aaalexliu/pstack-pi/pull/110): tokens never land on disk | Log does not show it |
 | Process: the ticket's checkout. The seed: `git clone`, `git fetch`, `git checkout`, and `npm ci` when it has no `node_modules` or a lockfile changed. The copy: `cp -c`, `git fetch`, `git checkout -B`, `git clean`, and `npm ci` when the branch changed a lockfile. The fallback: `git fetch`, `git worktree prune`, `git worktree add` | `makeCheckout`, `refreshSeed`, `copyCheckout`, `checkout` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61), [#68](https://github.com/aaalexliu/pstack-pi/pull/68). [ALE-407](https://linear.app/aaalexliu/issue/ALE-407): linked worktrees share one stash, and two leads' pops swapped their changes | Worktrees: 12. Copies: new, no history |
 | Process: `git fetch origin main` and `git checkout --detach origin/main` in the runner's own checkout, then exit for launchd when runner code changed | `deploy`, `redeploy` | [ALE-406](https://linear.app/aaalexliu/issue/ALE-406), [#160](https://github.com/aaalexliu/pstack-pi/pull/160): the checkout sat 8 commits behind main, so two merged reviewer fixes never ran | New, no history |
-| Process: `memory_pressure -Q` | `freeMemory` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). None found | Each pass. It blocked 0 starts in the log |
+| Process: `vm_stat -c 2 10` | `swapInsPerMinute` | [ALE-402](https://linear.app/aaalexliu/issue/ALE-402): builds took 199 s while the Mac swapped, and the free-memory gate it replaced never held a start | New, no history |
 | Process: an HTTP server on `127.0.0.1:<webhookPort>` | `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) | Started once, 2026-11-17 09:56 EST. Deliveries: log does not show it |
 | File: the ticket's checkout folder and branch `job/<key>-<slug>`, under its repo's `worktreeRoot` or the top-level one, and the repo's seed `.seeds/<repo label>` beside it | `makeCheckout`, `refreshSeed`, `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61). [#164](https://github.com/aaalexliu/pstack-pi/pull/164): git picks the SSH key, and Pi its login, by folder | 12. A repo's own `worktreeRoot`: new, no history |
 | File: the folder with no repo, `<worktreeRoot>/job-<key>`, for a ticket with no repo label | `workFor`, `launch` | [ALE-212](https://linear.app/aaalexliu/issue/ALE-212): the runner dropped [ALE-108](https://linear.app/aaalexliu/issue/ALE-108), whose label Alex added 21 s after delegating it | New, no history |
@@ -329,7 +329,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | `webhookSecretCommand` | `main` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) | Set. Webhook mode since 2026-11-17 |
 | `webhookPort` | `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) | Not set; default 8787 |
 | `maxLeads` | `startBlock`, `poll` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) | 20. It blocked 0 starts in the log |
-| `minFreeMemoryPercent` | `startBlock`, `poll` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) | 20, the default. It blocked 0 starts in the log |
+| `maxSwapInsPerMinute` | `startBlock`, `poll` | [ALE-402](https://linear.app/aaalexliu/issue/ALE-402) | New, no history |
 | `stallMinutes` | `checkStall` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). [#105](https://github.com/aaalexliu/pstack-pi/pull/105) cut the default to 5 | 5, the default. 1 nudge |
 | `toolQuietMinutes` | `checkStall` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105): a busy lead must not be nudged at 5 minutes | Not set; default 60. 0 fires |
 | `host` | `status`, `ask` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Set |
@@ -341,7 +341,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | Mechanism | Where | Paid for by | Fired |
 | --- | --- | --- | --- |
 | `JOB_RUNNER_CONFIG`: the config file | `configFile`, `loadConfig`, `ticket` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Log does not show it |
-| `JOB_RUNNER_PI`, `JOB_RUNNER_TMUX`, `JOB_RUNNER_MEMORY_PRESSURE`: stand-in binaries | `bin` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61): the tests | Tests only |
+| `JOB_RUNNER_PI`, `JOB_RUNNER_TMUX`, `JOB_RUNNER_VM_STAT`: stand-in binaries | `bin` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61): the tests | Tests only |
 | `PI_AUTH_PROFILE`, `PI_CODING_AGENT_DIR`, `JOB_RUNNER_CONFIG`: the variables a lead keeps | `KEEP_ENV`, `envScript`, `agentDir` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68); `JOB_RUNNER_CONFIG` so `ticket.ts` reads the runner's config | Log does not show it |
 | `--dry-run` | `main`, `poll` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Log does not show it |
 | `--once` | `main` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Log does not show it |
@@ -391,7 +391,7 @@ The runner reads `~/.config/job-runner/config.json`, or the file named by `JOB_R
 | `webhookSecretCommand` | Optional. A shell command that prints the Linear webhook signing secret, such as `security find-generic-password -s linear-runner-webhook -w`. Without it the runner polls every `pollSeconds` |
 | `webhookPort` | The port on 127.0.0.1 the webhook listens on, at `/linear`. Default 8787 |
 | `maxLeads` | Leads that run at once. Default 2 |
-| `minFreeMemoryPercent` | No lead starts while less memory than this is free. Default 20 |
+| `maxSwapInsPerMinute` | No lead starts while the Mac swaps more pages than this a minute back in. Default 150000, between the fast and slow builds on alex-m1 |
 | `stallMinutes` | Minutes with no session log write, while the lead is idle, before the runner nudges it, and again before it starts an investigator. Default 5 |
 | `toolQuietMinutes` | The same limit while a tool or model call is in flight; the nudge first presses Escape to stop it. Default 60 |
 | `host` | The host name the status comment uses for `ssh`. Default: this Mac's name |
@@ -400,7 +400,7 @@ The runner reads `~/.config/job-runner/config.json`, or the file named by `JOB_R
 
 Every `pollSeconds`, [routines.ts](routines.ts) files the latest due run of each routine as a Todo issue delegated to the runner, labelled `repo`, titled `<title> (<date>)`, with `prompt` as its description. A `schedule` is `daily HH:MM` or `weekly Mon HH:MM`, in this Mac's local time; the runner refuses to start, `--dry-run` included, on any other. A routine that fails, or whose token command or Linear call passes 30 s, is logged and retried next poll, without holding up tickets. The description ends with the marker `runner-routine <name> <due time>`, and the runner skips a run whose marker already exists, so a restart never files twice. After downtime it files only the latest missed run. From then on it is an ordinary ticket.
 
-`JOB_RUNNER_PI`, `JOB_RUNNER_TMUX` and `JOB_RUNNER_MEMORY_PRESSURE` replace those binaries. The tests use them for stubs.
+`JOB_RUNNER_PI`, `JOB_RUNNER_TMUX` and `JOB_RUNNER_VM_STAT` replace those binaries. The tests use them for stubs.
 
 ## Run it
 
@@ -432,7 +432,7 @@ The daemon updates the checkout it runs from, which is `~/dev/pstack-pi-runner` 
 node --test runner/*.test.ts
 ```
 
-The tests use a fake Linear behind an injected `fetch`, stub `pi`, `tmux` and `memory_pressure` scripts, and real git repos in a temp directory. They make no network calls.
+The tests use a fake Linear behind an injected `fetch`, stub `pi`, `tmux` and `vm_stat` scripts, and real git repos in a temp directory. They make no network calls.
 
 ### Budgets
 
