@@ -716,32 +716,35 @@ function lastMessage(file: string): { role?: string; stopReason?: string; text?:
 }
 
 /**
- * The lead's heartbeat: the newest write to any Pi session log of the worktree or a sibling named `<worktree>-<sub-issue key>`,
- * where sub-leads work; each cwd has its own folder. The investigator's (`.runner`) is left out. Also whether that log's last message is mid-step. A tool call with no result,
- * or a user message or tool result with no reply, is busy; anything else is idle. `since`, the lead start or a later event it got, is the floor.
+ * The lead's heartbeat, from the Pi session logs of the worktree or a sibling `<worktree>-<sub-issue key>` (a sub-lead's), not
+ * `.runner` (the investigator's). `at` is the newest write to any log; `busyAt` the newest to a log whose last message is mid-step
+ * (a tool call with no result, or a user message other than the nudge or a tool result with no reply). Every log counts, so a
+ * reviewer that just ended does not hide the lead's running tool call. `since`, the lead start or a later event it got, is the floor.
  */
 export function heartbeat(w: Pick<Work, 'dir'>, since: string) {
-  let newest = { at: Date.parse(since), file: '' };
+  let at = Date.parse(since), busyAt = 0;
   const sessions = path.join(agentDir(), 'sessions');
   const dirs = [...new Set([w.dir, existsSync(w.dir) ? realpathSync(w.dir) : w.dir])];
   const notLead = dirs.map((dir) => path.basename(sessionFolder(path.join(dir, '.runner'))));
   const folders = existsSync(sessions) ? readdirSync(sessions).filter((f) => dirs.some((d) => f.startsWith(path.basename(sessionFolder(d)).slice(0, -1))) && !notLead.includes(f)) : [];
   for (const folder of folders.map((f) => path.join(sessions, f))) {
     for (const name of readdirSync(folder).filter((f) => f.endsWith('.jsonl'))) {
-      const at = statSync(path.join(folder, name)).mtimeMs;
-      if (at > newest.at) newest = { at, file: path.join(folder, name) };
+      const file = path.join(folder, name), written = statSync(file).mtimeMs;
+      if (written <= Date.parse(since)) continue;
+      at = Math.max(at, written);
+      const last = lastMessage(file);
+      const nudge = last?.role === 'user' && last.text?.startsWith(NUDGE);
+      if (last && !nudge && (last.unknown || (last.role === 'assistant' && last.stopReason === 'toolUse') || last.role === 'user' || last.role === 'toolResult')) busyAt = Math.max(busyAt, written);
     }
   }
-  const last = newest.file ? lastMessage(newest.file) : null;
-  const busy = !!last && (!!last.unknown || (last.role === 'assistant' && last.stopReason === 'toolUse') || last.role === 'user' || last.role === 'toolResult');
-  return { at: newest.at, busy, nudge: !!last && last.role === 'user' && last.text?.startsWith(NUDGE) };
+  return { at, busyAt };
 }
 
 const NUDGE = 'No progress from you or your subagents for';
 
 /**
  * A live lead belongs to the lead: the runner never starts, restarts or kills it. A quiet stretch is `stallMinutes`
- * with no heartbeat while idle, or `toolQuietMinutes` while busy. The first in a lead run gets Escape (closing a
+ * with no write to any log, and `toolQuietMinutes` with no write to a busy log. The first in a lead run gets Escape (closing a
  * selector, or stopping the tool or wait) and one nudge. The second, whether or not the lead wrote in between, starts
  * one investigator that reports on the ticket. After that the runner does nothing until it starts the lead again.
  */
@@ -750,17 +753,17 @@ async function checkStall(ctx: Ctx, w: Work) {
   const state = (() => { try { return readState(ctx.config, w); } catch { return null; } })();
   if (!state || state.stall?.investigatedAt) return;
   const { stall } = state, beat = heartbeat(w, state.seen);
-  const limit = (beat.busy && !beat.nudge ? ctx.config.toolQuietMinutes : ctx.config.stallMinutes) * 60000;
-  const quiet = Math.floor((Date.now() - beat.at) / 60000);
-  if (!beat.at || Date.now() - Math.max(beat.at, stall?.nudgedAt ?? 0) < limit) return;
+  const ago = (at: number) => Date.now() - Math.max(at, stall?.nudgedAt ?? 0);
+  const quiet = Math.floor((Date.now() - beat.at) / 60000), busy = beat.busyAt > 0;
+  if (ago(beat.at) < ctx.config.stallMinutes * 60000 || (busy && ago(beat.busyAt) < ctx.config.toolQuietMinutes * 60000)) return;
   if (!stall) {
     const target = readOr(rf(w, 'pane'))?.trim() || `${session(w.key)}:`;
     await must(bin('tmux'), ['send-keys', '-t', target, 'Escape'], w.dir);
     await sleep(500);
-    await must(bin('tmux'), ['send-keys', '-t', target, '-l', `${NUDGE} ${quiet} minutes${beat.busy ? ', so the runner pressed Escape to stop your tool or wait' : ''}. Check each subagent, take any finished result (from its pane, its session or the PR), close the ones that are done, then continue or end.`], w.dir);
+    await must(bin('tmux'), ['send-keys', '-t', target, '-l', `${NUDGE} ${quiet} minutes${busy ? ', so the runner pressed Escape to stop your tool or wait' : ''}. Check each subagent, take any finished result (from its pane, its session or the PR), close the ones that are done, then continue or end.`], w.dir);
     await must(bin('tmux'), ['send-keys', '-t', target, 'Enter'], w.dir);
     writeState(ctx.config, w.key, { ...state, stall: { nudgedAt: Date.now() } });
-    await status(ctx, w, `Lead running. No heartbeat for ${quiet} minutes${beat.busy ? ' with a step in flight' : ''}, so the runner nudged it.`);
+    await status(ctx, w, `Lead running. No heartbeat for ${quiet} minutes${busy ? ' with a step in flight' : ''}, so the runner nudged it.`);
   } else {
     await investigate(ctx, w, quiet);
     writeState(ctx.config, w.key, { ...state, stall: { ...stall!, investigatedAt: Date.now() } });

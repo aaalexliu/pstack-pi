@@ -853,11 +853,20 @@ test('a pending tool call keeps the lead alive for toolQuietMinutes, then gets E
     sessionLog(agent, t.dirOf(1), 'lead', 30, { role: 'toolResult', content: [{ type: 'image', data: 'A'.repeat(2 << 20) }] });
     await t.run('--once');
     assert.deepEqual(keys(), [], 'a 2 MB screenshot result past the 1 MB tail still reads as busy');
+    sessionLog(agent, t.dirOf(1), 'lead', 20, TOOL_CALL);
+    sessionLog(agent, t.dirOf(1), 'reviewer', 10, IDLE);
+    await t.run('--once');
+    assert.deepEqual(keys(), [], 'a review.ts reviewer that ended 10 minutes ago does not hide the lead\'s 20-minute tool call (ALE-501, 2026-11-30)');
+    sessionLog(agent, t.dirOf(1), 'reviewer', 62, IDLE);
     sessionLog(agent, t.dirOf(1), 'lead', 61, TOOL_CALL);
     await t.run('--once');
     assert.equal(keys()[0], 'Escape');
     assert.match(keys()[1]!, /for 61 minutes, so the runner pressed Escape to stop your tool or wait/);
     assert.equal(keys()[2], 'Enter');
+    patchState(t.config, 1, { stall: { nudgedAt: Date.now() - 6 * 60000 } });
+    sessionLog(agent, t.dirOf(1), 'lead', 6, { role: 'user', content: [{ type: 'text', text: keys()[1] }] });
+    await t.run('--once');
+    assert.ok(t.tmux().some((a) => a[0] === 'new-session' && a.includes('ALE-1-stall')), 'the nudge with no reply for stallMinutes is no step in flight: the investigator starts');
   } finally {
     delete process.env.PI_CODING_AGENT_DIR;
   }
