@@ -495,7 +495,8 @@ async function makeCheckout(config: Config, repo: Repo, w: Work): Promise<string
     if (!ours) throw new Error(`${w.dir} exists but is not a worktree or copy of ${repo.path}, so the runner left it alone.`);
   } else if (!existsSync(copyOff(config))) {
     try {
-      const seed = path.join(path.dirname(w.dir), '.seeds', path.basename(repo.path));
+      // Keyed by the repo's label, which the config keeps unique; two repos may share a folder name.
+      const seed = path.join(path.dirname(w.dir), '.seeds', encodeURIComponent(w.repo));
       await refreshSeed(repo, seed);
       await copyCheckout(seed, w.dir, w.branch, repo.base);
     } catch (error) {

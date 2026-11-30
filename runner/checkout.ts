@@ -34,12 +34,14 @@ const locksChanged = async (dir: string, from: string, to: string) => !await suc
  * `node_modules` or the new commit changed a lockfile, and drops a half-made `node_modules` so the next start retries.
  */
 export async function refreshSeed(repo: Repo, seed: string) {
-  if (!existsSync(path.join(seed, '.git'))) {
+  const origin = await must('git', ['remote', 'get-url', 'origin'], repo.path);
+  // A seed with another origin, as after a config change, is not this repo's: make it again.
+  if (!existsSync(path.join(seed, '.git')) || await must('git', ['remote', 'get-url', 'origin'], seed).catch(() => '') !== origin) {
     rmSync(seed, { recursive: true, force: true });
     mkdirSync(path.dirname(seed), { recursive: true });
     await must('git', ['clone', '-q', '--no-checkout', '--single-branch', '--branch', repo.base, repo.path, seed], path.dirname(seed));
     await must('git', ['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'], seed);
-    await must('git', ['remote', 'set-url', 'origin', await must('git', ['remote', 'get-url', 'origin'], repo.path)], seed);
+    await must('git', ['remote', 'set-url', 'origin', origin], seed);
   }
   const from = await must('git', ['rev-parse', 'HEAD'], seed);
   await must('git', ['fetch', '-q', 'origin', repo.base], seed);

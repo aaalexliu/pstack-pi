@@ -1050,7 +1050,7 @@ test('each ticket gets a copy-on-write copy of the seed: its own .git, stash and
     assert.equal(git(dir, 'status', '--porcelain'), '', '.runner/ stays out of git status');
   }
   assert.equal(git(t.repo, 'worktree', 'list').split('\n').length, 1, 'the repo gained no linked worktree');
-  assert.deepEqual(tools.npm().map((l) => l.replace(/ in .*\/(\S+)$/, ' in $1')), ['npm ci --no-audit --no-fund in repo'], 'npm ci ran once, in the seed');
+  assert.deepEqual(tools.npm().map((l) => l.replace(/ in .*\/(\S+)$/, ' in $1')), ['npm ci --no-audit --no-fund in pstack-pi'], 'npm ci ran once, in the seed');
 
   writeFileSync(path.join(one, 'work.txt'), 'ALE-1 change\n');
   git(one, 'stash', '-q');
@@ -1086,7 +1086,31 @@ test('a pushed ticket branch is checked out again when its copy is gone, and npm
   git(t.repo, 'branch', '-q', '-D', 'job/ale-1-job-number-1');
   await t.run('--once');
   assert.equal(git(t.dirOf(1), 'rev-parse', 'HEAD'), pushed);
-  assert.deepEqual(tools.npm().map((l) => path.basename(l)), ['repo', 'job-ale-1-job-number-1'], 'the seed installs main\'s lockfile, the copy its branch\'s');
+  assert.deepEqual(tools.npm().map((l) => path.basename(l)), ['pstack-pi', 'job-ale-1-job-number-1'], 'the seed installs main\'s lockfile, the copy its branch\'s');
+});
+
+test('two repos with the same folder name get their own seeds, and a seed whose origin changed is made again', async () => {
+  const t = setup([issue(1), issue(2, { labels: ['other'] })]);
+  // A second repo, also named "repo", with its own origin and content.
+  const other = path.join(t.root, 'other');
+  mkdirSync(other);
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', path.join(other, 'origin.git')]);
+  execFileSync('git', ['clone', '-q', path.join(other, 'origin.git'), path.join(other, 'repo')], { stdio: 'ignore' });
+  writeFileSync(path.join(other, 'repo', 'work.txt'), 'other\n');
+  git(path.join(other, 'repo'), 'add', '-A');
+  git(path.join(other, 'repo'), '-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'other');
+  git(path.join(other, 'repo'), 'push', '-q', 'origin', 'main');
+  t.config.repos.other = { path: path.join(other, 'repo'), base: 'main' };
+  await t.run('--once');
+  for (const [n, repo] of [[1, t.repo], [2, path.join(other, 'repo')]] as const) {
+    assert.equal(git(t.dirOf(n), 'remote', 'get-url', 'origin'), git(repo, 'remote', 'get-url', 'origin'), `ALE-${n} pushes to its own repo`);
+    assert.equal(readFileSync(path.join(t.dirOf(n), 'work.txt'), 'utf8'), readFileSync(path.join(repo, 'work.txt'), 'utf8'));
+  }
+  // The config now points the label at the other repo: its old seed is not reused.
+  t.config.repos['pstack-pi'] = { path: path.join(other, 'repo'), base: 'main' };
+  t.addIssue(issue(3));
+  await t.run('--once');
+  assert.equal(readFileSync(path.join(t.dirOf(3), 'work.txt'), 'utf8'), 'other\n');
 });
 
 test('when the copy fails, the ticket gets a linked worktree and the lead hears why and how to turn copies off', async (c) => {
