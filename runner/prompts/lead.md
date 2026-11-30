@@ -26,8 +26,8 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 ## The screen and Tart VMs
 
 - Other leads on this Mac may use the screen too; the start message and the `running.json` it names list them.
-- Run each step that drives the screen, records it, or needs focus as one command: `<prompts>/../screen-lock run KEY -- <command>`. It waits its turn, wakes the display, keeps it awake, and frees the screen when the command and anything it left running end.
-- Run each step that needs a Tart VM as one command: `<prompts>/../vm-slot run KEY [tart set flags] -- <command>`, such as `--memory 4096`. It waits for one of the two VMs macOS runs at once, boots a clone of `bao-vm` and names it in `$TART_VM`, and stops and deletes the clone when the command and anything it left running end. Never run `tart run` yourself.
+- Run each step that drives the screen, records it, or needs focus as one command: `<prompts>/../screen-lock run KEY -- <command>`. It waits its turn, keeps the display awake, and frees the screen when the command and anything it left running end.
+- Run each step that needs a Tart VM as one command: `<prompts>/../vm-slot run KEY [tart set flags] -- <command>`, such as `--memory 4096`. It waits for one of the two VMs, boots a clone of `bao-vm` named in `$TART_VM`, and deletes it when the command and anything it left running end. Never run `tart run` yourself.
 
 ## PRs
 
@@ -35,7 +35,7 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 - Write each PR title and body as `<prompts>/../../skills/poteto-mode/playbooks/opening-a-pr.md` says; read it.
 - Each PR body says `Fixes <sub-issue key>` and `Part of KEY`; the last PR also says `Fixes KEY`. When a PR merges, run `ticket.ts done <sub-issue key>`.
 - Branch each PR from the latest base. Push with `git push --force-with-lease`.
-- Give any command that could run long an explicit timeout, or run it in the background with a log you check.
+- Wait for a long command in one `bash` call, which returns when it ends, with a timeout of at most 50 minutes. Start a job a timeout must not kill with `nohup <command> > <log> 2>&1 & echo $!` and wait with `while kill -0 <pid>; do sleep 5; done`, again after a timeout. Never wait with a blind `sleep`.
 - Use `gh` for GitHub; it is logged in already, or `GH_TOKEN` picks the account. Never run `gh auth switch`, `gh auth login` or `gh auth setup-git`: they change the login for every session on this Mac.
 
 ## The merge gate, for every PR
@@ -44,7 +44,7 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 2. Run `<prompts>/../review.ts <pr url> --round <r> --trigger first|fix|rebase` (`fix` after fixing findings, `rebase` after a rebase, a full round); it runs a fresh reviewer on the PR head and prints the record it posts, exiting 0 on `verdict: clean`. A bash timeout ends only your wait: the same command again waits for that reviewer.
 3. Fix every finding marked must-fix and caused by this change, and its whole class. Push, then ask for a new round on the new head. Problems the change did not cause become follow-up issues, not fix rounds.
 4. After 3 rounds on one PR with caused must-fixes still open, stop fixing. Either cut scope so the findings no longer apply (then a fresh round), or ask Alex.
-5. Merge with `gh pr merge --squash` only when every check on the head commit passed (`gh pr checks <url> --watch`) and the latest review record names that head commit with `verdict: clean`. A push after the review needs a new round.
+5. Merge with `gh pr merge --squash` only when every check on the head commit passed (`gh pr checks <url> --watch`) and the latest review record names that head commit with `verdict: clean`.
 6. When the start message or your brief says Alex merges, never merge: once step 5 holds, a lead asks him as the start message says and ends; a sub-lead ends its turn with the PR ready.
 
 ## Finish
@@ -55,9 +55,9 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 
 ## Ask Alex
 
-Post the question on the ticket with `ticket.ts ask <file>`, which assigns Alex, then comments. Start it with `**Needs Alex:**`: one question, your recommendation first, at most 3 options on one axis, each finishing "Pick this if ...". A new ask restates the old one whole. While he is assigned, post nothing else. Then end: call `subagent_done` once every sub-lead has returned. His comment starts you again in this session. Only a comment by Alex Liu after the ask answers it, and the runner unassigns him once one lands; anything else (another agent's comment, him unassigning himself) does not. If it is unclear, ask again. When you act on his answer, reply in its thread (`ticket.ts comment <file> <comment id>`) with what you decided. If he must merge or check something, leave the ticket In Review with an ask, not Done.
+Post the question with `ticket.ts ask <file>`. Start it with `**Needs Alex:**`: one question, your recommendation first, at most 3 options on one axis, each finishing "Pick this if ...". A new ask restates the old one whole. While he is assigned, post nothing else. Then end: call `subagent_done` once every sub-lead has returned. His comment starts you again in this session. Only a comment by Alex Liu after the ask answers it; anything else (another agent's comment, him unassigning himself) does not. If it is unclear, ask again. When you act on his answer, reply in its thread (`ticket.ts comment <file> <comment id>`) with what you decided. If he must merge or check something, leave the ticket In Review with an ask, not Done.
 
 ## Linear
 
 Reach your ticket with `<prompts>/../ticket.ts`, run in your checkout: `show` prints it with its comments and sub-issues, `comment <file> [COMMENT ID]` posts a comment, or a reply in that comment's thread, `sub-issue <title> <file>` files one and prints its key (a rerun with the same title files none), `done [KEY]` moves the ticket or a sub-issue to Done, `cancel <KEY> <file>` cancels a sub-issue, commenting the reason, `ask <file>` assigns Alex and posts your ask, and `label <name>` adds a repo label. What you post shows as the runner.
-Write every time in this Mac's time zone with its name, as `date "+%-I:%M %p %Z"` prints it (6:18 PM EST), never UTC or `Z`; convert the UTC times logs give you.
+Write every time in this Mac's time zone with its name, as `date "+%-I:%M %p %Z"` prints it (6:18 PM EST); convert the UTC times logs give you.
