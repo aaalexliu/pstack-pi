@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 /** Reads the mechanism ledger in the README and the code it describes, for `ledger.test.ts` and `budget.test.ts`. */
 export const read = (name: string) => readFileSync(new URL(name, import.meta.url), 'utf8');
 export const runner = read('./runner.ts');
-export const code = runner + read('./routines.ts');
+export const code = runner + read('./routines.ts') + read('./checkout.ts');
 export const readme = read('./README.md');
 export const ledger = readme.slice(readme.indexOf('\n## Mechanism ledger\n'), readme.indexOf('\n## Config\n'));
 
