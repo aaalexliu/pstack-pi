@@ -304,7 +304,6 @@ test('a delegated ticket starts one lead in tmux with the session, the subagent_
   assert.equal(status.length, 1);
   assert.match(status[0].body, /^\*\*Runner:\*\* Lead running/);
   assert.ok(Date.parse(readStateOf(t.config, 1).seen) > Date.parse('2026-01-02'), 'the one state file records the start');
-  assert.ok(!existsSync(path.join(dir, '.runner', 'started')));
 });
 
 test('a ticket filed already delegated starts its lead: Linear history has no delegation entry for it', async () => {
@@ -1018,6 +1017,129 @@ test('an existing worktree is reused, never removed', async () => {
   assert.equal(t.leads().length, 1);
 });
 
+/** Puts fake `npm` and `cp` first on PATH for one test. Each logs its call and folder; `cp` fails while `cp.fail` exists. */
+function fakeTools(root: string) {
+  const bin = path.join(root, 'bin');
+  mkdirSync(bin, { recursive: true });
+  const log = path.join(root, 'tools.log');
+  writeFileSync(path.join(bin, 'npm'), `#!/bin/sh\necho "npm $* in $PWD" >> ${JSON.stringify(log)}\nmkdir -p node_modules && git rev-parse HEAD > node_modules/installed\n`, { mode: 0o755 });
+  writeFileSync(path.join(bin, 'cp'), `#!/bin/sh\nif [ -f ${JSON.stringify(path.join(root, 'cp.fail'))} ]; then echo "cp: clonefile failed: Operation not supported" >&2; exit 1; fi\nexec /bin/cp "$@"\n`, { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}:${before}`;
+  return { npm: () => lines(log).filter((l) => l.startsWith('npm ')), restore: () => { process.env.PATH = before; } };
+}
+
+test('each ticket gets a copy-on-write copy of the seed: its own .git, stash and branch, from origin/main with the seed\'s dependencies', async (c) => {
+  const t = setup([issue(1), issue(2)]);
+  const tools = fakeTools(t.root);
+  c.after(tools.restore);
+  writeFileSync(path.join(t.repo, 'package-lock.json'), '{"v":1}\n');
+  writeFileSync(path.join(t.repo, '.gitignore'), 'node_modules/\n');
+  git(t.repo, 'add', '-A');
+  git(t.repo, '-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'lockfile');
+  git(t.repo, 'push', '-q', 'origin', 'main');
+  const main = git(t.repo, 'rev-parse', 'HEAD');
+  await t.run('--once');
+  const [one, two] = [t.dirOf(1), t.dirOf(2)];
+  for (const [n, dir] of [[1, one], [2, two]] as const) {
+    assert.equal(git(dir, 'rev-parse', '--git-common-dir'), '.git', `ALE-${n} has its own .git, not a pointer to the repo's`);
+    assert.equal(git(dir, 'branch', '--show-current'), `job/ale-${n}-job-number-${n}`);
+    assert.equal(git(dir, 'rev-parse', 'HEAD'), main);
+    assert.equal(git(dir, 'remote', 'get-url', 'origin'), git(t.repo, 'remote', 'get-url', 'origin'));
+    assert.equal(readFileSync(path.join(dir, 'node_modules', 'installed'), 'utf8').trim(), main, 'the seed\'s installed dependencies came along');
+    assert.equal(git(dir, 'status', '--porcelain'), '', '.runner/ stays out of git status');
+  }
+  assert.equal(git(t.repo, 'worktree', 'list').split('\n').length, 1, 'the repo gained no linked worktree');
+  assert.deepEqual(tools.npm().map((l) => l.replace(/ in .*\/(\S+)$/, ' in $1')), ['npm ci --no-audit --no-fund in pstack-pi'], 'npm ci ran once, in the seed');
+
+  writeFileSync(path.join(one, 'work.txt'), 'ALE-1 change\n');
+  git(one, 'stash', '-q');
+  assert.equal(git(two, 'stash', 'list'), '', 'ALE-2 cannot see ALE-1\'s stash');
+  git(one, 'stash', 'pop', '-q');
+
+  // A new lockfile on main reinstalls in the seed once; an unchanged one does not.
+  writeFileSync(path.join(t.repo, 'package-lock.json'), '{"v":2}\n');
+  git(t.repo, '-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-am', 'lockfile 2');
+  git(t.repo, 'push', '-q', 'origin', 'main');
+  t.addIssue(issue(3));
+  await t.run('--once');
+  assert.equal(tools.npm().length, 2);
+  assert.equal(readFileSync(path.join(t.dirOf(3), 'node_modules', 'installed'), 'utf8').trim(), git(t.repo, 'rev-parse', 'HEAD'));
+  assert.equal(readFileSync(path.join(one, 'work.txt'), 'utf8'), 'ALE-1 change\n', 'a restart reuses the copy and keeps its edits');
+});
+
+test('a pushed ticket branch is checked out again when its copy is gone, and npm ci reruns only if the branch changed a lockfile', async (c) => {
+  const t = setup([issue(1)]);
+  const tools = fakeTools(t.root);
+  c.after(tools.restore);
+  writeFileSync(path.join(t.repo, 'package-lock.json'), '{"v":1}\n');
+  writeFileSync(path.join(t.repo, '.gitignore'), 'node_modules/\n');
+  git(t.repo, 'add', '-A');
+  git(t.repo, '-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'lockfile');
+  git(t.repo, 'push', '-q', 'origin', 'main');
+  git(t.repo, 'checkout', '-q', '-b', 'job/ale-1-job-number-1');
+  writeFileSync(path.join(t.repo, 'package-lock.json'), '{"v":"branch"}\n');
+  git(t.repo, '-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-am', 'branch lockfile');
+  git(t.repo, 'push', '-q', 'origin', 'job/ale-1-job-number-1');
+  const pushed = git(t.repo, 'rev-parse', 'HEAD');
+  git(t.repo, 'checkout', '-q', 'main');
+  git(t.repo, 'branch', '-q', '-D', 'job/ale-1-job-number-1');
+  await t.run('--once');
+  assert.equal(git(t.dirOf(1), 'rev-parse', 'HEAD'), pushed);
+  assert.deepEqual(tools.npm().map((l) => path.basename(l)), ['pstack-pi', 'job-ale-1-job-number-1'], 'the seed installs main\'s lockfile, the copy its branch\'s');
+});
+
+test('two repos with the same folder name get their own seeds, and a seed whose origin changed is made again', async () => {
+  const t = setup([issue(1), issue(2, { labels: ['other'] })]);
+  // A second repo, also named "repo", with its own origin and content.
+  const other = path.join(t.root, 'other');
+  mkdirSync(other);
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', path.join(other, 'origin.git')]);
+  execFileSync('git', ['clone', '-q', path.join(other, 'origin.git'), path.join(other, 'repo')], { stdio: 'ignore' });
+  writeFileSync(path.join(other, 'repo', 'work.txt'), 'other\n');
+  git(path.join(other, 'repo'), 'add', '-A');
+  git(path.join(other, 'repo'), '-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'other');
+  git(path.join(other, 'repo'), 'push', '-q', 'origin', 'main');
+  t.config.repos.other = { path: path.join(other, 'repo'), base: 'main' };
+  await t.run('--once');
+  for (const [n, repo] of [[1, t.repo], [2, path.join(other, 'repo')]] as const) {
+    assert.equal(git(t.dirOf(n), 'remote', 'get-url', 'origin'), git(repo, 'remote', 'get-url', 'origin'), `ALE-${n} pushes to its own repo`);
+    assert.equal(readFileSync(path.join(t.dirOf(n), 'work.txt'), 'utf8'), readFileSync(path.join(repo, 'work.txt'), 'utf8'));
+  }
+  // The config now points the label at the other repo: its old seed is not reused.
+  t.config.repos['pstack-pi'] = { path: path.join(other, 'repo'), base: 'main' };
+  t.addIssue(issue(3));
+  await t.run('--once');
+  assert.equal(readFileSync(path.join(t.dirOf(3), 'work.txt'), 'utf8'), 'other\n');
+});
+
+test('when the copy fails, the ticket gets a linked worktree and the lead hears why and how to turn copies off', async (c) => {
+  const t = setup([issue(1)]);
+  const tools = fakeTools(t.root);
+  c.after(tools.restore);
+  writeFileSync(path.join(t.root, 'cp.fail'), '');
+  await t.run('--once');
+  const dir = t.dirOf(1);
+  assert.notEqual(git(dir, 'rev-parse', '--git-common-dir'), '.git', 'a linked worktree of the repo');
+  assert.equal(git(dir, 'branch', '--show-current'), 'job/ale-1-job-number-1');
+  const [lead] = t.leads();
+  assert.match(lead.input, /could not make your checkout a copy-on-write copy, so it is a linked worktree/);
+  assert.match(lead.input, /clonefile failed: Operation not supported/);
+  assert.ok(lead.input.includes(`write its link into ${path.join(t.config.worktreeRoot, 'copy-on-write-off')}`));
+});
+
+test('while copy-on-write-off exists, tickets get linked worktrees, no seed, and no note', async (c) => {
+  const t = setup([issue(1)]);
+  const tools = fakeTools(t.root);
+  c.after(tools.restore);
+  mkdirSync(t.config.worktreeRoot, { recursive: true });
+  writeFileSync(path.join(t.config.worktreeRoot, 'copy-on-write-off'), 'https://linear.app/x/issue/ALE-9\n');
+  await t.run('--once');
+  assert.notEqual(git(t.dirOf(1), 'rev-parse', '--git-common-dir'), '.git');
+  assert.ok(!existsSync(path.join(t.config.worktreeRoot, '.seeds')));
+  assert.ok(!t.leads()[0].input.includes('copy-on-write'));
+});
+
 test('a repo with its own worktreeRoot gets its ticket worktrees there and finds them again; state, running.json and other repos stay under the top-level root', async () => {
   const mine = issue(1);
   const theirs = issue(2, { labels: ['work'] });
@@ -1032,7 +1154,7 @@ test('a repo with its own worktreeRoot gets its ticket worktrees there and finds
   assert.ok(!existsSync(t.dirOf(2)), 'nothing for ALE-2 under the top-level root');
   assert.deepEqual(cwd('ALE-1'), [realpathSync(t.dirOf(1))], 'a repo with no worktreeRoot of its own keeps the top-level one');
   assert.equal(readStateOf(t.config, 2).dir, dir, 'the state file stays under the top-level root and names the repo\'s folder');
-  assert.deepEqual(readdirSync(own), ['job-ale-2-job-number-2']);
+  assert.deepEqual(readdirSync(own), ['.seeds', 'job-ale-2-job-number-2'], 'the seed it copies from sits beside it, on the same disk');
   // A renamed ticket keeps its folder: the runner looks for it under the repo's root.
   theirs.title = 'Renamed';
   theirs.comments.push({ id: 'h1', body: 'Go on.', createdAt: later(), user: { name: ALEX } });
@@ -1045,7 +1167,7 @@ test('a repo with its own worktreeRoot gets its ticket worktrees there and finds
   t.setLive();
   await t.run('--once');
   assert.deepEqual(cwd('ALE-2'), [realpathSync(dir), realpathSync(dir)]);
-  assert.deepEqual(readdirSync(own), ['job-ale-2-job-number-2']);
+  assert.deepEqual(readdirSync(own), ['.seeds', 'job-ale-2-job-number-2']);
 });
 
 test('a merge: false repo tells its lead that Alex merges and sets JOB_RUNNER_NO_MERGE for it and its tmux session; any other repo clears it', async () => {
@@ -1152,17 +1274,14 @@ test('a corrupt state file under a live lead leaves the lead running; it counts 
   assert.match(t.asks()[0]?.body ?? '', /the lead stopped with nothing handed in/);
 });
 
-test('readState reads the start an older runner kept, and rejects a state it cannot trust', () => {
+test('readState rejects a state it cannot trust', () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'job-runner-state-'));
   const config = { worktreeRoot: root } as Config;
   const w = { key: 'ALE-1', dir: path.join(root, 'job-ale-1-x') };
   const runner = path.join(w.dir, '.runner');
   mkdirSync(runner, { recursive: true });
   assert.equal(readState(config, w), null, 'a ticket never started has no state');
-  put(path.join(runner, 'started'), '2026-01-01T00:00:00.000Z\n');
   put(path.join(runner, 'session-id'), 'abc');
-  assert.deepEqual(readState(config, w), { seen: '2026-01-01T00:00:00.000Z' }, 'an older lead start counts');
-  rmSync(path.join(runner, 'started'));
   assert.throws(() => readState(config, w), /ALE-1\.json is missing/);
   mkdirSync(path.join(root, '.state'));
   for (const bad of ['', 'null', '[]', '"x"', '{}', '{"seen":"soon"}', '{"seen":"1"}', '{"seen":1}', '{"seen":"2026-01-01"}', '{"seen":"2026-13-01T00:00:00Z"}', '{"seen":"2026-01-01T00:00:00Z","stall":{"nudgedAt":"x"}}']) {
@@ -1173,40 +1292,6 @@ test('readState reads the start an older runner kept, and rejects a state it can
   assert.deepEqual(readState(config, w), { seen: '2026-01-02T00:00:00Z', stall: { nudgedAt: 5 } });
   put(path.join(root, '.state', 'ALE-1.json'), JSON.stringify({ seen: '2026-01-02T00:00:00Z', dir: path.join(root, 'job-ale-1') }));
   assert.equal(readState(config, w), null, 'a lead that ran in another folder, such as one with no repo, is not this folder\'s lead');
-});
-
-test('a lead running under the old files keeps working: its old start counts, and its next start moves to the state file', async () => {
-  const job = issue(1, { state: 'In Progress' });
-  const t = setup([job], { stallMinutes: 5 });
-  const agent = path.join(t.root, 'agent');
-  process.env.PI_CODING_AGENT_DIR = agent;
-  try {
-    await t.run('--once');
-    const runner = path.join(t.dirOf(1), '.runner');
-    // As an older runner left a lead it started 20 minutes ago: no state file.
-    const started = new Date(Date.now() - 20 * 60000).toISOString();
-    rmSync(stateOf(t.config, 1));
-    put(path.join(runner, 'started'), started);
-    t.setLive('ALE-1');
-    await t.run('--once');
-    assert.deepEqual(t.tmux().filter((a) => a[0] === 'send-keys').map((a) => a.at(-1)!.slice(0, 20)), ['Escape', 'No progress from you', 'Enter'], 'quiet since its old start: one nudge');
-    assert.equal(readStateOf(t.config, 1).seen, started, 'the nudge wrote the old start into the state file');
-    assert.equal(t.asks().length, 0);
-    // An older lead that exited: only a comment after its start starts it again.
-    t.setLive();
-    rmSync(stateOf(t.config, 1));
-    put(path.join(runner, 'started'), later());
-    job.comments.push({ id: 'r-1', body: '**Needs Alex:** A or B?', createdAt: started, user: { name: RUNNER } });
-    await t.run('--once');
-    assert.equal(t.leads().length, 1, 'nothing since its start: the open ask is waited on');
-    job.comments.push({ id: 'c-1', body: 'Go on.', createdAt: later(), user: { name: ALEX } });
-    await t.run('--once');
-    assert.equal(t.leads().length, 2);
-    assert.match(t.leads()[1].input, /Events since your last start:\n- \S+ ALE-1: Alex Example commented: Go on\.\n\n/);
-    assert.ok(!existsSync(path.join(runner, 'started')), 'the start dropped the old file');
-  } finally {
-    delete process.env.PI_CODING_AGENT_DIR;
-  }
 });
 
 test('a refused folder gets no runner files; the failed attempt is kept outside it', async () => {

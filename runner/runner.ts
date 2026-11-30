@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { copyCheckout, copyOff, refreshSeed } from './checkout.ts';
 import { createDueRoutines, parseSchedule, ROUTINE_MARK, type Routine } from './routines.ts';
 
 /**
@@ -347,12 +348,12 @@ const sessionId = (w: Work) => readOr(rf(w, 'session-id'))?.trim() ?? '';
  */
 type State = { seen: string; dir?: string; stall?: { nudgedAt: number; investigatedAt?: number } };
 const stateFile = (config: Config, key: string) => path.join(config.worktreeRoot, '.state', `${key}.json`);
-/** The state, or null if no lead ever started; a lead from before it has only `.runner/started`. `seen` must be an ISO UTC time, since events compare to it as strings. Throws on a corrupt file, or none where a lead ran: `poll` then counts only events from now. */
+/** The state, or null if no lead ever started. `seen` must be an ISO UTC time, since events compare to it as strings. Throws on a corrupt file, or none where a lead ran: `poll` then counts only events from now. */
 export function readState(config: Config, w: Pick<Work, 'dir' | 'key'>): State | null {
-  const file = stateFile(config, w.key), old = readOr(rf(w, 'started'))?.trim();
-  if (!existsSync(file) && !old) { if (existsSync(rf(w, 'session-id'))) throw new Error(`${file} is missing`); return null; }
+  const file = stateFile(config, w.key);
+  if (!existsSync(file)) { if (existsSync(rf(w, 'session-id'))) throw new Error(`${file} is missing`); return null; }
   let s: State | undefined;
-  try { s = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { seen: old }; } catch { /* corrupt */ }
+  try { s = JSON.parse(readFileSync(file, 'utf8')); } catch { /* corrupt */ }
   if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(String(s?.seen)) || !Number.isFinite(Date.parse(s!.seen)) || (s!.stall && typeof s!.stall.nudgedAt !== 'number')) throw new Error(`${file} is corrupt`);
   return s!.dir && s!.dir !== w.dir ? null : s!;
 }
@@ -472,22 +473,38 @@ async function react(ctx: Ctx, events: Event[]) {
 }
 
 const repoLocks = new Map<string, Promise<unknown>>();
-/** Runs git setup for one repo at a time: two leads starting together would fight over `.git/config.lock`. */
-function worktree(repo: Repo, w: Work) {
-  const next = (repoLocks.get(repo.path) ?? Promise.resolve()).catch(() => {}).then(() => makeWorktree(repo, w));
+/** Runs one repo's checkout setup at a time: starts share its seed, and two worktree starts would fight over `.git/config.lock`. */
+function checkout(config: Config, repo: Repo, w: Work) {
+  const next = (repoLocks.get(repo.path) ?? Promise.resolve()).catch(() => {}).then(() => makeCheckout(config, repo, w));
   repoLocks.set(repo.path, next);
   return next;
 }
 
-/** Reuses the ticket's worktree or branch when they exist. It never removes a worktree or resets a branch. */
-async function makeWorktree(repo: Repo, w: Work) {
+/**
+ * Gives the ticket its checkout: a copy-on-write copy of the repo's seed, or a linked worktree while `copy-on-write-off`
+ * exists or when the copy fails. Returns why it fell back, for the lead to report. It reuses the ticket's folder when it
+ * exists, and never removes a checkout or resets a branch.
+ */
+async function makeCheckout(config: Config, repo: Repo, w: Work): Promise<string | undefined> {
+  let fellBack: string | undefined;
   if (existsSync(w.dir)) {
-    // A lead may check out its PR branch, so any branch is fine; only a folder outside this repo is refused.
-    const common = async (dir: string) => { const r = await run('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], dir); return r.code === 0 ? realpathSync(r.out.trim()) : null; };
+    // A lead may check out its PR branch, so any branch is fine; only a folder with another origin is refused.
+    const origin = async (dir: string) => (await run('git', ['remote', 'get-url', 'origin'], dir)).out.trim();
     const top = await run('git', ['rev-parse', '--show-toplevel'], w.dir);
-    const ours = top.code === 0 && realpathSync(top.out.trim()) === realpathSync(w.dir) && (await common(w.dir)) === (await common(repo.path));
-    if (!ours) throw new Error(`${w.dir} exists but is not a worktree of ${repo.path}, so the runner left it alone.`);
-  } else {
+    const ours = top.code === 0 && realpathSync(top.out.trim()) === realpathSync(w.dir) && (await origin(w.dir)) === (await origin(repo.path));
+    if (!ours) throw new Error(`${w.dir} exists but is not a worktree or copy of ${repo.path}, so the runner left it alone.`);
+  } else if (!existsSync(copyOff(config))) {
+    try {
+      // Keyed by the repo's label, which the config keeps unique; two repos may share a folder name.
+      const seed = path.join(path.dirname(w.dir), '.seeds', encodeURIComponent(w.repo));
+      await refreshSeed(repo, seed);
+      await copyCheckout(seed, w.dir, w.branch, repo.base);
+    } catch (error) {
+      rmSync(w.dir, { recursive: true, force: true });
+      fellBack = message(error);
+    }
+  }
+  if (!existsSync(w.dir)) {
     await must('git', ['fetch', 'origin', repo.base], repo.path);
     await must('git', ['worktree', 'prune'], repo.path);
     mkdirSync(path.dirname(w.dir), { recursive: true });
@@ -500,6 +517,7 @@ async function makeWorktree(repo: Repo, w: Work) {
     appendFileSync(exclude, '\n.runner/\n');
   }
   mkdirSync(path.join(w.dir, '.runner'), { recursive: true });
+  return fellBack;
 }
 
 const CHECKOUT = fileURLToPath(new URL('..', import.meta.url));
@@ -546,7 +564,7 @@ async function status(ctx: Ctx, w: Work, state: string) {
 const alexMerges = (config: Config, w: Pick<Work, 'repo'>) => !!w.repo && config.repos[w.repo].merge === false;
 
 /** The first message of each lead start: the ticket, the facts it needs to reach Linear, the events since its last start, and the other running leads. */
-function startMessage(ctx: Ctx, w: Work, events: Event[], running: Work[]) {
+function startMessage(ctx: Ctx, w: Work, events: Event[], running: Work[], fellBack?: string) {
   return [
     `Issue ${w.key}: ${w.title}`,
     w.url,
@@ -558,6 +576,12 @@ function startMessage(ctx: Ctx, w: Work, events: Event[], running: Work[]) {
     ...(alexMerges(ctx.config, w) ? [
       'Alex merges in this repo, never you; `gh pr merge` is blocked. Once every check on the head passed and the latest review names it with `verdict: clean`, ' +
       'ask him to merge with `ticket.ts ask`: the PR link, the review verdict, and "comment here once merged", since a merge on GitHub does not wake you. Leave the ticket In Review and end.',
+    ] : []),
+    ...(fellBack ? [
+      '',
+      `The runner could not make your checkout a copy-on-write copy, so it is a linked worktree of ${ctx.config.repos[w.repo].path} and shares its stash and branches. The error:`,
+      tail(fellBack, 20),
+      `File a Linear ticket on team ${ctx.config.team} with this error, write its link into ${copyOff(ctx.config)} so later starts make worktrees until it is fixed, then go on with your ticket.`,
     ] : []),
     '',
     'Events since your last start:',
@@ -602,12 +626,13 @@ function envScript(ctx: Ctx, w: Work, name: string, failed: string) {
 }
 
 async function launch(ctx: Ctx, w: Work, events: Event[], running: Work[]) {
-  if (w.repo) await worktree(ctx.config.repos[w.repo], w); else mkdirSync(rf(w, ''), { recursive: true });
+  let fellBack: string | undefined;
+  if (w.repo) fellBack = await checkout(ctx.config, ctx.config.repos[w.repo], w); else mkdirSync(rf(w, ''), { recursive: true });
   if (!sessionId(w)) put(rf(w, 'session-id'), randomUUID());
-  put(rf(w, 'input.md'), startMessage(ctx, w, events, running));
+  put(rf(w, 'input.md'), startMessage(ctx, w, events, running, fellBack));
   // The heartbeat reads the ticket from here, so it needs no Linear call and survives a runner restart.
   put(rf(w, 'work.json'), JSON.stringify(w));
-  for (const file of ['takeover', 'held', 'started', 'passed', 'stall.json', START_FAILED]) rmSync(rf(w, file), { force: true });
+  for (const file of ['takeover', 'held', 'passed', 'stall.json', START_FAILED]) rmSync(rf(w, file), { force: true });
   const pi = (...extra: string[]) => [bin('pi'), '--session-id', sessionId(w), '-e', SUBAGENT_DONE,
     '--model', w.models.lead, '--thinking', ctx.config.thinking, '--append-system-prompt', path.join(PROMPTS, 'lead.md'), ...extra].map(sh).join(' ');
   put(rf(w, 'lead.sh'), [
