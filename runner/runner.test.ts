@@ -863,6 +863,10 @@ test('a pending tool call keeps the lead alive for toolQuietMinutes, then gets E
     assert.equal(keys()[0], 'Escape');
     assert.match(keys()[1]!, /for 61 minutes, so the runner pressed Escape to stop your tool or wait/);
     assert.equal(keys()[2], 'Enter');
+    patchState(t.config, 1, { stall: { nudgedAt: Date.now() - 6 * 60000 } });
+    sessionLog(agent, t.dirOf(1), 'lead', 6, { role: 'user', content: [{ type: 'text', text: keys()[1] }] });
+    await t.run('--once');
+    assert.ok(t.tmux().some((a) => a[0] === 'new-session' && a.includes('ALE-1-stall')), 'the nudge with no reply for stallMinutes is no step in flight: the investigator starts');
   } finally {
     delete process.env.PI_CODING_AGENT_DIR;
   }
