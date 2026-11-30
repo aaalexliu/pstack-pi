@@ -853,6 +853,11 @@ test('a pending tool call keeps the lead alive for toolQuietMinutes, then gets E
     sessionLog(agent, t.dirOf(1), 'lead', 30, { role: 'toolResult', content: [{ type: 'image', data: 'A'.repeat(2 << 20) }] });
     await t.run('--once');
     assert.deepEqual(keys(), [], 'a 2 MB screenshot result past the 1 MB tail still reads as busy');
+    sessionLog(agent, t.dirOf(1), 'lead', 20, TOOL_CALL);
+    sessionLog(agent, t.dirOf(1), 'reviewer', 10, IDLE);
+    await t.run('--once');
+    assert.deepEqual(keys(), [], 'a review.ts reviewer that ended 10 minutes ago does not hide the lead\'s 20-minute tool call (ALE-501, 2026-11-30)');
+    sessionLog(agent, t.dirOf(1), 'reviewer', 62, IDLE);
     sessionLog(agent, t.dirOf(1), 'lead', 61, TOOL_CALL);
     await t.run('--once');
     assert.equal(keys()[0], 'Escape');
