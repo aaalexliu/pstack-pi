@@ -40,6 +40,8 @@ Use `npm run test:pi` for focused iteration on those paths. A passing full check
 
 Packed-Pi timeouts caused by other local sessions loading the machine are not product bugs. Re-run `test:pi` alone on a quiet machine before chasing a flake.
 
+A `test:fast` failure seen only on a busy machine comes from a test that races a fixed time. `scripts/test-under-load.sh [runs] [yes processes] [minimum load]` reproduces it: it runs `test:fast` 10 times in a row beside 20 `yes` processes once the load average passes 50, and prints the failing tests of each failed run.
+
 ## Runtime
 
 Local measurements on macOS with Node 24.19.0 and Pi 1.5.2:
