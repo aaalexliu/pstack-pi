@@ -208,6 +208,30 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       issues.push(issue(n, { team: teamId.slice(5), project: projectId ?? null, parent: parentId, title, description, state: 'Backlog', delegate: null, labels: [], createdAt: new Date().toISOString(), history: [] }));
       return data({ issueCreate: { success: true, issue: { identifier: `ALE-${n}` } } });
     }
+    if (op === 'FollowUpIds') {
+      const i = find(v.id);
+      const same = issues.filter((x) => x.team === v.team && x.title === v.title && !['completed', 'canceled'].includes(TYPES[x.state]));
+      const related = (x: FakeIssue) => issues.filter((to) => to.inverse?.some((r) => r.type === 'related' && r.from === x.id)).map((to) => ({ relatedIssue: { id: to.id } }));
+      return data({
+        issue: { team: { id: `team-${i.team}` }, project: i.project ? { id: i.project } : null },
+        workflowStates: { nodes: [{ id: 'state-Todo' }] }, users: { nodes: v.user === RUNNER ? [{ id: 'user-runner' }] : [] },
+        issueLabels: { nodes: [{ id: 'other-team', team: { key: 'OTH' } }, { id: `label-${v.label}`, team: { key: 'ALE' } }] },
+        issues: { nodes: same.slice(0, 1).map((x) => ({ id: x.id, identifier: x.identifier, url: x.url, relations: { nodes: related(x) } })) },
+      });
+    }
+    if (op === 'FollowUp') {
+      const n = issues.length + 100;
+      const { teamId, projectId, stateId, delegateId, labelIds, priority, title, description, ...rest } = v.input;
+      assert.deepEqual(rest, {}, 'no assignee, parent or other field');
+      issues.push(issue(n, { team: teamId.slice(5), project: projectId ?? null, state: stateId.slice(6), delegate: delegateId === 'user-runner' ? RUNNER : null, labels: labelIds.map((l: string) => l.slice(6)), priority, title, description, createdAt: new Date().toISOString(), history: [] }));
+      return data({ issueCreate: { success: true, issue: { id: `id-${n}`, identifier: `ALE-${n}`, url: `https://linear.app/x/issue/ALE-${n}` } } });
+    }
+    if (op === 'Relate') {
+      assert.equal(v.input.type, 'related');
+      const to = find(v.input.relatedIssueId);
+      to.inverse = [...(to.inverse ?? []), { type: 'related', from: v.input.issueId }];
+      return data({ issueRelationCreate: { success: true } });
+    }
     if (op === 'Update') {
       if (v.input.stateId) find(v.id).state = v.input.stateId.slice(6);
       if ('delegateId' in v.input) find(v.id).delegate = v.input.delegateId;
@@ -464,6 +488,52 @@ test('ticket sub-issue files one sub-issue in the ticket\'s team and project, ne
   assert.ok(!t.ops.slice(before).includes('SubIssue'), 'files none');
   await t.run('--once');
   assert.equal(t.leads().length, 1, 'filing is no event, and a sub-issue gets no lead of its own');
+});
+
+test('ticket follow-up files a Todo ticket delegated to the runner, in the ticket\'s team and project with its repo label, Low unless a priority is named, and links it to the ticket as related; a rerun files none', async () => {
+  const job = issue(1, { project: 'project-runner' });
+  const t = setup([job]);
+  await t.run('--once');
+  const note = path.join(t.root, 'note.md');
+  writeFileSync(note, '## Goal\n\nMake the pack test hold under load.\n');
+  const printed = await t.ticket(t.dirOf(1), 'follow-up', 'Pack test times out under load', note);
+  const key = printed.split(' ')[0];
+  const filed = t.issue(key)!;
+  assert.equal(printed, `${key} https://linear.app/x/issue/${key}`, 'it prints the key and the link');
+  assert.deepEqual([filed.state, filed.delegate, filed.assignee, filed.parent, filed.team, filed.project, filed.labels, filed.priority, filed.title, filed.description],
+    ['Todo', RUNNER, null, null, 'ALE', 'project-runner', ['pstack-pi'], 4, 'Pack test times out under load', '## Goal\n\nMake the pack test hold under load.\n']);
+  assert.deepEqual(job.inverse, [{ type: 'related', from: filed.id }], 'the follow-up shows which ticket it came from');
+  const before = t.ops.length;
+  assert.equal(await t.ticket(t.dirOf(1), 'follow-up', 'Pack test times out under load', '-'), printed, 'a rerun prints the same key');
+  assert.deepEqual(t.ops.slice(before), ['FollowUpIds'], 'and files and links nothing');
+  job.inverse = [];
+  assert.equal(await t.ticket(t.dirOf(1), 'follow-up', 'Pack test times out under load', note), printed);
+  assert.deepEqual(job.inverse, [{ type: 'related', from: filed.id }], 'a rerun after a crash between the two writes makes the missing link');
+  const high = t.issue((await t.ticket(t.dirOf(1), 'follow-up', 'CI is red on main', note, 'high')).split(' ')[0])!;
+  assert.equal(high.priority, 2);
+  t.config.repos.Bao = { path: t.repo, base: 'main' };
+  const elsewhere = t.issue((await t.ticket(t.dirOf(1), 'follow-up', 'The Bao build warns', note, 'low', 'Bao')).split(' ')[0])!;
+  assert.deepEqual([elsewhere.labels, elsewhere.project], [['Bao'], null], 'another repo\'s follow-up gets that label and no project');
+  const calls = t.ops.length;
+  await assert.rejects(t.ticket(t.dirOf(1), 'follow-up', 'Title', note, 'soon'), /^Error: usage: ticket show/);
+  await assert.rejects(t.ticket(t.dirOf(1), 'follow-up', 'Title', note, 'low', 'Nowhere'), /"Nowhere" names no repo in the runner config; the repo labels are pstack-pi, Bao/);
+  assert.equal(t.ops.length, calls, 'a bad priority or label calls Linear for nothing');
+});
+
+test('the runner starts a follow-up in its turn: a High one at once, a Low one once fewer than half the lead slots are busy', async () => {
+  const t = setup([issue(1)], { maxLeads: 4 });
+  await t.run('--once');
+  const note = path.join(t.root, 'note.md');
+  writeFileSync(note, 'Fix it.\n');
+  const low = t.issue((await t.ticket(t.dirOf(1), 'follow-up', 'Can wait', note)).split(' ')[0])!;
+  const high = t.issue((await t.ticket(t.dirOf(1), 'follow-up', 'Cannot wait', note, 'high')).split(' ')[0])!;
+  t.setLive('ALE-1');
+  await t.run('--once');
+  assert.deepEqual([high.state, low.state], ['In Progress', 'Todo']);
+  assert.deepEqual(low.comments.map((c) => c.body), ['Seen. Waiting to start: its priority is Low, so it waits until fewer than half of the 4 lead slots are busy.']);
+  t.setLive();
+  await t.run('--once');
+  assert.equal(low.state, 'In Progress', 'no lead runs now');
 });
 
 test('ticket cancel comments the reason on one of the ticket\'s sub-issues, then cancels and unassigns it', async () => {

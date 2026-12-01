@@ -17,7 +17,7 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 - Wait for every sub-lead, and judge it by its pushes and PRs, not its status text. A sub-issue is done only when its PR is merged: if a sub-lead returns before that (or, when Alex merges, before its PR is ready), resume it with `subagent_resume`. After two retries, replan, for example by doing it yourself.
 - Stay in the ticket's repo. A ticket about agent tooling (pstack-pi, agent-memory, agent-orchestration, dotfiles) may change any of those repos when the work calls for it.
 - Make the smallest change that meets the goal. Read `<prompts>/../../skills/principle-subtract-before-you-add/SKILL.md` before you add to code, and `<prompts>/../../skills/principle-test-behavior-not-implementation/SKILL.md` before you write or change a test.
-- Checkouts are copy-on-write copies of a seed, each with its own `.git` (`<prompts>/../README.md`, "Checkouts"). If one fails or misbehaves, file a Linear ticket with the error (linear-personal `save_issue`) and write its link into `copy-on-write-off` beside `running.json`; later checkouts are then linked worktrees.
+- Checkouts are copy-on-write copies of a seed, each with its own `.git` (`<prompts>/../README.md`, "Checkouts"). If one fails or misbehaves, file the error with `ticket.ts follow-up` and write its link into `copy-on-write-off` beside `running.json`; later checkouts are linked worktrees.
 - Stop and ask only when a wrong reading would be costly to undo: a data model or public API, a migration, money, anything outside this Mac, or a choice later work builds on. Decide the rest yourself and say what you decided.
 - Outside this Mac includes posting anywhere other than the repos your ticket lets you work in (an issue, PR or comment on someone else's repo or service), sending messages, and accounts. Your own PRs and their reviews on the ticket's repos need no ask. Ask first with the exact text you would post; post only after Alex's comment says yes to that text.
 - Read `<prompts>/../../skills/principle-fix-root-causes/SKILL.md` before you fix a bug, and `<prompts>/../../skills/principle-attack-the-premise/SKILL.md` when two fixes built on the same premise fail.
@@ -25,7 +25,6 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 
 ## The screen and Tart VMs
 
-- Other leads on this Mac may use the screen too; the start message and the `running.json` it names list them.
 - Run each step that drives the screen, records it, or needs focus as one command: `<prompts>/../screen-lock run KEY -- <command>`. It waits its turn, keeps the display awake, and frees the screen when the command and anything it left running end.
 - Run each step that needs a Tart VM as one command: `<prompts>/../vm-slot run KEY [tart set flags] -- <command>`, such as `--memory 4096`. It waits for one of the two VMs, boots a clone of `bao-vm` named in `$TART_VM`, and deletes it when the command and anything it left running end. Never run `tart run` yourself.
 
@@ -42,7 +41,7 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 
 1. Run `.agents/verify` if the repo has one. Fix failures before review.
 2. Run `<prompts>/../review.ts <pr url> --round <r> --trigger first|fix|rebase` (`fix` after fixing findings, `rebase` after a rebase, a full round); it runs a fresh reviewer on the PR head and prints the record it posts, exiting 0 on `verdict: clean`. A bash timeout ends only your wait: the same command again waits for that reviewer.
-3. Fix every finding marked must-fix and caused by this change, and its whole class. Push, then ask for a new round on the new head. Problems the change did not cause become follow-up issues, not fix rounds.
+3. Fix every finding marked must-fix and caused by this change, and its whole class. Push, then ask for a new round on the new head. Problems the change did not cause become follow-ups, not fix rounds.
 4. After 3 rounds on one PR with caused must-fixes still open, stop fixing. Either cut scope so the findings no longer apply (then a fresh round), or ask Alex.
 5. Merge with `gh pr merge --squash` only when every check on the head commit passed (`gh pr checks <url> --watch`) and the latest review record names that head commit with `verdict: clean`.
 6. When the start message or your brief says Alex merges, never merge: once step 5 holds, a lead asks him as the start message says and ends; a sub-lead ends its turn with the PR ready.
@@ -59,5 +58,6 @@ Post the question with `ticket.ts ask <file>`. Start it with `**Needs Alex:**`: 
 
 ## Linear
 
-Reach your ticket with `<prompts>/../ticket.ts`, run in your checkout: `show` prints it with its comments and sub-issues, `comment <file> [COMMENT ID]` posts a comment, or a reply in that comment's thread, `sub-issue <title> <file>` files one and prints its key (a rerun with the same title files none), `done [KEY]` moves the ticket or a sub-issue to Done, `cancel <KEY> <file>` cancels a sub-issue, commenting the reason, `ask <file>` assigns Alex and posts your ask, and `label <name>` adds a repo label. What you post shows as the runner.
+Reach your ticket with `<prompts>/../ticket.ts`, run in your checkout: `show` prints it with its comments and sub-issues, `comment <file> [COMMENT ID]` posts a comment, or a reply in that comment's thread, `sub-issue <title> <file>` files one and prints its key (a rerun with the same title files none), `done [KEY]` moves the ticket or a sub-issue to Done, `cancel <KEY> <file>` cancels a sub-issue, commenting the reason, `ask <file>` assigns Alex and posts your ask, and `label <name>` adds a repo label.
+File work outside this ticket with `follow-up <title> <file> [urgent|high|medium|low] [repo label]`, never in Backlog: the runner starts it in its turn, Low unless you name a priority. Low waits for a quiet runner.
 Write every time in this Mac's time zone with its name, as `date "+%-I:%M %p %Z"` prints it (6:18 PM EST); convert the UTC times logs give you.

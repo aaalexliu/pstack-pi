@@ -16,3 +16,9 @@ test('the lead prompt gives a wait on a background job that returns within secon
   assert.ok(ended, 'the wait returned before the job ended');
   assert.ok(returned - ended < 7000, `the wait returned ${returned - ended} ms after the job ended`);
 });
+
+test('the lead prompt files work outside the ticket with a ticket.ts command that takes the arguments it names (ALE-541)', () => {
+  const named = read('./prompts/lead.md').match(/`(follow-up [^`]*)`/)?.[1];
+  assert.ok(named, 'runner/prompts/lead.md names `follow-up <arguments>`');
+  assert.ok(read('./ticket.ts').includes(`ticket ${named}\n`), `ticket.ts has no usage line "ticket ${named}"`);
+});
