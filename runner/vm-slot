@@ -1,15 +1,18 @@
 #!/bin/sh
 # vm-slot run KEY [tart set flags...] -- <command> [args...]
-# Runs the command with a Tart VM of its own, so leads take turns with one VM. macOS lets two run at once, but two
-# 6 GB guests on alex-m1's 16 GB pushed host swap-ins from about 30k to 1.4M pages a minute and slowed a 9 s build to
-# 249 s, so Alex chose one (ALE-526, 2026-11-30). It waits for the slot, clones $VM_SLOT_BASE (default bao-vm) as
-# vm-slot-1, applies the tart set flags, boots the clone, and runs the command with TART_VM=vm-slot-1. The slot is a
-# kernel file lock (lockf) on an open file that the command and its children inherit, as in screen-lock, so the slot
-# stays held while any of them runs and frees itself when the last one ends, however it ends. A detached watcher waits
-# for that lock, then stops and deletes the clone. Whoever takes the slot first deletes a clone it left behind, so a
-# reboot or a killed watcher leaves nothing for long either. A VM started outside vm-slot still counts, so a run with
-# the slot waits until no other VM runs. The lock file names its last holder. VM_SLOT_DIR (default /tmp) holds the
-# lock file and the clone's `tart run` log.
+# Runs the command with a Tart VM of its own, so leads take turns with the two VMs macOS lets run at once. The VMs run
+# on the VM host, $VM_SLOT_HOST (default alex-m5-agent, the ssh alias for user agent on alex-m5), and never on this
+# Mac: the folder vm-host/ goes first on PATH, so every tart call, vm-slot's own and the command's, goes there over
+# ssh. Before each boot vm-slot waits, with one line saying why, while the host does not answer ssh, runs on battery,
+# or swaps more pages a minute back in than the runner's maxSwapInsPerMinute.
+# It waits for one of two slots, clones $VM_SLOT_BASE (default bao-vm) as vm-slot-N, applies the tart set flags,
+# boots the clone, and runs the command with TART_VM=vm-slot-N. Each slot is a kernel file lock (lockf) on an open
+# file that the command and its children inherit, as in screen-lock, so the slot stays held while any of them runs
+# and frees itself when the last one ends, however it ends. A detached watcher waits for that lock, then stops and
+# deletes the clone. Whoever takes a slot first deletes a clone that slot left behind, so a reboot or a killed
+# watcher leaves nothing for long either. A VM started outside vm-slot still uses one of the two, so a run with a
+# slot waits until fewer than two VMs run. The lock file names its last holder. VM_SLOT_DIR (default /tmp) holds
+# the lock files and each clone's `tart run` log.
 if [ $# -lt 4 ] || [ "$1" != run ]; then
   echo 'usage: vm-slot run KEY [tart set flags...] -- <command> [args...]' >&2
   exit 64
@@ -26,19 +29,53 @@ fi
 shift
 dir=${VM_SLOT_DIR:-/tmp}
 base=${VM_SLOT_BASE:-bao-vm}
+host=${VM_SLOT_HOST:-alex-m5-agent}
+PATH=$(cd "$(dirname "$0")" && pwd)/vm-host:$PATH
+export PATH
+max=$(plutil -extract maxSwapInsPerMinute raw -o - "${JOB_RUNNER_CONFIG:-$HOME/.config/job-runner/config.json}" 2> /dev/null) || max=150000
 
-vm=vm-slot-1
-lock=$dir/$vm.lock
-exec 9>>"$lock" || exit 73
-if ! lockf -s -t 0 9; then
-  echo "vm-slot: $key waits for a VM slot, held by $(cat "$lock")" >&2
+take() {
+  for n in 1 2; do
+    exec 9>>"$dir/vm-slot-$n.lock" || exit 73
+    if lockf -s -t 0 9; then slot=$n; return 0; fi
+  done
+  return 1
+}
+if ! take; then
+  echo "vm-slot: $key waits for a VM slot, held by $(cat "$dir/vm-slot-1.lock") and $(cat "$dir/vm-slot-2.lock")" >&2
   # macOS lockf busy-loops on flock when it waits on an fd, burning a core, so poll once a second instead.
-  until lockf -s -t 0 9; do sleep 1; done
+  until take; do sleep 1; done
 fi
+vm=vm-slot-$slot
+lock=$dir/$vm.lock
 log=$dir/$vm.log
 clean() { tart stop --timeout 2 "$vm" > /dev/null 2>&1; tart delete "$vm" > /dev/null 2>&1; }
-clean
 echo "$key since $(date "+%-I:%M %p %Z")" > "$lock"
+
+# Why the host cannot boot a VM now, or nothing. vm_stat's last line counts the swap-ins of its 10 s, as the runner
+# reads them.
+busy() {
+  out=$(ssh -n -o BatchMode=yes -o ConnectTimeout=10 "$host" 'pmset -g batt | head -n 1; vm_stat -c 2 10' 2>&1) || {
+    echo "$host is unreachable over ssh: $(echo "$out" | tail -n 1)"
+    return
+  }
+  case $out in *"'Battery Power'"*) echo "$host runs on battery"; return ;; esac
+  swap=$(echo "$out" | awk '/swapins/ { for (i = 1; i <= NF; i++) if ($i == "swapins") c = i } END {
+    v = $c; m = v ~ /K$/ ? 1e3 : v ~ /M$/ ? 1e6 : v ~ /G$/ ? 1e9 : 1; sub(/[KMG]$/, "", v); printf "%d", v * m * 6 }')
+  [ "${swap:-0}" -gt "$max" ] && echo "$host swaps $swap pages a minute back in, over the $max limit"
+}
+held=
+wait_host() {
+  while why=$(busy) && [ -n "$why" ]; do
+    # Say each new reason once; the swap numbers change on every check.
+    if [ "$(echo "$why" | tr -d 0-9)" != "$held" ]; then
+      echo "vm-slot: $key holds slot $slot and waits: $why" >&2
+      held=$(echo "$why" | tr -d 0-9)
+    fi
+    sleep 2
+  done
+  held=
+}
 
 # Job control gives the watcher and `tart run` process groups of their own, so a kill aimed at the lead's group
 # misses them, and neither holds fd 9, so neither keeps the slot. Only those two run with job control on.
@@ -51,17 +88,23 @@ set -m
 ) < /dev/null > /dev/null 2>&1 &
 set +m
 
-tart clone "$base" "$vm" || exit 1
-if [ -n "$flags" ]; then
-  # shellcheck disable=SC2086
-  tart set "$vm" $flags || exit 1
-fi
 others() { tart list --source local | awk -v vm="$vm" 'NR > 1 && $NF == "running" && $2 != vm { print $2 }' | paste -sd ' ' -; }
 said=
+cloned=
 while :; do
+  wait_host
+  if [ -z "$cloned" ]; then
+    clean
+    tart clone "$base" "$vm" || exit 1
+    if [ -n "$flags" ]; then
+      # shellcheck disable=SC2086
+      tart set "$vm" $flags || exit 1
+    fi
+    cloned=1
+  fi
   running=$(others)
-  if [ -n "$running" ]; then
-    [ -n "$said" ] || echo "vm-slot: $key holds the VM slot and waits for these VMs to stop: $running" >&2
+  if [ "$(echo "$running" | wc -w)" -ge 2 ]; then
+    [ -n "$said" ] || echo "vm-slot: $key holds slot $slot and waits for one of the two running VMs to stop: $running" >&2
     said=1
     sleep 2
     continue

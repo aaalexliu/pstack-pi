@@ -26,7 +26,7 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 ## The screen and Tart VMs
 
 - Run each step that drives the screen, records it, or needs focus as one command: `<prompts>/../screen-lock run KEY -- <command>`. It waits its turn, keeps the display awake, and frees the screen when the command and anything it left running end.
-- Run each step that needs a Tart VM as one command: `<prompts>/../vm-slot run KEY [tart set flags] -- <command>`. It waits for the one VM slot, boots a clone of `bao-vm` named in `$TART_VM`, and deletes it when the command and anything it left running end. Never run `tart run` yourself.
+- Run each step that needs a Tart VM as one command: `<prompts>/../vm-slot run KEY [tart set flags] -- <command>`. It waits for one of the two VMs on alex-m5, boots a clone of `bao-vm` named in `$TART_VM`, and deletes it when the command and anything it left running end. Never run `tart run` yourself.
 
 ## PRs
 

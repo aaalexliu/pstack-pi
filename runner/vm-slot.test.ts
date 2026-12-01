@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -27,7 +27,14 @@ after(() => {
 const opts = { skip: !existsSync('/usr/bin/lockf') && 'vm-slot needs the macOS lockf', timeout: 120_000 };
 
 /**
- * A fake `tart` that keeps its VMs as files in the test folder and enforces macOS's limit of two running VMs.
+ * A fake VM host reached through a fake `ssh`. The `ssh` on this side's PATH drops its own flags and the host name and
+ * runs the remote command string with zsh and the host's PATH, as sshd does. Without -n it reads all of its stdin
+ * first, as ssh sends it to the host whether or not the remote command reads it. While the file `down` exists it fails as
+ * an unreachable host does. The host's PATH has the only `tart`, so a tart call that stays on this side fails.
+ * The host's `pmset` says it runs on battery while the file `battery` exists, and its `vm_stat` reports the swap-ins
+ * in the file `swapins` (0 when missing) over its sample. Its `caffeinate` logs the command it wraps to `calls`.
+ *
+ * The fake `tart` keeps its VMs as files in the test folder and enforces macOS's limit of two running VMs.
  * A VM runs while its `tart run` process lives, as a real one does, so killing that process stops it.
  * `tart exec` runs its command on the host, and only once the VM has booted, `boot` seconds after `tart run`.
  * It logs every call to `calls`.
@@ -35,11 +42,37 @@ const opts = { skip: !existsSync('/usr/bin/lockf') && 'vm-slot needs the macOS l
 function setup(boot = 0) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'vm-slot-'));
   const vms = path.join(dir, 'vms');
+  const remote = path.join(dir, 'remote');
   mkdirSync(path.join(dir, 'bin'));
+  mkdirSync(remote);
   mkdirSync(vms);
   vmFolders.add(vms);
   writeFileSync(path.join(vms, 'bao-vm.vm'), '');
-  const tart = path.join(dir, 'bin', 'tart');
+  const script = (file: string, body: string) => { writeFileSync(file, `#!/bin/sh\n${body}`); chmodSync(file, 0o755); };
+  script(
+    path.join(dir, 'bin', 'ssh'),
+    `in=
+while [ $# -gt 0 ]; do case $1 in -n) in=/dev/null; shift ;; -o) shift 2 ;; *) break ;; esac; done
+# Without -n, ssh reads all of its stdin and sends it to the host, whether or not the remote command reads it.
+[ -n "$in" ] || { in=$(mktemp '${dir}/stdin.XXXXXX'); cat > "$in"; }
+exec < "$in"
+if [ -e '${dir}/down' ]; then echo "ssh: connect to host $1 port 22: Operation timed out" >&2; exit 255; fi
+shift
+PATH='${remote}':/usr/bin:/bin exec /bin/zsh -fc "$*"
+`,
+  );
+  script(path.join(remote, 'pmset'), `if [ -e '${dir}/battery' ]; then echo "Now drawing from 'Battery Power'"; else echo "Now drawing from 'AC Power'"; fi\n`);
+  script(
+    path.join(remote, 'vm_stat'),
+    `echo 'Mach Virtual Memory Statistics: (page size of 16384 bytes)'
+echo '    free   active  swapins swapouts'
+echo '   65521  1103002    9000K   12000K'
+echo "   65521  1103002 $(cat '${dir}/swapins' 2> /dev/null || echo 0)        0"
+`,
+  );
+  script(path.join(remote, 'caffeinate'), `echo "caffeinate $*" >> '${dir}/calls'\nshift\nexec "$@"\n`);
+  writeFileSync(path.join(dir, 'config.json'), '{"maxSwapInsPerMinute": 150000}');
+  const tart = path.join(remote, 'tart');
   writeFileSync(
     tart,
     `#!/bin/sh
@@ -83,7 +116,8 @@ esac
   );
   chmodSync(tart, 0o755);
   const log = path.join(dir, 'log');
-  const env = { ...process.env, VM_SLOT_DIR: dir, PATH: `${path.join(dir, 'bin')}:${process.env.PATH}` };
+  const local = process.env.PATH!.split(':').filter((p) => !existsSync(path.join(p, 'tart')));
+  const env = { ...process.env, VM_SLOT_DIR: dir, JOB_RUNNER_CONFIG: path.join(dir, 'config.json'), PATH: [path.join(dir, 'bin'), ...local].join(':') };
   const lines = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []);
   /** The VMs `tart list` shows, as `name state`. */
   const list = () =>
@@ -91,7 +125,7 @@ esac
       const cols = line.split(' ');
       return `${cols[1]} ${cols.at(-1)}`;
     });
-  const calls = () => readFileSync(path.join(dir, 'calls'), 'utf8');
+  const calls = () => (existsSync(path.join(dir, 'calls')) ? readFileSync(path.join(dir, 'calls'), 'utf8') : '');
   /** Starts `vm-slot` in its own process group; `done` resolves with its exit code and stderr. */
   const run = (...args: string[]) => {
     const child = spawn(VM_SLOT, args, { env, cwd: dir, detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -112,33 +146,36 @@ esac
     const child = spawn(tart, ['run', '--no-graphics', name], { detached: true, stdio: 'ignore' });
     groups.add(child.pid!);
   };
-  return { dir, lines, list, calls, run, step, startOutside, tart, release: (key: string) => writeFileSync(path.join(dir, key), '') };
+  return { dir, lines, list, calls, run, step, startOutside, tart, release: (key: string) => writeFileSync(path.join(dir, key), ''), env };
 }
 
 async function until(check: () => boolean) {
   while (!check()) await setTimeout(20, undefined, { signal: ended.signal });
 }
 
-test('a second run waits while the first holds the slot, says who holds it, and starts when it frees', opts, async () => {
+test('a third run waits while two hold slots, says who holds them, and starts on the VM slot that frees', opts, async () => {
   // Each VM takes 6 s to boot, as a loaded Mac's might, which is longer than any one wait in the test.
   const t = setup(6);
   const hold = (key: string) => t.step(key, `until [ -e ${key} ]; do sleep 0.05; done`);
   const first = hold('ALE-1');
   await until(() => t.lines().includes('ALE-1 start vm-slot-1'));
   const second = hold('ALE-2');
-  await until(() => second.stderr().includes('waits'));
-  assert.match(second.stderr(), /^vm-slot: ALE-2 waits for a VM slot, held by ALE-1 since \d+:\d\d [AP]M \w+\n$/);
+  await until(() => t.lines().includes('ALE-2 start vm-slot-2'));
+  assert.deepEqual(t.list(), ['bao-vm stopped', 'vm-slot-1 running', 'vm-slot-2 running']);
+  const third = hold('ALE-3');
+  await until(() => third.stderr().includes('waits'));
+  assert.match(third.stderr(), /^vm-slot: ALE-3 waits for a VM slot, held by ALE-1 since \d+:\d\d [AP]M \w+ and ALE-2 since /);
   // A run that starts early calls tart at once, though its VM may boot slower than this wait, so watch tart, not the log.
   const calls = t.calls();
   await setTimeout(1500);
-  assert.equal(t.calls(), calls, 'the second run used tart while the first held the slot');
-  assert.deepEqual(t.list(), ['bao-vm stopped', 'vm-slot-1 running']);
+  assert.equal(t.calls(), calls, 'the third run used tart while two held slots');
   t.release('ALE-1');
-  await until(() => t.lines().includes('ALE-2 start vm-slot-1'));
-  assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-1 end', 'ALE-2 start vm-slot-1']);
+  await until(() => t.lines().includes('ALE-3 start vm-slot-1'));
+  assert.deepEqual(t.lines().slice(-2), ['ALE-1 end', 'ALE-3 start vm-slot-1']);
   t.release('ALE-2');
-  const results = await Promise.all([first.done, second.done]);
-  assert.deepEqual(results.map((r) => r.code), [0, 0]);
+  t.release('ALE-3');
+  const results = await Promise.all([first.done, second.done, third.done]);
+  assert.deepEqual(results.map((r) => r.code), [0, 0, 0]);
   await until(() => t.list().length === 1);
   assert.deepEqual(t.list(), ['bao-vm stopped']);
 });
@@ -162,21 +199,20 @@ test('a background job the command leaves keeps the VM until it ends', opts, asy
   assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-1 end', 'ALE-1 job used the VM']);
 });
 
-test('a VM started outside vm-slot makes a run wait, and it starts when that VM stops', opts, async () => {
+test('two VMs started outside vm-slot make a run wait, and it starts when one stops', opts, async () => {
   const t = setup();
   t.startOutside('ale242-vm');
-  await until(() => t.list().includes('ale242-vm running'));
+  t.startOutside('ale243-vm');
+  await until(() => t.list().filter((vm) => vm.endsWith('running')).length === 2);
   const run = t.step('ALE-1', 'true');
   await until(() => run.stderr().includes('waits'));
-  assert.equal(run.stderr(), 'vm-slot: ALE-1 holds the VM slot and waits for these VMs to stop: ale242-vm\n');
-  await setTimeout(1500);
-  assert.deepEqual(t.lines(), [], 'the run started while another VM ran');
-  execFileSync(t.tart, ['stop', 'ale242-vm']);
+  assert.equal(run.stderr(), 'vm-slot: ALE-1 holds slot 1 and waits for one of the two running VMs to stop: ale242-vm ale243-vm\n');
+  execFileSync(t.tart, ['stop', 'ale243-vm']);
   assert.equal((await run.done).code, 0);
   assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-1 end']);
 });
 
-test('a clone the slot left behind, such as after a reboot, is replaced', opts, async () => {
+test('a clone that a slot left behind, such as after a reboot, is replaced', opts, async () => {
   const t = setup();
   writeFileSync(path.join(t.dir, 'vms', 'vm-slot-1.vm'), '');
   const run = await t.step('ALE-1', 'true').done;
@@ -193,4 +229,51 @@ test('the command exit code comes back, set flags reach tart set, and a malforme
     assert.equal(bad.code, 64, args.join(' '));
     assert.match(bad.stderr, /^usage: vm-slot run KEY \[tart set flags\.\.\.\] -- <command>/);
   }
+});
+
+test('every tart call runs on the VM host over ssh, with its arguments and stdin as given', opts, async () => {
+  const t = setup();
+  const body = `tart exec "$TART_VM" printf '%s|' 'a b' "c'd" '$HOME' '*' > args
+printf 'streamed in' | tart exec -i "$TART_VM" cat > streamed
+echo kept | { tart exec "$TART_VM" true; cat; } > kept`;
+  const run = await t.run('run', 'ALE-1', '--', 'sh', '-c', body).done;
+  assert.equal(run.code, 0, run.stderr);
+  const read = (file: string) => readFileSync(path.join(t.dir, file), 'utf8');
+  assert.equal(read('args'), `a b|c'd|$HOME|*|`);
+  assert.equal(read('streamed'), 'streamed in');
+  assert.equal(read('kept'), 'kept\n', 'a plain tart call ate the caller\'s stdin');
+  assert.match(t.calls(), /^caffeinate -i tart run --no-graphics vm-slot-1$/m);
+});
+
+test('an unreachable VM host makes a run wait with one line naming it, and it starts when the host answers', opts, async () => {
+  const t = setup();
+  writeFileSync(path.join(t.dir, 'down'), '');
+  const run = t.step('ALE-1', 'true');
+  await until(() => run.stderr().includes('unreachable'));
+  await setTimeout(3000);
+  assert.equal(run.stderr(), 'vm-slot: ALE-1 holds slot 1 and waits: alex-m5-agent is unreachable over ssh: ssh: connect to host alex-m5-agent port 22: Operation timed out\n');
+  assert.equal(t.calls(), '', 'tart ran while the host was unreachable');
+  rmSync(path.join(t.dir, 'down'));
+  assert.equal((await run.done).code, 0);
+  assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-1 end']);
+});
+
+test('a VM host on battery or swapping makes a run wait, saying each reason once', opts, async () => {
+  const t = setup();
+  writeFileSync(path.join(t.dir, 'battery'), '');
+  writeFileSync(path.join(t.dir, 'swapins'), '30K');
+  const run = t.step('ALE-1', 'true');
+  await until(() => run.stderr().includes('battery'));
+  rmSync(path.join(t.dir, 'battery'));
+  await until(() => run.stderr().includes('swaps'));
+  // Two more checks, so a reason said on every check would show.
+  await setTimeout(5000);
+  assert.equal(t.calls(), '', 'tart ran while the host was busy');
+  writeFileSync(path.join(t.dir, 'swapins'), '1K');
+  assert.equal((await run.done).code, 0);
+  assert.deepEqual(run.stderr().trim().split('\n'), [
+    'vm-slot: ALE-1 holds slot 1 and waits: alex-m5-agent runs on battery',
+    'vm-slot: ALE-1 holds slot 1 and waits: alex-m5-agent swaps 180000 pages a minute back in, over the 150000 limit',
+  ]);
+  assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-1 end']);
 });

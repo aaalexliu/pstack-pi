@@ -1,0 +1,16 @@
+#!/bin/bash
+# tart, run on the VM host over ssh. vm-slot puts this folder first on PATH, so its own tart calls and those of the
+# command it runs all go to $VM_SLOT_HOST (default alex-m5-agent, the ssh alias for user agent on alex-m5). ssh hands
+# the remote shell one string, so each argument goes quoted with printf %q. Only `tart exec -i` gets this side's stdin,
+# so `tar | tart exec -i` streams into the VM, while any other call cannot eat input meant for the caller. `tart run`
+# runs under `caffeinate -i`, so the host stays awake while a VM runs, and only then.
+in=-n
+if [ "$1" = exec ]; then
+  for a in "${@:2}"; do
+    case $a in -i | -it | -ti) in= ;; -*) ;; *) break ;; esac
+  done
+fi
+awake=
+[ "$1" = run ] && awake='caffeinate -i'
+# shellcheck disable=SC2086
+exec ssh $in -o BatchMode=yes -o ConnectTimeout=10 "${VM_SLOT_HOST:-alex-m5-agent}" $awake tart "$(printf '%q ' "$@")"
