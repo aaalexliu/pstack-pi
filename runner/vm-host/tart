@@ -4,6 +4,9 @@
 # the remote shell one string, so each argument goes quoted with printf %q. Only `tart exec -i` gets this side's stdin,
 # so `tar | tart exec -i` streams into the VM, while any other call cannot eat input meant for the caller. `tart run`
 # runs under `caffeinate -i`, so the host stays awake while a VM runs, and only then.
+# ConnectTimeout bounds only the connection and the host's banner. The ServerAlive flags end any other call in about
+# 15 s once the host goes silent, as alex-m5 did once for 1 h 39 min, so vm-slot's boot poll and `tart list` retry
+# instead of hanging. `tart run` goes without them: its ssh lives as long as the VM, which should outlast a short drop.
 in=-n
 if [ "$1" = exec ]; then
   for a in "${@:2}"; do
@@ -11,6 +14,7 @@ if [ "$1" = exec ]; then
   done
 fi
 awake=
-[ "$1" = run ] && awake='caffeinate -i'
+alive='-o ServerAliveInterval=5 -o ServerAliveCountMax=3'
+[ "$1" = run ] && awake='caffeinate -i' alive=
 # shellcheck disable=SC2086
-exec ssh $in -o BatchMode=yes -o ConnectTimeout=10 "${VM_SLOT_HOST:-alex-m5-agent}" $awake tart "$(printf '%q ' "$@")"
+exec ssh $in -o BatchMode=yes -o ConnectTimeout=10 $alive "${VM_SLOT_HOST:-alex-m5-agent}" $awake tart "$(printf '%q ' "$@")"
