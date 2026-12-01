@@ -241,7 +241,16 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       find(v.id).history.push({ createdAt: new Date().toISOString(), actor: { name: RUNNER }, ...(v.input.stateId ? { toState: { name: v.input.stateId.slice(6) } } : {}), ...assignee });
       return data({ issueUpdate: { success: true } });
     }
+    if (op === 'TreeComments') {
+      // Linear's comment filter on the issue or its parent: the ticket's comments, then its sub-issues'.
+      const tree = issues.filter((x) => x.id === v.id || x.parent === v.id);
+      const all = tree.flatMap((x) => x.comments.map((c) => ({ id: c.id, parent: c.parentId ? { id: c.parentId } : null, issue: { id: x.id, identifier: x.identifier } })));
+      const from = Number(v.after ?? 0);
+      return data({ comments: { nodes: all.slice(from, from + 25), pageInfo: { hasNextPage: from + 25 < all.length, endCursor: String(from + 25) } } });
+    }
     if (op === 'Comment') {
+      // Like Linear, a reply's parent is a comment on the same issue.
+      if (v.input.parentId && !find(v.input.issueId).comments.some((c) => c.id === v.input.parentId)) return Response.json({ errors: [{ message: 'parentId must be a UUID' }] });
       find(v.input.issueId).comments.push({ id: `comment-${++nextId}`, body: v.input.body, createdAt: new Date().toISOString(), user: { name: RUNNER }, parentId: v.input.parentId });
       return data({ commentCreate: { success: true } });
     }
@@ -446,6 +455,54 @@ test('ticket comment posts as the runner from the worktree or a folder in it, so
   assert.deepEqual(job.comments.filter((c) => !c.body.startsWith('**Runner:**')).map((c) => [c.body, c.user?.name]), [['Start note.\n', RUNNER], ['From standard input.\n', RUNNER]]);
   await t.run('--once');
   assert.equal(t.leads().length, 1, 'a lead\'s own comment is no event');
+});
+
+test('ticket comment KEY posts on that sub-issue, or on the ticket, and refuses any other key', async () => {
+  const t = setup([issue(1), issue(2, { delegate: null })]);
+  await t.run('--once');
+  t.addIssue(issue(50, { parent: 'id-1', delegate: null, labels: [] }));
+  assert.equal(await t.ticket(t.dirOf(1), 'comment', '-', 'ALE-50'), 'Commented on ALE-50.');
+  assert.deepEqual(t.issue('ALE-50')!.comments.map((c) => [c.body, c.user?.name]), [['From standard input.\n', RUNNER]]);
+  const subLead = `${t.dirOf(1)}-ALE-50`;
+  mkdirSync(subLead);
+  assert.equal(await t.ticket(subLead, 'comment', '-', 'ALE-1'), 'Commented on ALE-1.', 'a sub-lead can still post on the ticket');
+  assert.deepEqual(t.issue('ALE-1')!.comments.filter((c) => !c.body.startsWith('**Runner:**')).map((c) => c.body), ['From standard input.\n']);
+  for (const key of ['ALE-2', 'ALE-404']) await assert.rejects(t.ticket(t.dirOf(1), 'comment', '-', key), new RegExp(`${key} is not ALE-1 or one of its sub-issues`));
+  assert.equal(t.issue('ALE-2')!.comments.length, 0, 'never another ticket');
+});
+
+test('ticket comment in a sub-lead\'s checkout, or a folder in it, posts on its sub-issue', async () => {
+  const t = setup([issue(1)]);
+  await t.run('--once');
+  t.addIssue(issue(50, { parent: 'id-1', delegate: null, labels: [] }));
+  const subLead = `${t.dirOf(1)}-ALE-50`;
+  mkdirSync(path.join(subLead, 'runner'), { recursive: true });
+  assert.equal(await t.ticket(subLead, 'comment', '-'), 'Commented on ALE-50.');
+  assert.equal(await t.ticket(path.join(subLead, 'runner'), 'comment', '-'), 'Commented on ALE-50.');
+  assert.equal(t.issue('ALE-50')!.comments.length, 2);
+  assert.equal(t.issue('ALE-1')!.comments.filter((c) => !c.body.startsWith('**Runner:**')).length, 0, 'none on the parent');
+});
+
+test('ticket comment COMMENT ID takes a full id, its first 8 characters or its Linear link, and replies in that thread on the issue that holds it', async () => {
+  const uuid = (n: number) => `${String(n).padStart(8, '0')}-aaaa-4bbb-8ccc-${String(n).padStart(12, '0')}`;
+  const filler = Array.from({ length: 30 }, (_, n) => ({ id: uuid(n + 100), body: `Note ${n}.`, createdAt: '2026-01-02T00:00:00Z', user: { name: ALEX } }));
+  const t = setup([issue(1, { comments: filler })]);
+  await t.run('--once');
+  const root = { id: '5eedc0de-1111-4222-8333-444455556666', body: 'Proof?', createdAt: '2026-01-03T00:00:00Z', user: { name: ALEX } };
+  const reply = { id: '5eedbeef-1111-4222-8333-444455556666', body: 'Also this.', createdAt: '2026-01-03T00:01:00Z', user: { name: ALEX }, parentId: root.id };
+  t.addIssue(issue(50, { parent: 'id-1', delegate: null, labels: [], comments: [root, reply] }));
+  const sub = t.issue('ALE-50')!;
+  const replies = () => sub.comments.filter((c) => c.user?.name === RUNNER).map((c) => c.parentId);
+  assert.equal(await t.ticket(t.dirOf(1), 'comment', '-', '5eedc0de'), `Commented on ALE-50 in the thread of ${root.id}.`);
+  assert.equal(await t.ticket(t.dirOf(1), 'comment', '-', root.id), `Commented on ALE-50 in the thread of ${root.id}.`);
+  assert.equal(await t.ticket(t.dirOf(1), 'comment', '-', 'https://linear.app/x/issue/ALE-50/job-number-50#comment-5eedc0de'), `Commented on ALE-50 in the thread of ${root.id}.`);
+  assert.equal(await t.ticket(t.dirOf(1), 'comment', '-', '5eedbeef'), `Commented on ALE-50 in the thread of ${root.id}.`, 'a reply\'s id names its thread');
+  assert.deepEqual(replies(), [root.id, root.id, root.id, root.id]);
+  mkdirSync(`${t.dirOf(1)}-ALE-50`);
+  assert.equal(await t.ticket(`${t.dirOf(1)}-ALE-50`, 'comment', '-', '00000100'), `Commented on ALE-1 in the thread of ${uuid(100)}.`, 'a comment on the ticket, from a sub-lead\'s checkout');
+  await assert.rejects(t.ticket(t.dirOf(1), 'comment', '-', 'deadbeef'), /no comment on ALE-1 or its sub-issues has an id starting with deadbeef/);
+  await assert.rejects(t.ticket(t.dirOf(1), 'comment', '-', '5eed'), /5eed starts the ids of 2 comments/);
+  assert.equal(replies().length, 4);
 });
 
 test('ticket done moves the ticket to Done, or closes one of its sub-issues, unassigning the one Linear\'s GitHub link assigned, and the runner then leaves it alone', async () => {
