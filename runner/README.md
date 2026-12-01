@@ -23,12 +23,12 @@ Linear webhook (Issue, Comment) -> POST 127.0.0.1:8787/linear
   else 200 at once, then the work:
     the issue id (an Issue's own id, a Comment's issueId) -> the open ticket it is, whose sub-issue it is, or that it blocks
     not a ticket delegated to runnerUser                  -> nothing
-    else the per-ticket read and event rule below, for that ticket only
-    lead running -> pass the event to it
+    its lead is running -> the per-ticket read below, for that ticket only: pass the event to the lead
+    no lead is running  -> the event rule below for every ticket, in queue order, so a start goes to the head of the queue
 backup poll every 10 minutes: the same rule for every ticket, plus
   "missed: KEY <time> <event>" for each event no webhook had delivered
-heartbeat every 30 s: the stall check on live leads and running.json; a lead gone from running.json gets the pass for its ticket,
-  so a lead that stopped gets its ask within 30 s; no other Linear calls unless it nudges or investigates
+heartbeat every 30 s: the stall check on live leads and running.json; a lead gone from running.json starts the rule for every ticket,
+  so a lead that stopped gets its ask, and the head of the queue its slot, within 30 s; no other Linear calls unless it nudges or investigates
 ```
 
 All passes run one at a time. Linear retries a failed delivery after 1 minute, 1 hour and 6 hours. A retry runs the pass again and changes nothing, since every pass is idempotent: it starts a lead only on events since the last start. Linear sends a label added to or removed from an issue as an Issue update; its IssueLabel events are about the label itself and carry no issue, so the runner ignores them. An event from before the runner started is never called missed.
@@ -65,7 +65,7 @@ each pass, per open ticket delegated to runnerUser (Todo, or a started state suc
                                   if a limit blocks the start: reply "Seen. Waiting to start: <reason>" once
   no event, open ask           -> wait (Alex assigned)
   no event, no open ask        -> assign Alex, then comment: "the lead stopped with nothing handed in"
-order: the ticket whose oldest unseen event is oldest goes first
+order: the highest Linear priority first, then the ticket whose oldest unseen event is oldest
 ```
 
 The start rule reads one fact per ticket: `seen`, the time up to which the lead has seen every event. It lives in one state file per ticket, `<worktreeRoot>/.state/KEY.json`, never inside a folder the runner may have refused, and the runner writes it whole or not at all (temp file, flush, rename). A start sets `seen` to now and `dir` to the lead's folder, and the heartbeat counts from it. A state whose `dir` is another folder reads as no state, so a lead's first start in a new folder gets every event since the ticket was filed. A failed start and an event a live lead's log shows also move it, so only a new event retries a failed start. The stall check adds `stall` to the same file. In all the runner keeps 27 facts: 13 files, 1 tmux option, 5 marks in Linear and 8 in memory; the [mechanism ledger](#mechanism-ledger) lists them.
@@ -206,7 +206,18 @@ Leads take turns with Tart VMs the same way, since macOS runs at most two and a 
 
 When a limit holds back a ticket with an event, the runner replies once to the latest event, in its thread when it was a comment, with what it waits on, such as "Seen. Waiting to start: all 2 lead slots are busy." It finds its earlier replies among its comments on the ticket and its sub-issues, so it keeps no state for this.
 
-The queue: the ticket whose oldest unseen event is oldest goes first. Tickets with no event keep Linear's order after them: Todo first, then the oldest.
+### The queue
+
+When more tickets wait than slots are free, the runner starts them in this order:
+
+1. The highest Linear priority: Urgent, High, Medium, Low. A ticket with no priority counts as Medium, so a ticket filed without one goes ahead of a Low one and behind a High one.
+2. Within a priority, the ticket whose oldest unseen event is oldest.
+
+Tickets with no event keep Linear's order after them: Todo first, then the oldest. They start nothing, so their place only orders the asks.
+
+Every start takes its turn. A webhook about a ticket with no live lead runs the rule for every ticket, in this order, not only for the ticket it names, so an event on a Low ticket cannot take a free slot ahead of a High ticket that waits. When a lead exits, the heartbeat does the same within 30 s, so the freed slot goes to the head of the queue. On those passes the runner reads each ticket that has unseen events again, about 310 points each.
+
+Priority orders starts only. The runner never stops a running lead for a higher ticket, a live lead gets every event at once whatever its priority, and "blocked by" still holds a Todo ticket whatever its priority. Why: leads parked "not now" follow-ups in Backlog with no delegate, because the runner started any delegated Todo ticket the moment a slot was free ([ALE-541](https://linear.app/aaalexliu/issue/ALE-541)).
 
 Run one runner per Linear team.
 
@@ -237,7 +248,7 @@ If any step fails, the runner removes the half-made copy and makes a linked work
 
 ## Mechanism ledger
 
-Every mechanism in `runner.ts`, `routines.ts` and `checkout.ts`: 25 writes and processes, 27 facts, 18 config fields, 10 other inputs and 15 timers. [ledger.test.ts](ledger.test.ts) fails when the ledger misses a config field, a state file, a Linear mutation or a tmux command the code has, or names a config field or function the code no longer has. It cannot check the timers, the "Paid for by" column or the "Fired" column; a person fills those in.
+Every mechanism in `runner.ts`, `routines.ts` and `checkout.ts`: 25 writes and processes, 27 facts, 18 config fields, 11 other inputs and 15 timers. [ledger.test.ts](ledger.test.ts) fails when the ledger misses a config field, a state file, a Linear mutation or a tmux command the code has, or names a config field or function the code no longer has. It cannot check the timers, the "Paid for by" column or the "Fired" column; a person fills those in.
 
 The last column counts fires on the one live host from 2026-11-14 to 2026-11-17 10:00 EST. It has three sources:
 
@@ -349,6 +360,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | Ticket line `Review model:` | `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Log does not show it |
 | Ticket line `Needs: screen` | `needsScreen`, `runningEntry`, `startMessage` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). [#108](https://github.com/aaalexliu/pstack-pi/pull/108) made it a note for other leads | On 7 of 12 tickets. 57 "Not starting" log lines before [#108](https://github.com/aaalexliu/pstack-pi/pull/108), none since |
 | Linear: the ticket's "blocked by" relations (`inverseRelations` of type `blocks`) | `blockersOf`, `nextMove`, `poll` | [ALE-452](https://linear.app/aaalexliu/issue/ALE-452): a ticket queued behind another had to sit in Backlog until someone moved it | New, no history |
+| Linear: the ticket's priority (`priority`: 1 Urgent to 4 Low, 0 none) | `poll` | [ALE-541](https://linear.app/aaalexliu/issue/ALE-541): the runner started any Todo ticket when a slot was free, so leads parked "not now" follow-ups in Backlog | New, no history |
 | The repo label | `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | 12 tickets |
 
 ### Timers and schedules
