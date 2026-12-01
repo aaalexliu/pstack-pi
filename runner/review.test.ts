@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,8 +23,9 @@ const SUB_ISSUES = [
  * `must-fix`, `other-head` (it reviewed some other commit), `none` (it posted nothing), or `wait` (it posts only once the
  * test writes the `go` file). Each start appends its session id to pi.log. Linear, reached through a
  * fetch the command loads with --import, serves ALE-9's sub-issues, or a 500 with `linear: 'down'`. `reviews` seeds the PR's earlier reviews.
+ * `slowPs` makes each `ps` take 0.3 s, as on a loaded Mac.
  */
-function setup(stub = 'clean', o: { body?: string; linear?: 'down'; reviews?: string[] } = {}) {
+function setup(stub = 'clean', o: { body?: string; linear?: 'down'; reviews?: string[]; slowPs?: boolean } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'review-'));
   const file = (name: string) => path.join(dir, name);
   for (const folder of ['bin', 'job-ale-9-thing/.runner', 'job-ale-9-thing-ALE-10/src']) mkdirSync(file(folder), { recursive: true });
@@ -47,6 +48,7 @@ else if (args[0] === 'pr') console.log(fs.readFileSync(${JSON.stringify(file('pr
 else if (args[0] === 'api' && args[1] === 'repos/owner/repo/compare/${BASE_TIP}...${HEAD}') console.log('${MERGE_BASE}');
 else { console.error('fake gh: unexpected ' + args.join(' ')); process.exit(1); }
 `, { mode: 0o755 });
+  if (o.slowPs) writeFileSync(file('bin/ps'), '#!/bin/sh\nsleep 0.3\nexec /bin/ps "$@"\n', { mode: 0o755 });
   writeFileSync(file('bin/pi'), `#!/usr/bin/env node
 const fs = require('node:fs');
 process.title = 'pi'; // as Pi does, so ps shows no arguments
@@ -87,29 +89,36 @@ console.log(record.split('\\n').slice(0, 4).join('\\n'));
 
 const field = (body: string, name: string) => body.match(new RegExp(`^${name}: (.*)$`, 'm'))?.[1];
 
-/** Waits up to 20 s for `done` to hold. */
-async function until(what: string, done: () => boolean) {
-  for (const end = Date.now() + 20_000; !done(); await new Promise((r) => setTimeout(r, 50))) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-  }
+/**
+ * Resolves once `child`'s stderr matches `line`, however long that takes, and rejects with its stderr if it exits first.
+ * Listen right after the spawn, before any output.
+ */
+function says(child: ChildProcess, line: RegExp) {
+  return new Promise<void>((resolve, reject) => {
+    let err = '';
+    child.stderr!.on('data', (d) => { err += d; if (line.test(err)) resolve(); });
+    child.once('close', () => reject(new Error(`exited without saying ${line}; stderr:\n${err}`)));
+  });
 }
 
 test("a bash timeout that kills review.ts's process group mid-round does not end the round: a rerun for that head waits on the same reviewer and prints its record", async (ctx) => {
-  const t = setup('wait');
+  const t = setup('wait', { slowPs: true });
   ctx.after(t.go);
   const killed = t.shell(`${REVIEW} 7 --round 1 --trigger first`);
-  await until('the first reviewer to start', () => t.starts().length === 1);
+  // A real bash timeout lands after review.ts says it started the reviewer, by which time it has written the round file.
+  await says(killed, /^review: review ALE-9 PR 7 round 1, head /m);
   process.kill(-killed.pid!, 'SIGKILL');
   await new Promise((r) => killed.once('exit', r));
 
   const rerun = t.shell(`${REVIEW} 7 --round 1 --trigger first`);
+  const waiting = says(rerun, /waiting on it/);
   let out = '';
   let err = '';
   rerun.stdout!.on('data', (d) => { out += d; });
   rerun.stderr!.on('data', (d) => { err += d; });
   const code = new Promise((r) => rerun.once('exit', r));
   ctx.after(() => { try { process.kill(-rerun.pid!, 'SIGKILL'); } catch {} });
-  await until('the rerun to wait on the running reviewer', () => /waiting on it/.test(err));
+  await waiting;
   assert.deepEqual(t.records(), [], 'the round has not posted yet');
   t.go();
   assert.equal(await code, 0, err);
