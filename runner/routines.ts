@@ -20,6 +20,22 @@ export function lastDue(schedule: string, now: Date): Date {
   }
 }
 
+/**
+ * Why a ticket's `Start at:` line holds it now, or null with no such line or once its time has come. The time is
+ * `YYYY-MM-DD HH:MM`, or `YYYY-MM-DD` for the start of that day, in the host's local time. A line that says anything
+ * else holds the ticket too, so a typo never starts it early. Markdown around the label or the time is ignored, and a `T` may join the date and the time.
+ */
+export function startHold(description: string, now: Date): string | null {
+  const line = /^[^\w\n]*Start at[^\w\n]*:(.*)$/im.exec(description);
+  if (!line) return null;
+  const m = /^(\d{4})-(\d\d)-(\d\d)(?:[ T]([01]\d|2[0-3]):([0-5]\d))?$/.exec(line[1].replace(/^\W+|\W+$/g, ''));
+  const at = m && new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] ?? 0), Number(m[5] ?? 0));
+  if (!at || at.getMonth() !== Number(m[2]) - 1 || at.getDate() !== Number(m[3])) {
+    return 'its `Start at:` line is not a time the runner can read; write `Start at: 2026-12-01 09:00`, or `Start at: 2026-12-01` for the start of that day, in the runner Mac\'s local time';
+  }
+  return at > now ? `scheduled to start at ${at.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })}` : null;
+}
+
 /** Starts the line that ends each routine ticket's description. */
 export const ROUTINE_MARK = 'runner-routine ';
 const pad = (n: number) => String(n).padStart(2, '0');
