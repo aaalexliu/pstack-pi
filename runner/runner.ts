@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copyCheckout, copyOff, refreshSeed } from './checkout.ts';
-import { createDueRoutines, parseSchedule, ROUTINE_MARK, type Routine } from './routines.ts';
+import { createDueRoutines, parseSchedule, ROUTINE_MARK, startHold, type Routine } from './routines.ts';
 
 /**
  * A repo a ticket's label names. `worktreeRoot` puts its ticket worktrees in their own folder, since git and Pi may pick
@@ -86,7 +86,7 @@ type Ctx = {
 };
 /**
  * The runner's move for an idle ticket. It mirrors `model/Ticket.tla`: wait, start the lead, or ask Alex. `hold` is a
- * start that waits on blockers, and an ask with `why` is about a canceled blocker; the model leaves blockers out.
+ * start that waits on blockers or a `Start at:` line, and an ask with `why` is about a canceled blocker; the model leaves both out.
  */
 export type Move = { kind: 'wait' } | { kind: 'start'; events: Event[] } | { kind: 'hold'; events: Event[]; reason: string } | { kind: 'ask'; why?: string };
 
@@ -453,10 +453,10 @@ export function newEvents(ticket: Ticket, attempted: string | null): Event[] {
 /**
  * The runner's move for a ticket whose lead is not running. Any event since the lead's last start starts it, even one
  * assigned to Alex: the lead judges whether it answers its ask. With none, one assigned to Alex waits; any other gets an ask.
- * A Todo ticket blocked by an issue that is not Done does not start. A Canceled blocker gets one ask, judged from the
- * runner's own comments, and waits while an ask is open; Alex's answer starts the lead. Any other open blocker holds it.
+ * A Todo ticket does not start while an issue it is blocked by is not Done, or before the time on its `Start at:` line, by `now`.
+ * A Canceled blocker gets one ask, judged from the runner's own comments, and waits while an ask is open; Alex's answer starts the lead.
  */
-export function nextMove(ticket: Ticket, attempted: string | null): Move {
+export function nextMove(ticket: Ticket, attempted: string | null, now = new Date()): Move {
   const events = newEvents(ticket, attempted);
   if (!events.length) return ticket.asking ? { kind: 'wait' } : { kind: 'ask' };
   if (ticket.state !== 'unstarted') return { kind: 'start', events };
@@ -470,7 +470,8 @@ export function nextMove(ticket: Ticket, attempted: string | null): Move {
     return { kind: 'ask', why: `${many ? 'blockers' : 'blocker'} ${unasked.map(link).join(', ')} ${many ? 'were' : 'was'} canceled, so this work may no longer make sense` };
   }
   const open = ticket.blockers.filter((b) => !['completed', 'canceled'].includes(b.state.type));
-  return open.length ? { kind: 'hold', events, reason: `blocked by ${open.map(link).join(', ')}` } : { kind: 'start', events };
+  const reason = [open.length ? `blocked by ${open.map(link).join(', ')}` : null, startHold(ticket.description, now)].filter(Boolean).join(', and ');
+  return reason ? { kind: 'hold', events, reason } : { kind: 'start', events };
 }
 
 /**

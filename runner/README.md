@@ -41,7 +41,7 @@ When an event by a person lands, by webhook or poll, the runner acks it within s
 
 - a comment gets a 👀 reaction (`reactionCreate`, emoji `eyes`). The runner skips a comment that already has its 👀, so webhook retries, the backup poll and restarts never add a second.
 - an event that is not a comment, such as a delegation, gets the status comment update when the lead starts.
-- when a limit or a blocker holds the start, the runner also replies "Seen. Waiting to start: <reason>" once.
+- when a limit, a blocker or a `Start at:` line holds the start, the runner also replies "Seen. Waiting to start: <reason>" once.
 
 ### Events for a running lead
 
@@ -61,6 +61,8 @@ each pass, per open ticket delegated to runnerUser (Todo, or a started state suc
                                   his answer starts the lead
   Todo, any event, a "blocked by" issue not Done
                                -> wait; reply "Seen. Waiting to start: blocked by <link>" once
+  Todo, any event, a `Start at:` line whose time has not come, or that is not a time
+                               -> wait; reply "Seen. Waiting to start: scheduled to start at <time>" once
   any event since its start    -> start the lead; its start message lists the events, and it judges what they mean
                                   if a limit blocks the start: reply "Seen. Waiting to start: <reason>" once
   no event, open ask           -> wait (Alex assigned)
@@ -237,8 +239,28 @@ Each ticket gets one runner comment, edited in place: the state, the host, the t
 
 - `Lead model: ...` and `Review model: ...` override `models` for this ticket.
 - `Needs: screen` marks work that drives the screen. It only informs other leads through `running.json`; it does not hold a ticket back.
+- `Start at: 2026-12-01 09:00` holds a Todo ticket until that time. See [Scheduled tickets](#scheduled-tickets).
 
 The first label that names a repo in the config picks the repo. With no such label, the lead starts in `<worktreeRoot>/job-<key>`, a folder with no repo, and the start message lists the repo labels. That lead picks one and adds it with `ticket.ts label <name>`, which takes only a label the config maps to a repo, then exits. The state names the folder with no repo as the lead's `dir`, so the runner's next pass starts a fresh lead in the worktree, with every event since the ticket was filed; with a webhook that pass is the backup poll. The ticket's checkout is `job-<key>-<slug>`, under the repo's own `worktreeRoot` if it names one and the top-level `worktreeRoot` if not, on branch `job/<key>-<slug>`, found there by key and reused; the runner never removes a checkout or resets a branch.
+
+### Scheduled tickets
+
+To have the runner start a ticket later, file it as usual, Todo and delegated, with one line in its description:
+
+```text
+Start at: 2026-12-01 09:00
+```
+
+The time is `YYYY-MM-DD HH:MM`, or `YYYY-MM-DD` for the start of that day, in this Mac's local time. Until then the runner starts no lead. It replies once, "Seen. Waiting to start: scheduled to start at Dec 1, 2026, 9:00 AM EST", which shows how it read the line. From that time on the ticket is an ordinary one, and the next pass that takes it starts it. No timer fires at that time: with a webhook that pass is the backup poll at the latest, so the lead starts up to 10 minutes late, and with no webhook it is the next poll.
+
+- A line the runner cannot read, such as `Start at: tomorrow 9am` or a time with a zone, holds the ticket, and the reply gives the format. So a typo never starts a ticket early. A `T` may join the date and the time.
+- The line is one that begins with the words `Start at` and then a colon, in either case, with only punctuation before and between them. So markdown around the label or the time, as in `**Start at:** 2026-12-01` or `- _Start at:_ 2026-12-01`, cannot hide the line. A ticket that mentions `Start at:` in the middle of a line is not scheduled; one whose line begins "Start at: the README" is held until you reword it.
+- An edit to the description is an event, so the runner reads a changed line within seconds. Delete the line to start the ticket now.
+- Only a Todo ticket waits. Once its lead has started, the line means nothing.
+- A "blocked by" issue still holds the ticket after its time, and the reply names both.
+- A comment before the time gets its 👀 and the same reply in its thread. The lead reads it when it starts.
+
+This is for a one-off that exists now and runs later, such as a reminder or a check a week after a release. For a ticket that repeats, use `routines` in the [config](#config).
 
 ### Checkouts
 
@@ -256,7 +278,7 @@ If any step fails, the runner removes the half-made copy and makes a linked work
 
 ## Mechanism ledger
 
-Every mechanism in `runner.ts`, `routines.ts` and `checkout.ts`: 25 writes and processes, 27 facts, 18 config fields, 11 other inputs and 15 timers. [ledger.test.ts](ledger.test.ts) fails when the ledger misses a config field, a state file, a Linear mutation or a tmux command the code has, or names a config field or function the code no longer has. It cannot check the timers, the "Paid for by" column or the "Fired" column; a person fills those in.
+Every mechanism in `runner.ts`, `routines.ts` and `checkout.ts`: 25 writes and processes, 27 facts, 18 config fields, 12 other inputs and 15 timers. [ledger.test.ts](ledger.test.ts) fails when the ledger misses a config field, a state file, a Linear mutation or a tmux command the code has, or names a config field or function the code no longer has. It cannot check the timers, the "Paid for by" column or the "Fired" column; a person fills those in.
 
 The last column counts fires on the one live host from 2026-11-14 to 2026-11-17 10:00 EST. It has three sources:
 
@@ -367,6 +389,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | Ticket line `Lead model:` or `Implement model:` | `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61), [#68](https://github.com/aaalexliu/pstack-pi/pull/68) | Log does not show it |
 | Ticket line `Review model:` | `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Log does not show it |
 | Ticket line `Needs: screen` | `needsScreen`, `runningEntry`, `startMessage` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). [#108](https://github.com/aaalexliu/pstack-pi/pull/108) made it a note for other leads | On 7 of 12 tickets. 57 "Not starting" log lines before [#108](https://github.com/aaalexliu/pstack-pi/pull/108), none since |
+| Ticket line `Start at:` | `startHold`, `nextMove` | [ALE-542](https://linear.app/aaalexliu/issue/ALE-542): a one-off meant for a later day sat in Backlog, or undelegated, until someone moved it | New, no history |
 | Linear: the ticket's "blocked by" relations (`inverseRelations` of type `blocks`) | `blockersOf`, `nextMove`, `poll` | [ALE-452](https://linear.app/aaalexliu/issue/ALE-452): a ticket queued behind another had to sit in Backlog until someone moved it | New, no history |
 | Linear: the ticket's priority (`priority`: 1 Urgent to 4 Low, 0 none) | `poll`, `startBlock` | [ALE-541](https://linear.app/aaalexliu/issue/ALE-541): the runner started any Todo ticket when a slot was free, so leads parked "not now" follow-ups in Backlog | New, no history |
 | The repo label | `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | 12 tickets |
@@ -416,7 +439,7 @@ The runner reads `~/.config/job-runner/config.json`, or the file named by `JOB_R
 | `toolQuietMinutes` | The same limit while a tool or model call is in flight; the nudge first presses Escape to stop it. Default 60 |
 | `host` | The host name the status comment uses for `ssh`. Default: this Mac's name |
 | `worktreeRoot` | The directory for ticket worktrees, unless a repo names its own, and always for `.state/`, `running.json` and the folders with no repo |
-| `routines` | Optional scheduled tickets: `{name, schedule, repo, title, prompt}`. See below |
+| `routines` | Optional recurring tickets: `{name, schedule, repo, title, prompt}`. See below. For a one-off, see [Scheduled tickets](#scheduled-tickets) |
 
 Every `pollSeconds`, [routines.ts](routines.ts) files the latest due run of each routine as a Todo issue delegated to the runner, labelled `repo`, titled `<title> (<date>)`, with `prompt` as its description. A `schedule` is `daily HH:MM` or `weekly Mon HH:MM`, in this Mac's local time; the runner refuses to start, `--dry-run` included, on any other. A routine that fails, or whose token command or Linear call passes 30 s, is logged and retried next poll, without holding up tickets. The description ends with the marker `runner-routine <name> <due time>`, and the runner skips a run whose marker already exists, so a restart never files twice. After downtime it files only the latest missed run. From then on it is an ordinary ticket.
 

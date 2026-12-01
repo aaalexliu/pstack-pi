@@ -11,7 +11,7 @@ import { ticket as ticketCommand } from './ticket.ts';
 
 type FakeComment = { id: string; body: string; url?: string; createdAt: string; user: { name: string } | null; botActor?: { name: string } | null; parentId?: string; reactions?: { emoji: string; user: { name: string } }[] };
 /** A history entry: who changed what. Linear returns every field the query names, null when unset. */
-type FakeChange = { createdAt: string; actor?: { name: string } | null; botActor?: { name: string } | null; attachment?: { sourceType: string }; toState?: { name: string }; toDelegate?: { name: string }; toAssignee?: { name: string }; fromAssignee?: { name: string }; addedLabelIds?: string[]; toTitle?: string };
+type FakeChange = { createdAt: string; actor?: { name: string } | null; botActor?: { name: string } | null; attachment?: { sourceType: string }; toState?: { name: string }; toDelegate?: { name: string }; toAssignee?: { name: string }; updatedDescription?: boolean; fromAssignee?: { name: string }; addedLabelIds?: string[]; toTitle?: string };
 type FakeIssue = {
   id: string; identifier: string; title: string; description: string; url: string; createdAt: string;
   team: string; project?: string | null; state: string; delegate: string | null; assignee: string | null; parent: string | null; labels: string[]; comments: FakeComment[];
@@ -1057,6 +1057,40 @@ test('a waiting ticket filed already delegated, with no history, gets one ack ho
   } finally { await srv.close(); }
 });
 
+test('a ticket with a Start at line starts no lead before its time and gets one reply naming it; the first pass at its time starts it', async (c) => {
+  const job = issue(1, { history: [], description: 'Check the release.\n\nStart at: 2999-01-01 09:00' });
+  const t = setup([job]);
+  const srv = await t.serve();
+  try {
+    await srv.post({ type: 'Issue', data: { id: 'id-1' } });
+    for (let pass = 0; pass < 3; pass++) await srv.audit();
+    c.mock.timers.enable({ apis: ['Date'], now: new Date(2999, 0, 1, 8, 59) });
+    await srv.audit();
+    assert.equal(t.leads().length, 0, 'one minute before its time');
+    assert.equal(job.state, 'Todo');
+    assert.equal(job.comments.length, 1);
+    assert.match(job.comments[0].body, /^Seen\. Waiting to start: scheduled to start at Jan 1, 2999, 9:00 AM \S+\.$/);
+    c.mock.timers.setTime(new Date(2999, 0, 1, 9, 0).getTime());
+    await srv.audit();
+    assert.equal(t.leads().length, 1, 'at its time');
+    assert.equal(job.state, 'In Progress');
+    assert.match(t.leads()[0].input, /Events since your last start:\n- 2026-01-01T00:00:00Z The ticket was filed\.\n/);
+  } finally { await srv.close(); }
+});
+
+test('a Start at line the runner cannot read starts no lead and the reply gives the format; Alex fixing the line starts it', async () => {
+  const job = issue(1, { description: 'Check the release.\n\nStart at: tomorrow 9am' });
+  const t = setup([job]);
+  await t.run('--once');
+  await t.run('--once');
+  assert.equal(t.leads().length, 0);
+  assert.deepEqual(job.comments.map((c) => c.body), ["Seen. Waiting to start: its `Start at:` line is not a time the runner can read; write `Start at: 2026-12-01 09:00`, or `Start at: 2026-12-01` for the start of that day, in the runner Mac's local time."]);
+  job.description = 'Check the release.\n\nStart at: 2026-01-01 09:00';
+  job.history.push({ createdAt: later(), actor: { name: ALEX }, updatedDescription: true });
+  await t.run('--once');
+  assert.equal(t.leads().length, 1);
+});
+
 test('a Todo ticket with an open blocker past the 50 relations the runner reads waits and says why', async () => {
   const related = Array.from({ length: 50 }, (_, k) => ({ type: 'related', from: `id-${k + 10}` }));
   const job = issue(1, { inverse: [...related, { type: 'blocks', from: 'id-2' }] });
@@ -1674,6 +1708,30 @@ test('nextMove follows the model: start on an event, else wait on an open ask, e
   const open = { id: 'id-2', identifier: 'ALE-2', url: 'u2', state: { type: 'started' } };
   assert.deepEqual(nextMove(ticket({ state: 'unstarted', blockers: [open] }), null).kind, 'hold');
   assert.deepEqual(nextMove(ticket({ state: 'started', blockers: [open] }), null).kind, 'start', 'only a Todo ticket waits on its blockers');
+});
+
+test('nextMove holds a Todo ticket until the time on its Start at line, in local time, and holds one whose line it cannot read', () => {
+  const todo = (description: string) => ticket({ state: 'unstarted', description });
+  const kind = (description: string, ...now: [number, number, number, number?, number?]) => nextMove(todo(description), null, new Date(...now)).kind;
+  const nine = 'Check the release.\nStart at: 2026-12-01 09:00\nNeeds: screen';
+  const held = nextMove(todo(nine), null, new Date(2026, 11, 1, 8, 59));
+  assert.match(held.kind === 'hold' ? held.reason : '', /^scheduled to start at Dec 1, 2026, 9:00 AM \S+$/);
+  assert.equal(kind(nine, 2026, 11, 1, 9, 0), 'start', 'at its time');
+  assert.equal(kind(nine, 2027, 0, 1), 'start', 'long after it');
+  assert.equal(kind('Start at: 2026-12-01', 2026, 10, 30, 23, 59), 'hold', 'a date alone means the start of that day');
+  assert.equal(kind('Start at: 2026-12-01', 2026, 11, 1, 0, 0), 'start');
+  for (const line of ['**Start at:** 2026-12-01 09:00', '- start at: `2026-12-01T09:00`.', '_Start at:_ 2026-12-01 09:00', '__Start at__: __2026-12-01 09:00__', '> ~~Start at~~: 2026-12-01 09:00']) {
+    assert.equal(kind(line, 2026, 11, 1, 8, 59), 'hold', `${line} is a schedule`);
+    assert.equal(kind(line, 2026, 11, 1, 9, 0), 'start', `${line} is a schedule`);
+  }
+  for (const line of ['Start at: tomorrow 9am', 'Start at: 2026-02-30', 'Start at: 2026-13-01', 'Start at: 2026-12-01 24:00', 'Start at: 12/01/2026', 'Start at: 2026-12-01 09:00 PST', 'Start at:', '_Start at:_ soon', '`Start at:` lines hold a ticket.']) {
+    const move = nextMove(todo(line), null, new Date(2999, 0, 1));
+    assert.match(move.kind === 'hold' ? move.reason : '', /^its `Start at:` line is not a time the runner can read/, `${line} never starts the ticket`);
+  }
+  for (const text of ['Restart at: 2999-01-01', 'We start at 9.', 'Pick one, such as a `Start at: 2999-01-01` line.']) assert.equal(kind(text, 2026, 11, 1), 'start', `${text} is no schedule`);
+  assert.equal(nextMove(ticket({ state: 'started', description: 'Start at: 2999-01-01' }), null).kind, 'start', 'only a Todo ticket waits for its time');
+  const blocked = nextMove(ticket({ state: 'unstarted', description: nine, blockers: [{ id: 'id-2', identifier: 'ALE-2', url: 'u2', state: { type: 'started' } }] }), null, new Date(2026, 11, 1, 8, 59));
+  assert.match(blocked.kind === 'hold' ? blocked.reason : '', /^blocked by \[ALE-2\]\(u2\), and scheduled to start at Dec 1, 2026, 9:00 AM \S+$/);
 });
 
 const shells = ['sh', 'zsh'].filter((shell) => { try { execFileSync(shell, ['-c', 'true']); return true; } catch { return false; } });
