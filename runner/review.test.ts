@@ -133,6 +133,19 @@ test("a bash timeout that kills review.ts's process group mid-round does not end
   assert.equal(t.starts().length, 1);
 });
 
+test("a higher round on the head an earlier round reviewed starts a new reviewer and prints that reviewer's record", () => {
+  const t = setup('must-fix');
+  assert.equal(t.review(['7', '--round', '1', '--trigger', 'first']).code, 2);
+  const r = t.review(['7', '--round', '2', '--trigger', 'fix']);
+  assert.equal(t.starts().length, 2, 'round 2 started its own reviewer');
+  assert.notEqual(t.starts()[0], t.starts()[1]);
+  const [, record] = t.records();
+  assert.equal(field(record, 'round'), '2');
+  assert.equal(field(record, 'session_id'), t.starts()[1]);
+  assert.equal(r.out.trim(), record);
+  assert.equal(r.code, 2, r.err);
+});
+
 test('a rerun after a round that posted nothing starts a new reviewer', () => {
   const t = setup('none');
   assert.equal(t.review(['7', '--round', '1', '--trigger', 'first']).code, 1);
