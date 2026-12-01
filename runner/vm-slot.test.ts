@@ -38,6 +38,7 @@ const opts = { skip: !existsSync('/usr/bin/lockf') && 'vm-slot needs the macOS l
  * in the file `swapins` (0 when missing) over its sample. Its `caffeinate` logs the command it wraps to `calls`.
  *
  * The fake `tart` keeps its VMs as files in the test folder and enforces macOS's limit of two running VMs.
+ * `tart list` waits while the file `hold-list` exists.
  * A VM runs while its `tart run` process lives, as a real one does, so killing that process stops it.
  * `tart exec` runs its command on the host, and only once the VM has booted, `boot` seconds after `tart run`.
  * It logs every call to `calls`.
@@ -89,6 +90,7 @@ alive() { [ -e "$d/$1.pid" ] && kill -0 "$(cat "$d/$1.pid" 2> /dev/null)" 2> /de
 eval last=\\\${$#}
 case $1 in
 list)
+  while [ -e '${dir}/hold-list' ]; do sleep 0.05; done
   echo 'Source Name Disk Size Accessed State'
   for f in "$d"/*.vm; do
     n=$(basename "$f" .vm)
@@ -379,6 +381,29 @@ test('a VM host that goes silent while a VM boots: a boot check gives up within 
     assert.equal(result.code, 0, result.stderr);
     assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-1 end']);
     assert.equal(t.calls().match(/^tart run /gm)?.length, 1, 'the VM booted again');
+    await until(() => t.list().length === 1);
+  } finally {
+    host.close();
+  }
+});
+
+test('a VM host that goes silent while vm-slot lists its VMs: the list gives up within 30 s, and the run boots once the host answers', opts, async () => {
+  const t = setup();
+  const host = await realHost(t.dir);
+  try {
+    writeFileSync(path.join(t.dir, 'hold-list'), '');
+    const run = t.step('ALE-1', 'true');
+    await until(() => /^tart list /m.test(t.calls()));
+    const start = host.silence();
+    rmSync(path.join(t.dir, 'hold-list'));
+    await until(() => host.gaveUp.length > 0 || Date.now() - start > 30_000);
+    assert.ok(host.gaveUp.length > 0, 'tart list did not give up in 30 s of silence');
+    await until(() => Date.now() - start > 20_000);
+    host.speak();
+    const result = await run.done;
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-1 end']);
+    assert.equal(t.calls().match(/^tart run /gm)?.length, 1, 'the VM booted more than once');
     await until(() => t.list().length === 1);
   } finally {
     host.close();
