@@ -53,10 +53,12 @@ clean() { tart stop --timeout 2 "$vm" > /dev/null 2>&1; tart delete "$vm" > /dev
 echo "$key since $(date "+%-I:%M %p %Z")" > "$lock"
 
 # Why the host cannot boot a VM now, or nothing. vm_stat's last line counts the swap-ins of its 10 s, as the runner
-# reads them.
+# reads them. ConnectTimeout bounds only the connection and the host's banner, so the ServerAlive flags end a check
+# whose host goes silent after that, as alex-m5 did once for 1 h 39 min, in about 15 s.
 busy() {
-  out=$(ssh -n -o BatchMode=yes -o ConnectTimeout=10 "$host" 'pmset -g batt | head -n 1; vm_stat -c 2 10' 2>&1) || {
-    echo "$host is unreachable over ssh: $(echo "$out" | tail -n 1)"
+  out=$(ssh -n -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "$host" 'pmset -g batt | head -n 1; vm_stat -c 2 10' 2>&1) || {
+    # ssh ends its messages with \r\n.
+    echo "$host is unreachable over ssh: $(echo "$out" | tail -n 1 | tr -d '\r')"
     return
   }
   case $out in *"'Battery Power'"*) echo "$host runs on battery"; return ;; esac
