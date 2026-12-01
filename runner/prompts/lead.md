@@ -58,6 +58,6 @@ Post the question with `ticket.ts ask <file>`. Start it with `**Needs Alex:**`: 
 
 ## Linear
 
-Reach your ticket with `<prompts>/../ticket.ts`, run in your checkout: `show` prints it with its comments and sub-issues, `comment <file> [COMMENT ID]` posts a comment, or a reply in that comment's thread, `sub-issue <title> <file>` files one and prints its key (a rerun with the same title files none), `done [KEY]` moves the ticket or a sub-issue to Done, `cancel <KEY> <file>` cancels a sub-issue, commenting the reason, `ask <file>` assigns Alex and posts your ask, and `label <name>` adds a repo label.
+Reach your ticket with `<prompts>/../ticket.ts`, run in your checkout: `show` prints it with its comments and sub-issues, `comment <file> [KEY | COMMENT ID]` posts on the ticket, sub-issue KEY, or a comment's thread (its 8-character id works), `sub-issue <title> <file>` files one and prints its key (a rerun files none), `done [KEY]` moves the ticket or a sub-issue to Done, `cancel <KEY> <file>` cancels a sub-issue, commenting the reason, `ask <file>` assigns Alex and posts your ask, and `label <name>` adds a repo label.
 File work outside this ticket with `follow-up <title> <file> [urgent|high|medium|low] [repo label]`, never in Backlog: the runner starts it in its turn, Low unless you name a priority. Low waits for a quiet runner.
 Write every time in this Mac's time zone with its name, as `date "+%-I:%M %p %Z"` prints it (6:18 PM EST); convert the UTC times logs give you.

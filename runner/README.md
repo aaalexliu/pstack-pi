@@ -126,7 +126,10 @@ The lead reaches Linear only through [ticket.ts](ticket.ts), run in its worktree
 ```text
 ticket.ts show              the ticket, its assignee, its sub-issues, and its comments oldest first, in local time
 ticket.ts show <KEY>        the same for one of the ticket's sub-issues, so a sub-lead can read its own
-ticket.ts comment <file> [ID]  post a comment on the ticket, or a reply in the thread of comment ID
+ticket.ts comment <file> [KEY | ID]  post a comment on the ticket, or on the sub-issue whose checkout it runs in;
+                            with KEY, on the ticket or that sub-issue; with a comment ID (the full id, its first
+                            8 characters, or a Linear link ending in #comment-<id>), a reply in that comment's thread
+                            on the ticket or sub-issue that holds it
 ticket.ts sub-issue <title> <file>  file a sub-issue in the ticket's team and project, with the file as its
                             description, not delegated and not assigned; print its key. A sub-issue with that
                             title already filed prints its key and files none, so a rerun after a crash is safe

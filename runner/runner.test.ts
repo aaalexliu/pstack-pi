@@ -440,8 +440,8 @@ test('ticket ask assigns Alex, then comments; the runner waits and adds no ask; 
   await t.run('--once');
   assert.equal(job.assignee, null, 'his reply closes the ask, so a live lead holds the ticket');
   assert.match(await t.ticket(t.dirOf(1), 'show'), /\(comment h1\):\nA\./);
-  assert.equal(await t.ticket(t.dirOf(1), 'comment', '-', 'h1'), 'Commented on ALE-1 in the thread of h1.');
-  assert.equal(job.comments.at(-1)!.parentId, 'h1');
+  assert.equal(await t.ticket(t.dirOf(1), 'comment', '-', 'h1'), `Commented on ALE-1 in the thread of ${t.asks()[0].id}.`, 'his reply is in the ask\'s thread');
+  assert.equal(job.comments.at(-1)!.parentId, t.asks()[0].id);
 });
 
 test('ticket comment posts as the runner from the worktree or a folder in it, so it never wakes the lead', async () => {
@@ -1216,6 +1216,7 @@ test('an ack to a reply in a thread goes to the thread root', async () => {
   other.delegate = RUNNER;
   t.setLive('ALE-2');
   mkdirSync(t.dirOf(2), { recursive: true });
+  job.comments.push({ id: 'root', body: 'Is CI green?', createdAt: '2026-01-01T00:00:02Z', user: { name: RUNNER } });
   job.comments.push({ id: 'h2', body: 'And green.', createdAt: later(), user: { name: 'Alex' }, parentId: 'root' });
   await t.run('--once');
   assert.deepEqual(job.comments.filter((c) => c.body.startsWith('Seen.')).map((c) => c.parentId), ['root']);
