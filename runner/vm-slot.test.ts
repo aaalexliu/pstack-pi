@@ -119,29 +119,26 @@ async function until(check: () => boolean) {
   while (!check()) await setTimeout(20, undefined, { signal: ended.signal });
 }
 
-test('a third run waits while two hold slots, says who holds them, and starts on the VM slot that frees', opts, async () => {
+test('a second run waits while the first holds the slot, says who holds it, and starts when it frees', opts, async () => {
   // Each VM takes 6 s to boot, as a loaded Mac's might, which is longer than any one wait in the test.
   const t = setup(6);
   const hold = (key: string) => t.step(key, `until [ -e ${key} ]; do sleep 0.05; done`);
   const first = hold('ALE-1');
   await until(() => t.lines().includes('ALE-1 start vm-slot-1'));
   const second = hold('ALE-2');
-  await until(() => t.lines().includes('ALE-2 start vm-slot-2'));
-  assert.deepEqual(t.list(), ['bao-vm stopped', 'vm-slot-1 running', 'vm-slot-2 running']);
-  const third = hold('ALE-3');
-  await until(() => third.stderr().includes('waits'));
-  assert.match(third.stderr(), /^vm-slot: ALE-3 waits for a VM slot, held by ALE-1 since \d+:\d\d [AP]M \w+ and ALE-2 since /);
+  await until(() => second.stderr().includes('waits'));
+  assert.match(second.stderr(), /^vm-slot: ALE-2 waits for a VM slot, held by ALE-1 since \d+:\d\d [AP]M \w+\n$/);
   // A run that starts early calls tart at once, though its VM may boot slower than this wait, so watch tart, not the log.
   const calls = t.calls();
   await setTimeout(1500);
-  assert.equal(t.calls(), calls, 'the third run used tart while two held slots');
+  assert.equal(t.calls(), calls, 'the second run used tart while the first held the slot');
+  assert.deepEqual(t.list(), ['bao-vm stopped', 'vm-slot-1 running']);
   t.release('ALE-1');
-  await until(() => t.lines().includes('ALE-3 start vm-slot-1'));
-  assert.deepEqual(t.lines().slice(-2), ['ALE-1 end', 'ALE-3 start vm-slot-1']);
+  await until(() => t.lines().includes('ALE-2 start vm-slot-1'));
+  assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-1 end', 'ALE-2 start vm-slot-1']);
   t.release('ALE-2');
-  t.release('ALE-3');
-  const results = await Promise.all([first.done, second.done, third.done]);
-  assert.deepEqual(results.map((r) => r.code), [0, 0, 0]);
+  const results = await Promise.all([first.done, second.done]);
+  assert.deepEqual(results.map((r) => r.code), [0, 0]);
   await until(() => t.list().length === 1);
   assert.deepEqual(t.list(), ['bao-vm stopped']);
 });
@@ -165,20 +162,21 @@ test('a background job the command leaves keeps the VM until it ends', opts, asy
   assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-1 end', 'ALE-1 job used the VM']);
 });
 
-test('two VMs started outside vm-slot make a run wait, and it starts when one stops', opts, async () => {
+test('a VM started outside vm-slot makes a run wait, and it starts when that VM stops', opts, async () => {
   const t = setup();
   t.startOutside('ale242-vm');
-  t.startOutside('ale243-vm');
-  await until(() => t.list().filter((vm) => vm.endsWith('running')).length === 2);
+  await until(() => t.list().includes('ale242-vm running'));
   const run = t.step('ALE-1', 'true');
   await until(() => run.stderr().includes('waits'));
-  assert.equal(run.stderr(), 'vm-slot: ALE-1 holds slot 1 and waits for one of the two running VMs to stop: ale242-vm ale243-vm\n');
-  execFileSync(t.tart, ['stop', 'ale243-vm']);
+  assert.equal(run.stderr(), 'vm-slot: ALE-1 holds the VM slot and waits for these VMs to stop: ale242-vm\n');
+  await setTimeout(1500);
+  assert.deepEqual(t.lines(), [], 'the run started while another VM ran');
+  execFileSync(t.tart, ['stop', 'ale242-vm']);
   assert.equal((await run.done).code, 0);
   assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-1 end']);
 });
 
-test('a clone that a slot left behind, such as after a reboot, is replaced', opts, async () => {
+test('a clone the slot left behind, such as after a reboot, is replaced', opts, async () => {
   const t = setup();
   writeFileSync(path.join(t.dir, 'vms', 'vm-slot-1.vm'), '');
   const run = await t.step('ALE-1', 'true').done;
