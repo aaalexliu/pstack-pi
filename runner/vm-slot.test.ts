@@ -193,9 +193,7 @@ ForceCommand PATH=${dir}/remote:/usr/bin:/bin exec /bin/zsh -fc "$SSH_ORIGINAL_C
   let silent = false;
   const gaveUp: number[] = [];
   const sockets = new Set<Socket>();
-  /** What a side sent while the host was silent, in order, with the socket it goes to. */
   const held: [Socket, Buffer][] = [];
-  /** Connections made while the host was silent, which never reach sshd. */
   const mute = new Set<Socket>();
   const proxy = createServer((client) => {
     sockets.add(client);
@@ -222,7 +220,6 @@ ForceCommand PATH=${dir}/remote:/usr/bin:/bin exec /bin/zsh -fc "$SSH_ORIGINAL_C
   writeFileSync(path.join(dir, 'sshd'), String((proxy.address() as AddressInfo).port));
   return {
     gaveUp,
-    /** Goes silent and returns the time it did. */
     silence: () => { silent = true; return Date.now(); },
     speak: () => {
       silent = false;
