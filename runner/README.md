@@ -251,7 +251,7 @@ To have the runner start a ticket later, file it as usual, Todo and delegated, w
 Start at: 2026-12-01 09:00
 ```
 
-The time is `YYYY-MM-DD HH:MM`, or `YYYY-MM-DD` for the start of that day, in this Mac's local time. Until then the runner starts no lead. It replies once, "Seen. Waiting to start: scheduled to start at Dec 1, 2026, 9:00 AM EST", which shows how it read the line. From that time on the ticket is an ordinary one, and the next pass starts it. No timer fires at that time: with a webhook that pass is the backup poll, so the lead starts up to 10 minutes late, and with no webhook it is the next poll.
+The time is `YYYY-MM-DD HH:MM`, or `YYYY-MM-DD` for the start of that day, in this Mac's local time. Until then the runner starts no lead. It replies once, "Seen. Waiting to start: scheduled to start at Dec 1, 2026, 9:00 AM EST", which shows how it read the line. From that time on the ticket is an ordinary one, and the next pass that takes it starts it. No timer fires at that time: with a webhook that pass is the backup poll at the latest, so the lead starts up to 10 minutes late, and with no webhook it is the next poll.
 
 - A line the runner cannot read, such as `Start at: tomorrow 9am` or a time with a zone, holds the ticket, and the reply gives the format. So a typo never starts a ticket early. A `T` may join the date and the time.
 - The line is one that begins with the words `Start at` and then a colon, in either case, with only punctuation before and between them. So markdown around the label or the time, as in `**Start at:** 2026-12-01` or `- _Start at:_ 2026-12-01`, cannot hide the line. A ticket that mentions `Start at:` in the middle of a line is not scheduled; one whose line begins "Start at: the README" is held until you reword it.
@@ -278,7 +278,7 @@ If any step fails, the runner removes the half-made copy and makes a linked work
 
 ## Mechanism ledger
 
-Every mechanism in `runner.ts`, `routines.ts` and `checkout.ts`: 25 writes and processes, 27 facts, 18 config fields, 11 other inputs and 15 timers. [ledger.test.ts](ledger.test.ts) fails when the ledger misses a config field, a state file, a Linear mutation or a tmux command the code has, or names a config field or function the code no longer has. It cannot check the timers, the "Paid for by" column or the "Fired" column; a person fills those in.
+Every mechanism in `runner.ts`, `routines.ts` and `checkout.ts`: 25 writes and processes, 27 facts, 18 config fields, 12 other inputs and 15 timers. [ledger.test.ts](ledger.test.ts) fails when the ledger misses a config field, a state file, a Linear mutation or a tmux command the code has, or names a config field or function the code no longer has. It cannot check the timers, the "Paid for by" column or the "Fired" column; a person fills those in.
 
 The last column counts fires on the one live host from 2026-11-14 to 2026-11-17 10:00 EST. It has three sources:
 
