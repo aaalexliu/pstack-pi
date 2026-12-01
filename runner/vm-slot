@@ -1,14 +1,15 @@
 #!/bin/sh
 # vm-slot run KEY [tart set flags...] -- <command> [args...]
-# Runs the command with a Tart VM of its own, so leads take turns with the two VMs macOS lets run at once.
-# It waits for one of two slots, clones $VM_SLOT_BASE (default bao-vm) as vm-slot-N, applies the tart set flags,
-# boots the clone, and runs the command with TART_VM=vm-slot-N. Each slot is a kernel file lock (lockf) on an open
-# file that the command and its children inherit, as in screen-lock, so the slot stays held while any of them runs
-# and frees itself when the last one ends, however it ends. A detached watcher waits for that lock, then stops and
-# deletes the clone. Whoever takes a slot first deletes a clone that slot left behind, so a reboot or a killed
-# watcher leaves nothing for long either. A VM started outside vm-slot still uses one of the two, so a run with a
-# slot waits until fewer than two VMs run. The lock file names its last holder. VM_SLOT_DIR (default /tmp) holds
-# the lock files and each clone's `tart run` log.
+# Runs the command with a Tart VM of its own, so leads take turns with one VM. macOS lets two run at once, but two
+# 6 GB guests on alex-m1's 16 GB pushed host swap-ins from about 30k to 1.4M pages a minute and slowed a 9 s build to
+# 249 s, so Alex chose one (ALE-526, 2026-11-30). It waits for the slot, clones $VM_SLOT_BASE (default bao-vm) as
+# vm-slot-1, applies the tart set flags, boots the clone, and runs the command with TART_VM=vm-slot-1. The slot is a
+# kernel file lock (lockf) on an open file that the command and its children inherit, as in screen-lock, so the slot
+# stays held while any of them runs and frees itself when the last one ends, however it ends. A detached watcher waits
+# for that lock, then stops and deletes the clone. Whoever takes the slot first deletes a clone it left behind, so a
+# reboot or a killed watcher leaves nothing for long either. A VM started outside vm-slot still counts, so a run with
+# the slot waits until no other VM runs. The lock file names its last holder. VM_SLOT_DIR (default /tmp) holds the
+# lock file and the clone's `tart run` log.
 if [ $# -lt 4 ] || [ "$1" != run ]; then
   echo 'usage: vm-slot run KEY [tart set flags...] -- <command> [args...]' >&2
   exit 64
@@ -26,20 +27,14 @@ shift
 dir=${VM_SLOT_DIR:-/tmp}
 base=${VM_SLOT_BASE:-bao-vm}
 
-take() {
-  for n in 1 2; do
-    exec 9>>"$dir/vm-slot-$n.lock" || exit 73
-    if lockf -s -t 0 9; then slot=$n; return 0; fi
-  done
-  return 1
-}
-if ! take; then
-  echo "vm-slot: $key waits for a VM slot, held by $(cat "$dir/vm-slot-1.lock") and $(cat "$dir/vm-slot-2.lock")" >&2
-  # macOS lockf busy-loops on flock when it waits on an fd, burning a core, so poll once a second instead.
-  until take; do sleep 1; done
-fi
-vm=vm-slot-$slot
+vm=vm-slot-1
 lock=$dir/$vm.lock
+exec 9>>"$lock" || exit 73
+if ! lockf -s -t 0 9; then
+  echo "vm-slot: $key waits for a VM slot, held by $(cat "$lock")" >&2
+  # macOS lockf busy-loops on flock when it waits on an fd, burning a core, so poll once a second instead.
+  until lockf -s -t 0 9; do sleep 1; done
+fi
 log=$dir/$vm.log
 clean() { tart stop --timeout 2 "$vm" > /dev/null 2>&1; tart delete "$vm" > /dev/null 2>&1; }
 clean
@@ -65,8 +60,8 @@ others() { tart list --source local | awk -v vm="$vm" 'NR > 1 && $NF == "running
 said=
 while :; do
   running=$(others)
-  if [ "$(echo "$running" | wc -w)" -ge 2 ]; then
-    [ -n "$said" ] || echo "vm-slot: $key holds slot $slot and waits for one of the two running VMs to stop: $running" >&2
+  if [ -n "$running" ]; then
+    [ -n "$said" ] || echo "vm-slot: $key holds the VM slot and waits for these VMs to stop: $running" >&2
     said=1
     sleep 2
     continue
