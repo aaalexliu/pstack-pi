@@ -23,6 +23,8 @@ The runner deletes its shared pack at suite teardown and on normal process exit.
 | Evidence or operation | Limit |
 | --- | --- |
 | Root watchdog | 20 seconds after spawn by default |
+| `npm pack` | 120 seconds, a hang guard; it needs about 1 second of CPU but took up to 22 seconds at load 55 to 180 |
+| `tar` and `git rev-parse` steps | 15 seconds each |
 | Process polling | 100 ms interval, 1 second per `ps`, 1.5 seconds between polls |
 | Process samples | 512 |
 | Process table | 16,384 rows, 8 MiB per poll |

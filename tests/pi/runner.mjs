@@ -67,10 +67,15 @@ function packEnv(hold) {
   };
 }
 
-/** @param {NodeJS.ProcessEnv} env @param {string} cwd @param {string} bin @param {string[]} args */
-function runCommand(env, cwd, bin, args) {
+// `npm pack` needs about 1 s of CPU, but on a loaded Mac it waits for a core:
+// at load 55 to 180 it took up to 22 s. The limit only catches a hung npm,
+// so it sits far above that.
+const NPM_PACK_TIMEOUT_MS = 120_000;
+
+/** @param {NodeJS.ProcessEnv} env @param {string} cwd @param {string} bin @param {string[]} args @param {number} [timeout] */
+function runCommand(env, cwd, bin, args, timeout = 15_000) {
   return execFileSync(bin, args, {
-    cwd, env, encoding: "utf8", timeout: 15_000, killSignal: "SIGKILL", maxBuffer: MAX_OUTPUT,
+    cwd, env, encoding: "utf8", timeout, killSignal: "SIGKILL", maxBuffer: MAX_OUTPUT,
     stdio: ["ignore", "pipe", "pipe"],
   });
 }
@@ -104,7 +109,7 @@ async function packOnce({ sourceRoot, files, content, hold }) {
   const packHold = hold ?? await mkdtemp(join(await realpath(tmpdir()), "pstack-pi-pack-"));
   try {
     const env = packEnv(packHold);
-    const packed = JSON.parse(runCommand(env, sourceRoot, "npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", packHold]))[0];
+    const packed = JSON.parse(runCommand(env, sourceRoot, "npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", packHold], NPM_PACK_TIMEOUT_MS))[0];
     const packFiles = packed.files.map(/** @param {{ path: string }} file */ (file) => file.path).sort();
     assert.deepEqual(packFiles, [...files].sort());
     const tarball = join(packHold, packed.filename);
