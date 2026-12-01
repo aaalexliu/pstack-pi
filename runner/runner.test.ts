@@ -1720,15 +1720,15 @@ test('nextMove holds a Todo ticket until the time on its Start at line, in local
   assert.equal(kind(nine, 2027, 0, 1), 'start', 'long after it');
   assert.equal(kind('Start at: 2026-12-01', 2026, 10, 30, 23, 59), 'hold', 'a date alone means the start of that day');
   assert.equal(kind('Start at: 2026-12-01', 2026, 11, 1, 0, 0), 'start');
-  for (const line of ['**Start at:** 2026-12-01 09:00', '- start at: `2026-12-01T09:00`.']) {
+  for (const line of ['**Start at:** 2026-12-01 09:00', '- start at: `2026-12-01T09:00`.', '_Start at:_ 2026-12-01 09:00', '__Start at__: __2026-12-01 09:00__', '> ~~Start at~~: 2026-12-01 09:00']) {
     assert.equal(kind(line, 2026, 11, 1, 8, 59), 'hold', `${line} is a schedule`);
     assert.equal(kind(line, 2026, 11, 1, 9, 0), 'start', `${line} is a schedule`);
   }
-  for (const line of ['Start at: tomorrow 9am', 'Start at: 2026-02-30', 'Start at: 2026-13-01', 'Start at: 2026-12-01 24:00', 'Start at: 12/01/2026', 'Start at: 2026-12-01 09:00 PST', 'Start at:']) {
+  for (const line of ['Start at: tomorrow 9am', 'Start at: 2026-02-30', 'Start at: 2026-13-01', 'Start at: 2026-12-01 24:00', 'Start at: 12/01/2026', 'Start at: 2026-12-01 09:00 PST', 'Start at:', '_Start at:_ soon', '`Start at:` lines hold a ticket.']) {
     const move = nextMove(todo(line), null, new Date(2999, 0, 1));
     assert.match(move.kind === 'hold' ? move.reason : '', /^its `Start at:` line is not a time the runner can read/, `${line} never starts the ticket`);
   }
-  for (const text of ['Restart at: 2999-01-01', 'We start at 9.', 'The lead should start at: 2999-01-01']) assert.equal(kind(text, 2026, 11, 1), 'start', `${text} is no schedule`);
+  for (const text of ['Restart at: 2999-01-01', 'We start at 9.', 'Pick one, such as a `Start at: 2999-01-01` line.']) assert.equal(kind(text, 2026, 11, 1), 'start', `${text} is no schedule`);
   assert.equal(nextMove(ticket({ state: 'started', description: 'Start at: 2999-01-01' }), null).kind, 'start', 'only a Todo ticket waits for its time');
   const blocked = nextMove(ticket({ state: 'unstarted', description: nine, blockers: [{ id: 'id-2', identifier: 'ALE-2', url: 'u2', state: { type: 'started' } }] }), null, new Date(2026, 11, 1, 8, 59));
   assert.match(blocked.kind === 'hold' ? blocked.reason : '', /^blocked by \[ALE-2\]\(u2\), and scheduled to start at Dec 1, 2026, 9:00 AM \S+$/);
