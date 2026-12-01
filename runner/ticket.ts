@@ -7,7 +7,7 @@ import { copyCheckout, copyOff } from './checkout.ts';
 import { configFile, linearClient, loadConfig, type Config, type Work } from './runner.ts';
 
 const USAGE = `usage: ticket show [SUB-ISSUE KEY]
-       ticket comment <file> [COMMENT ID]
+       ticket comment <file> [KEY | COMMENT ID]
        ticket sub-issue <title> <file>
        ticket follow-up <title> <file> [urgent|high|medium|low] [repo label]
        ticket done [SUB-ISSUE KEY]
@@ -29,14 +29,17 @@ type Shown = {
 
 /**
  * The ticket the runner started this lead for: `.runner/work.json` in `cwd` or the nearest folder above it. A sub-lead's
- * worktree is the lead's path plus `-<sub-issue key>`, so each folder also tries the folders its name extends, longest first.
+ * worktree is the lead's path plus `-<sub-issue key>`, so each folder also tries the folders its name extends, longest
+ * first; found there, `sub` is that sub-issue key.
  */
-export function findWork(cwd: string): Work {
+export function findWork(cwd: string): Work & { sub?: string } {
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
     const name = path.basename(dir);
-    const leads = [...name.matchAll(/-/g)].reverse().map((dash) => path.join(path.dirname(dir), name.slice(0, dash.index)));
-    const file = [dir, ...leads].map((folder) => path.join(folder, '.runner', 'work.json')).find((f) => existsSync(f));
-    if (file) return JSON.parse(readFileSync(file, 'utf8'));
+    const found = [name.length, ...[...name.matchAll(/-/g)].reverse().map((dash) => dash.index)].find((end) => existsSync(path.join(path.dirname(dir), name.slice(0, end), '.runner', 'work.json')));
+    if (found !== undefined) {
+      const work: Work = JSON.parse(readFileSync(path.join(path.dirname(dir), name.slice(0, found), '.runner', 'work.json'), 'utf8'));
+      return found < name.length ? { ...work, sub: name.slice(found + 1) } : work;
+    }
     if (dir === path.dirname(dir)) throw new Error(`no .runner/work.json in ${cwd} or above it; run this in the worktree the runner, or your lead, started you in`);
   }
 }
@@ -66,7 +69,7 @@ export async function ticket(argv: string[], o: { cwd: string; config?: Config; 
   )).issue;
   const child = async (key: string) => {
     const found = (await read()).children.nodes.find((c) => c.identifier === key);
-    if (!found) throw new Error(`${key} is not ${command === 'done' ? `${work.key} or one of its` : `one of ${work.key}'s`} sub-issues`);
+    if (!found) throw new Error(`${key} is not ${command === 'done' || command === 'comment' ? `${work.key} or one of its` : `one of ${work.key}'s`} sub-issues`);
     return found.id;
   };
   if (command === 'show') {
@@ -80,8 +83,31 @@ export async function ticket(argv: string[], o: { cwd: string; config?: Config; 
     ].join('\n');
   }
   if (command === 'comment') {
-    await linear.comment(work.id, body(args[0]), args[1]);
-    return `Commented on ${work.key}${args[1] ? ` in the thread of ${args[1]}` : ''}.`;
+    // A key names the issue. A comment id, whole, its first 8 characters as events and Linear's links give it, or such a
+    // link, names a thread on the ticket or a sub-issue. With neither, a sub-lead posts on its sub-issue, a lead on the ticket.
+    const text = body(args[0]);
+    const target = args[1] ?? work.sub ?? work.key;
+    let to: { id: string; key: string; thread?: string };
+    if (/^[A-Z]+-\d+$/.test(target)) to = { id: target === work.key ? work.id : await child(target), key: target };
+    else {
+      const prefix = target.replace(/^.*#comment-/, '');
+      type Page = { comments: { nodes: { id: string; parent: { id: string } | null; issue: { id: string; identifier: string } }[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } };
+      const matches: Page['comments']['nodes'] = [];
+      for (let after: string | null = null; ;) {
+        const { comments }: Page = await linear.gql<Page>(
+          'query TreeComments($id: ID!, $after: String) { comments(first: 250, after: $after, filter: { issue: { or: [{ id: { eq: $id } }, { parent: { id: { eq: $id } } }] } }) { nodes { id parent { id } issue { id identifier } } pageInfo { hasNextPage endCursor } } }',
+          { id: work.id, after },
+        );
+        matches.push(...comments.nodes.filter((c) => c.id.startsWith(prefix)));
+        if (!comments.pageInfo.hasNextPage || !comments.pageInfo.endCursor) break;
+        after = comments.pageInfo.endCursor;
+      }
+      if (matches.length !== 1) throw new Error(matches.length ? `${prefix} starts the ids of ${matches.length} comments; give more of the id` : `no comment on ${work.key} or its sub-issues has an id starting with ${prefix}`);
+      // Linear threads are one level deep, so a reply's id names its parent's thread.
+      to = { id: matches[0].issue.id, key: matches[0].issue.identifier, thread: matches[0].parent?.id ?? matches[0].id };
+    }
+    await linear.comment(to.id, text, to.thread);
+    return `Commented on ${to.key}${to.thread ? ` in the thread of ${to.thread}` : ''}.`;
   }
   if (command === 'sub-issue') {
     // Idempotent on title: a rerun after a crash prints the sub-issue the first run filed.
