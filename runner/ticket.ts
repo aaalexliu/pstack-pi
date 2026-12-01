@@ -9,6 +9,7 @@ import { configFile, linearClient, loadConfig, type Config, type Work } from './
 const USAGE = `usage: ticket show [SUB-ISSUE KEY]
        ticket comment <file> [COMMENT ID]
        ticket sub-issue <title> <file>
+       ticket follow-up <title> <file> [urgent|high|medium|low] [repo label]
        ticket done [SUB-ISSUE KEY]
        ticket cancel <SUB-ISSUE KEY> <file>
        ticket ask <file>
@@ -17,6 +18,8 @@ const USAGE = `usage: ticket show [SUB-ISSUE KEY]
 A <file> of - reads standard input.`;
 
 class Usage extends Error {}
+/** Linear's priority numbers by name: 1 is Urgent, 4 is Low. */
+const PRIORITY: Record<string, number> = { urgent: 1, high: 2, medium: 3, low: 4 };
 
 type Shown = {
   identifier: string; title: string; url: string; description: string | null; state: { name: string }; assignee: { name: string } | null;
@@ -47,7 +50,7 @@ const local = (at: string) => new Date(at).toLocaleString('en-US', { month: 'sho
  */
 export async function ticket(argv: string[], o: { cwd: string; config?: Config; fetchFn?: typeof fetch; stdin?: () => string }): Promise<string> {
   const [command, ...args] = argv;
-  const arity: Record<string, number[]> = { show: [0, 1], comment: [1, 2], 'sub-issue': [2], done: [0, 1], cancel: [2], ask: [1], label: [1], checkout: [1] };
+  const arity: Record<string, number[]> = { show: [0, 1], comment: [1, 2], 'sub-issue': [2], 'follow-up': [2, 3, 4], done: [0, 1], cancel: [2], ask: [1], label: [1], checkout: [1] };
   if (!command || !arity[command]?.includes(args.length)) throw new Usage(USAGE);
   const body = (file: string) => {
     const text = file === '-' ? (o.stdin ?? (() => readFileSync(0, 'utf8')))() : readFileSync(file, 'utf8');
@@ -95,6 +98,41 @@ export async function ticket(argv: string[], o: { cwd: string; config?: Config; 
     );
     if (!issueCreate.success || !issueCreate.issue) throw new Error(`Linear did not file the sub-issue "${title}"`);
     return issueCreate.issue.identifier;
+  }
+  if (command === 'follow-up') {
+    // Work that is not this ticket's, filed for another lead: a Todo ticket delegated to the runner, which starts it in its turn.
+    // Each step reads what Linear already has, so a rerun after a crash files nothing twice and makes the link that is missing.
+    const [title, description, priority, label] = [args[0].trim(), body(args[1]), PRIORITY[args[2] ?? 'low'], args[3] ?? work.repo];
+    if (!title || !priority) throw new Usage(USAGE);
+    if (!Object.hasOwn(config.repos, label)) throw new Error(`"${label}" names no repo in the runner config; the repo labels are ${Object.keys(config.repos).join(', ')}`);
+    type Ids = {
+      issue: { team: { id: string }; project: { id: string } | null }; workflowStates: { nodes: { id: string }[] }; users: { nodes: { id: string }[] };
+      issueLabels: { nodes: { id: string; team: { key: string } | null }[] }; issues: { nodes: { id: string; identifier: string; url: string; relations: { nodes: { relatedIssue: { id: string } }[] } }[] };
+    };
+    const ids = await linear.gql<Ids>(
+      'query FollowUpIds($id: String!, $team: String!, $user: String!, $label: String!, $title: String!) { issue(id: $id) { team { id } project { id } } workflowStates(filter: { team: { key: { eq: $team } }, name: { eq: "Todo" } }) { nodes { id } } users(filter: { name: { eq: $user } }) { nodes { id } } issueLabels(filter: { name: { eq: $label } }) { nodes { id team { key } } } issues(first: 1, filter: { team: { key: { eq: $team } }, title: { eq: $title }, state: { type: { nin: ["completed", "canceled"] } } }) { nodes { id identifier url relations(first: 50) { nodes { relatedIssue { id } } } } } }',
+      { id: work.id, team: config.team, user: config.runnerUser, label, title },
+    );
+    let filed = ids.issues.nodes[0];
+    if (!filed) {
+      const [state, runner, repoLabel] = [ids.workflowStates.nodes[0], ids.users.nodes[0], ids.issueLabels.nodes.find((l) => !l.team || l.team.key === config.team)];
+      if (!state || !runner || !repoLabel) throw new Error(`Linear team ${config.team} lacks its Todo state, the user ${config.runnerUser}, or the label "${label}"`);
+      // The project names an area, so a follow-up for another repo gets none.
+      const project = label === work.repo && ids.issue.project ? { projectId: ids.issue.project.id } : {};
+      const { issueCreate } = await linear.gql<{ issueCreate: { success: boolean; issue: { id: string; identifier: string; url: string } | null } }>(
+        'mutation FollowUp($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier url } } }',
+        { input: { teamId: ids.issue.team.id, ...project, stateId: state.id, delegateId: runner.id, labelIds: [repoLabel.id], priority, title, description } },
+      );
+      if (!issueCreate.success || !issueCreate.issue) throw new Error(`Linear did not file the follow-up "${title}"`);
+      filed = { ...issueCreate.issue, relations: { nodes: [] } };
+    }
+    if (!filed.relations.nodes.some((r) => r.relatedIssue.id === work.id)) {
+      const { issueRelationCreate } = await linear.gql<{ issueRelationCreate: { success: boolean } }>(
+        'mutation Relate($input: IssueRelationCreateInput!) { issueRelationCreate(input: $input) { success } }', { input: { issueId: filed.id, relatedIssueId: work.id, type: 'related' } },
+      );
+      if (!issueRelationCreate.success) throw new Error(`Linear filed ${filed.identifier} but did not link it to ${work.key}; run the command again`);
+    }
+    return `${filed.identifier} ${filed.url}`;
   }
   if (command === 'done') {
     const key = args[0] ?? work.key;
