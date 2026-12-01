@@ -296,7 +296,8 @@ describe("subagent with wait: true", () => {
   it("stops a child that runs past timeoutMs, with its whole process group", async () => {
     const { call } = await setup();
     const pidFile = join(root, "pid");
-    const result = await call({ name: "Stuck", task: `HANG ${pidFile}`, wait: true, timeoutMs: 500 });
+    // The child starts after 1 s, as it may on a loaded Mac.
+    const result = await call({ name: "Stuck", task: `START_AFTER 1000\nHANG ${pidFile}`, wait: true, timeoutMs: 500 });
     assert.equal(result.isError, true);
     assert.match(result.content[0].text, /timed out after 500 ms/);
     const pid = Number(readFileSync(pidFile, "utf8"));
@@ -326,7 +327,8 @@ describe("subagent with wait: true", () => {
   it("runs two wait calls side by side", async () => {
     const { call } = await setup();
     const logs = [join(root, "a.log"), join(root, "b.log")];
-    const results = await Promise.all(logs.map((log, i) => call({ name: `Slow ${i}`, task: `SLOW 400 ${log}`, wait: true })));
+    // The second child starts 1 s late, as it may on a loaded Mac.
+    const results = await Promise.all(logs.map((log, i) => call({ name: `Slow ${i}`, task: `START_AFTER ${i * 1000}\nSLOW 400 ${log}`, wait: true })));
     for (const result of results) assert.equal(result.isError, false);
     const times = logs.map((log) => Object.fromEntries(readFileSync(log, "utf8").trim().split("\n").map((line) => line.split(" ")).map(([k, v]) => [k, Number(v)])));
     assert.ok(times[0].start < times[1].end && times[1].start < times[0].end, JSON.stringify(times));

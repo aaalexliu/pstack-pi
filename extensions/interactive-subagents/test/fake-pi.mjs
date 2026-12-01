@@ -1,5 +1,6 @@
 // Stands in for `pi -p` in headless subagent tests. The task file's last line picks the behavior:
 // HANG <file> writes its pid and never exits, SLOW <ms> <log> logs start and end, FAIL exits 3.
+// A `START_AFTER <ms>` line before it holds the child that long first, as a loaded Mac's slow start does.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
@@ -7,6 +8,7 @@ const flag = (name) => { const index = args.indexOf(name); return index === -1 ?
 const sessionFile = flag("--session");
 const taskArg = args.at(-1) ?? "";
 const task = taskArg.startsWith("@") ? readFileSync(taskArg.slice(1), "utf8") : taskArg;
+await new Promise((resolve) => setTimeout(resolve, Number(/^START_AFTER (\d+)$/m.exec(task)?.[1] ?? 0)));
 const [verb, ...rest] = task.trim().split("\n").filter((line) => line.trim() && !line.startsWith("Your FINAL")).at(-1).trim().split(" ");
 
 if (verb === "HANG") {
