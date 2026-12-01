@@ -100,7 +100,7 @@ else if (args[0] === 'set-option') { if (!/^=.+:$/.test(args[args.indexOf('-t') 
 else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? JSON.parse(fs.readFileSync(tagsFile, 'utf8')) : {}; const fields = { session_name: (k) => k, '@job-runner': (k) => tags[k] ?? '', session_path: (k) => paths[k] ?? ${JSON.stringify(file('worktrees'))} + '/job-' + k.toLowerCase() + '-job-number-' + k.slice(4) }; console.log(live.map((k) => args[args.indexOf('-F') + 1].replace(/#\\{([^}]+)\\}/g, (_, name) => fields[name](k)).replace(/[\\x00-\\x1f]/g, '_')).join('\\n')); }
 `, { mode: 0o755 });
   // Prints vm_stat's columns, the running totals, then the pages swapped in over the window, from the `swapins` file.
-  writeFileSync(file('vm_stat'), `#!/bin/sh\n[ "$*" = "-c 2 10" ] || exit 2\necho 'Mach Virtual Memory Statistics: (page size of 16384 bytes)'\necho '    free  pageins  swapins swapouts'\necho '    4347  855276K 1289717K 1323252K'\necho "    5968     7318 $(cat ${JSON.stringify(file('swapins'))} 2>/dev/null || echo 0)        0"\n`, { mode: 0o755 });
+  writeFileSync(file('vm_stat'), `#!/bin/sh\n[ "$*" = "-c 2 10" ] || exit 2\necho read >> ${JSON.stringify(file('vm_stat.log'))}\necho 'Mach Virtual Memory Statistics: (page size of 16384 bytes)'\necho '    free  pageins  swapins swapouts'\necho '    4347  855276K 1289717K 1323252K'\necho "    5968     7318 $(cat ${JSON.stringify(file('swapins'))} 2>/dev/null || echo 0)        0"\n`, { mode: 0o755 });
   Object.assign(process.env, {
     JOB_RUNNER_PI: file('pi'), JOB_RUNNER_TMUX: file('tmux'), JOB_RUNNER_VM_STAT: file('vm_stat'),
     PI_SUBAGENT_NAME: 'outer session', PI_X2_TOKEN: 'outer', PSTACK_9: 'outer', CMUX_SURFACE_ID: 'outer', PI_AUTH_PROFILE: 'kept',
@@ -287,6 +287,8 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     /** Marks sessions as the runner's, as its `set-option @job-runner` does. */
     tag: (...keys: string[]) => writeFileSync(file('tags.json'), JSON.stringify(Object.fromEntries(keys.map((k) => [k, k])))),
     setSwapIns: (pages: string) => writeFileSync(file('swapins'), `${pages}\n`),
+    /** How many times the runner ran vm_stat. */
+    swapReads: () => lines(file('vm_stat.log')).length,
   };
 }
 
@@ -1129,6 +1131,37 @@ test('with a webhook, the heartbeat that finds a lead gone gives its slot to the
   } finally { await srv.close(); }
 });
 
+test('a Low Todo ticket waits while half the lead slots are busy, says why once without reading vm_stat, and starts once fewer are', async () => {
+  const low = issue(2, { priority: 4 });
+  const t = setup([issue(1), low], { maxLeads: 2 });
+  await t.run('--once');
+  assert.deepEqual(t.leads().map((l) => /Issue (ALE-\d)/.exec(l.input)![1]), ['ALE-1'], 'one of two slots is busy');
+  t.setLive('ALE-1');
+  const reads = t.swapReads();
+  await t.run('--once');
+  assert.equal(t.leads().length, 1);
+  assert.equal(low.state, 'Todo');
+  assert.deepEqual(low.comments.map((c) => c.body), ['Seen. Waiting to start: its priority is Low, so it waits until fewer than half of the 2 lead slots are busy.']);
+  assert.equal(t.swapReads(), reads, 'a held ticket costs no 10 s vm_stat read');
+  t.setLive();
+  await t.run('--once');
+  assert.deepEqual(t.leads().map((l) => /Issue (ALE-\d)/.exec(l.input)![1]), ['ALE-1', 'ALE-2']);
+});
+
+test('a Low ticket that already started resumes on an event while half the lead slots are busy', async () => {
+  const low = issue(1, { priority: 4 });
+  const other = issue(2, { delegate: null });
+  const t = setup([low, other], { maxLeads: 2 });
+  await t.run('--once');
+  assert.equal(low.state, 'In Progress');
+  other.delegate = RUNNER;
+  t.setLive('ALE-2');
+  mkdirSync(t.dirOf(2), { recursive: true });
+  low.comments.push({ id: 'h1', body: 'Use the blue icon.', createdAt: later(), user: { name: ALEX } });
+  await t.run('--once');
+  assert.deepEqual(t.leads().map((l) => /Issue (ALE-\d)/.exec(l.input)![1]), ['ALE-1', 'ALE-1']);
+});
+
 test('a ticket with an event goes before a quiet ticket ahead of it in Linear order', async () => {
   const busy = issue(2);
   const t = setup([issue(1), busy]);
@@ -1607,6 +1640,9 @@ test('startBlock enforces lead slots and swap-ins', () => {
   assert.equal(startBlock(base), null);
   assert.match(startBlock({ ...base, running: 2 }) ?? '', /slots are busy/);
   assert.match(startBlock({ ...base, swapIns: 150_001 }) ?? '', /swaps 150,001 pages a minute back in, over the 150,000 limit/);
+  assert.equal(startBlock({ ...base, maxLeads: 8, running: 3, low: true }), null, 'a Low ticket starts while fewer than half the slots are busy');
+  assert.match(startBlock({ ...base, maxLeads: 8, running: 4, low: true }) ?? '', /its priority is Low, so it waits until fewer than half of the 8 lead slots are busy/);
+  assert.equal(startBlock({ ...base, maxLeads: 8, running: 4 }), null, 'any other ticket takes a free slot');
 });
 
 const hasTmux = (() => { try { execFileSync('tmux', ['-V'], { stdio: 'ignore' }); return true; } catch { return false; } })();
