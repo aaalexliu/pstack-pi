@@ -16,6 +16,8 @@ type FakeIssue = {
   id: string; identifier: string; title: string; description: string; url: string; createdAt: string;
   team: string; project?: string | null; state: string; delegate: string | null; assignee: string | null; parent: string | null; labels: string[]; comments: FakeComment[];
   history: FakeChange[];
+  /** Linear's priority: 0 none, 1 Urgent, 2 High, 3 Medium, 4 Low. */
+  priority: number;
   /** Relations from other issues: `blocks` from an issue this one is blocked by. */
   inverse?: { type: string; from: string }[];
 };
@@ -49,7 +51,7 @@ function issue(n: number, fields: Partial<FakeIssue> = {}): FakeIssue {
   return {
     id: `id-${n}`, identifier: `ALE-${n}`, title: `Job number ${n}`, description: 'Make it work.',
     url: `https://linear.app/x/issue/ALE-${n}`, createdAt: `2026-01-0${n}T00:00:00Z`, team: 'ALE', state: 'Todo',
-    delegate: RUNNER, assignee: null, parent: null, labels: ['pstack-pi'], comments: [],
+    delegate: RUNNER, assignee: null, parent: null, labels: ['pstack-pi'], comments: [], priority: 0,
     history: [{ createdAt: `2026-01-0${n}T00:00:01Z`, actor: { name: ALEX }, toDelegate: { name: RUNNER } }], ...fields,
   };
 }
@@ -1081,6 +1083,41 @@ test('the ticket whose oldest unseen event is oldest starts first', async () => 
   assert.deepEqual(t.leads().slice(3).map((l) => /Issue (ALE-\d)/.exec(l.input)![1]), ['ALE-2']);
 });
 
+test('with one slot free the ticket with the highest Linear priority starts first; no priority counts as Medium, and the oldest goes first within a priority', async () => {
+  const t = setup([issue(1, { priority: 4 }), issue(2), issue(3, { priority: 2 }), issue(4, { priority: 3 }), issue(5, { priority: 1 })], { maxLeads: 1 });
+  for (let pass = 0; pass < 5; pass++) await t.run('--once');
+  assert.deepEqual(t.leads().map((l) => /Issue (ALE-\d)/.exec(l.input)![1]), ['ALE-5', 'ALE-3', 'ALE-2', 'ALE-4', 'ALE-1'], 'Urgent, High, none and Medium oldest first, Low');
+});
+
+test('a webhook about a waiting ticket starts the ticket at the head of the queue, not the one it names', async () => {
+  const t = setup([issue(1, { priority: 4 }), issue(2, { priority: 2 })], { maxLeads: 1 });
+  const srv = await t.serve();
+  try {
+    await srv.post({ type: 'Issue', data: { id: 'id-1' } });
+    assert.deepEqual(t.leads().map((l) => /Issue (ALE-\d)/.exec(l.input)![1]), ['ALE-2']);
+    assert.ok(t.printed.logs.includes('Not starting ALE-1 yet: all 1 lead slots are busy'));
+  } finally { await srv.close(); }
+});
+
+test('with a webhook, the heartbeat that finds a lead gone gives its slot to the head of the queue', async () => {
+  const first = issue(1);
+  const t = setup([first], { maxLeads: 1 });
+  await t.run('--once');
+  t.setLive('ALE-1');
+  t.tag('ALE-1');
+  t.addIssue(issue(2, { priority: 4 }));
+  t.addIssue(issue(3, { priority: 2 }));
+  const srv = await t.serve();
+  try {
+    await srv.audit();
+    assert.equal(t.leads().length, 1, 'both wait while the one slot is busy');
+    first.state = 'Done';
+    t.setLive();
+    await srv.heartbeat();
+    assert.deepEqual(t.leads().map((l) => /Issue (ALE-\d)/.exec(l.input)![1]), ['ALE-1', 'ALE-3'], 'within one heartbeat, not the backup poll');
+  } finally { await srv.close(); }
+});
+
 test('a ticket with an event goes before a quiet ticket ahead of it in Linear order', async () => {
   const busy = issue(2);
   const t = setup([issue(1), busy]);
@@ -1506,7 +1543,7 @@ test('--dry-run prints each move and writes nothing', async () => {
   assert.ok(!existsSync(t.config.worktreeRoot));
 });
 
-const ticket = (fields: Partial<Ticket>): Ticket => ({ state: 'started', assignee: null, asking: false, description: '', createdAt: '2026-01-01T00:00:00Z', mine: [], children: [], events: [], blockers: [], ...fields });
+const ticket = (fields: Partial<Ticket>): Ticket => ({ state: 'started', priority: 0, assignee: null, asking: false, description: '', createdAt: '2026-01-01T00:00:00Z', mine: [], children: [], events: [], blockers: [], ...fields });
 
 test('nextMove follows the model: start on an event, else wait on an open ask, else ask', () => {
   const started = '2026-01-02T00:00:00Z';

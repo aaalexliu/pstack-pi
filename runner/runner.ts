@@ -47,7 +47,7 @@ type Change = {
 type Newest = { updatedAt: string; comments: { nodes: { createdAt: string }[] } };
 /** An open ticket from the list query, with its sub-issues and, for each, the last change and newest comment. */
 type Issue = Newest & {
-  assignee: { name: string } | null; asked: { nodes: { createdAt: string }[] }; answered: { nodes: { createdAt: string }[] }; id: string; identifier: string; title: string; description: string | null; url: string; createdAt: string; state: { type: string }; labels: { nodes: { name: string }[] };
+  assignee: { name: string } | null; asked: { nodes: { createdAt: string }[] }; answered: { nodes: { createdAt: string }[] }; id: string; identifier: string; title: string; description: string | null; url: string; createdAt: string; priority: number; state: { type: string }; labels: { nodes: { name: string }[] };
   children: { nodes: (Child & Newest)[]; pageInfo: { hasNextPage: boolean } };
   /** Its relations from other issues. One of type `blocks` names an issue this ticket is blocked by. */
   inverseRelations: { nodes: { type: string; issue: Blocker }[]; pageInfo: { hasNextPage: boolean } };
@@ -63,10 +63,10 @@ export type Child = { id: string; identifier: string; title: string; url: string
  */
 export type Event = { at: string; what: string; issue?: string; comment?: { id: string; issueId: string; thread: string; reacted: boolean; url?: string } };
 /**
- * What Linear says about a ticket this poll. `state` is the state type: `unstarted` for Todo, `started` for In Progress or In Review.
+ * What Linear says about a ticket this poll. `state` is the state type: `unstarted` for Todo, `started` for In Progress or In Review. `priority` is 1 for Urgent down to 4 for Low, and 0 for none.
  * `asking` says an ask is open: the newest `**Needs Alex:**` comment has no comment by Alex after it. `events` and `mine`, the runner's comments, cover the ticket and its sub-issues back to the lead's last start.
  */
-export type Ticket = { state: string; assignee: string | null; asking: boolean; description: string; createdAt: string; mine: Comment[]; children: Child[]; events: Event[]; blockers: Blocker[] | null };
+export type Ticket = { state: string; priority: number; assignee: string | null; asking: boolean; description: string; createdAt: string; mine: Comment[]; children: Child[]; events: Event[]; blockers: Blocker[] | null };
 /** A ticket as the runner sees it this poll. With no repo label, `repo` and `branch` are empty and `dir` is a folder with no repo. */
 export type Work = { id: string; key: string; title: string; url: string; description: string; repo: string; branch: string; dir: string; models: { lead: string; review: string } };
 /**
@@ -94,7 +94,7 @@ const EYES = 'eyes';
 const PROMPTS = fileURLToPath(new URL('./prompts/', import.meta.url));
 const SUBAGENT_DONE = fileURLToPath(new URL('../extensions/interactive-subagents/pi-extension/subagents/subagent-done.ts', import.meta.url));
 const NEWEST = 'updatedAt comments(first: 1) { nodes { createdAt } }';
-const ISSUE_FIELDS = `assignee { name } asked: comments(first: 1, filter: { body: { startsWith: "**Needs Alex:**" }, user: { name: { eq: $user } } }) { nodes { createdAt } } answered: comments(first: 1, filter: { user: { name: { eq: $alex } } }) { nodes { createdAt } } id identifier title description url createdAt state { type } labels { nodes { name } } ${NEWEST} children(first: 100) { nodes { id identifier title url createdAt ${NEWEST} } pageInfo { hasNextPage } } inverseRelations(first: 50) { nodes { type issue { id identifier url state { type } } } pageInfo { hasNextPage } }`;
+const ISSUE_FIELDS = `assignee { name } asked: comments(first: 1, filter: { body: { startsWith: "**Needs Alex:**" }, user: { name: { eq: $user } } }) { nodes { createdAt } } answered: comments(first: 1, filter: { user: { name: { eq: $alex } } }) { nodes { createdAt } } id identifier title description url createdAt priority state { type } labels { nodes { name } } ${NEWEST} children(first: 100) { nodes { id identifier title url createdAt ${NEWEST} } pageInfo { hasNextPage } } inverseRelations(first: 50) { nodes { type issue { id identifier url state { type } } } pageInfo { hasNextPage } }`;
 /** Variables a lead keeps from the runner's environment. Every other `PI_*` and `PSTACK_*` belongs to another session. */
 const KEEP_ENV = ['PI_AUTH_PROFILE', 'PI_CODING_AGENT_DIR', 'JOB_RUNNER_CONFIG'];
 /** The runner's config file. The lead's `ticket` command reads it too. */
@@ -864,9 +864,9 @@ async function reapClosed(ctx: Ctx, open: Issue[]) {
 
 /**
  * One pass over the open tickets delegated to the runner. A full poll takes every one. A webhook pass takes `only`
- * the tickets an issue id names: the ticket itself, the parent of a sub-issue, or a ticket it blocks. A ticket not
- * delegated to the runner is not in the list, so a webhook about it does nothing. `audit` marks the backup poll,
- * which logs each event no webhook delivered.
+ * the tickets an issue id names: the ticket itself, the parent of a sub-issue, or a ticket it blocks. When one of them has
+ * no live lead, the pass takes every ticket, so a start goes to the head of the queue. A ticket not delegated to the runner
+ * is not in the list, so a webhook about it does nothing. `audit` marks the backup poll, which logs each event no webhook delivered.
  */
 async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts: { only?: string[]; audit?: boolean } = {}) {
   const { config, linear } = ctx;
@@ -874,9 +874,11 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
   const tickets: { w: Work; ticket: Ticket | null; live: boolean; lost?: string }[] = [];
   const issues = await linear.issues();
   if (!dryRun && !opts.only) await reapClosed(ctx, issues);
-  const only = opts.only;
-  const mine = (i: Issue) => !only || only.includes(i.id) || i.children.nodes.some((c) => only.includes(c.id))
-    || !!blockersOf(i)?.some((b) => only.includes(b.id));
+  const only = opts.only ?? [];
+  let all = !opts.only;
+  const mine = (i: Issue) => all || only.includes(i.id) || i.children.nodes.some((c) => only.includes(c.id)) || !!blockersOf(i)?.some((b) => only.includes(b.id));
+  // A start takes its turn in the queue, so a pass about a ticket with no live lead looks at every ticket.
+  for (const i of issues) all ||= mine(i) && !(await live(workFor(config, i)));
   for (const issue of issues) {
     // Lead slots and the screen count every live lead, so a webhook pass still looks at the tickets it does not act on.
     const w = workFor(config, issue);
@@ -899,16 +901,13 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
     // So any other assign, such as the GitHub link's when a PR links, is undone.
     const asking = (issue.asked.nodes[0]?.createdAt ?? '') > (issue.answered.nodes[0]?.createdAt ?? '');
     if (!dryRun && (asking || isLive) && asking !== (issue.assignee?.name === config.askAssignee)) { await linear.assign(issue.id, asking); issue.assignee = asking ? { name: config.askAssignee } : null; }
-    const ticket = seen && { state: issue.state.type, assignee: issue.assignee?.name ?? null, asking, description: w.description, createdAt: issue.createdAt, children: issue.children.nodes, blockers: blockersOf(issue), ...seen };
+    const ticket = seen && { state: issue.state.type, priority: issue.priority, assignee: issue.assignee?.name ?? null, asking, description: w.description, createdAt: issue.createdAt, children: issue.children.nodes, blockers: blockersOf(issue), ...seen };
     if (isLive) tickets.push({ w, live: true, ticket: ticket && ticket.events.length ? ticket : null });
     else if (ticket) tickets.push({ w, live: false, lost, ticket });
   }
-  // The ticket whose oldest unseen event is oldest goes first. Tickets with none keep Linear's order after them.
-  const oldest = (t: (typeof tickets)[number]) => (t.ticket ? newEvents(t.ticket, readState(config, t.w)?.seen ?? null)[0]?.at : undefined);
-  tickets.sort((a, b) => {
-    const [x, y] = [oldest(a), oldest(b)];
-    return x && y ? (x < y ? -1 : x > y ? 1 : 0) : Number(!x) - Number(!y);
-  });
+  // The queue: the highest Linear priority first, none counting as Medium (3), then the ticket whose oldest unseen event is oldest. Tickets with no event keep Linear's order after them.
+  const turn = (t: (typeof tickets)[number]) => [t.ticket?.priority || 3, (t.ticket && newEvents(t.ticket, readState(config, t.w)?.seen ?? null)[0]?.at) || '~'] as const;
+  tickets.sort((a, b) => { const [x, y] = [turn(a), turn(b)]; return x[0] - y[0] || (x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0); });
   const running = tickets.filter((t) => t.live);
   /** Marks events as acted on; the backup poll logs each one no webhook delivered. */
   const note = (w: Work, events: Event[]) => {
@@ -1046,10 +1045,10 @@ export async function serve(config: Config, fetchFn: typeof fetch, secret: strin
       for (const w of leads) {
         try { await checkStall(ctx, w); } catch (error) { console.error(`${w.key}: stall check failed`, error); }
       }
-      // It keeps running.json fresh, and passes the ticket of a lead that left it at once: a stop gets its ask in 30 s.
-      const gone = (JSON.parse(readOr(runningFile(config)) ?? '[]') as { key: string; worktree: string }[]).filter((r) => !leads.some((l) => l.key === r.key)).flatMap((r) => readOr(rf({ dir: r.worktree }, 'work.json')) ?? []);
+      // It keeps running.json fresh, and runs a pass at once when a lead left it: a stop gets its ask, and the head of the queue its slot, in 30 s.
+      const gone = (JSON.parse(readOr(runningFile(config)) ?? '[]') as { key: string }[]).some((r) => !leads.some((l) => l.key === r.key));
       writeRunning(config, leads);
-      if (gone.length) await poll(ctx, false, say, { only: gone.map((s) => (JSON.parse(s) as Work).id) });
+      if (gone) await poll(ctx, false, say);
     }),
     /** Resolves once every queued pass is done. */
     idle: () => queue,
