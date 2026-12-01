@@ -23,8 +23,9 @@ const SUB_ISSUES = [
  * `must-fix`, `other-head` (it reviewed some other commit), `none` (it posted nothing), or `wait` (it posts only once the
  * test writes the `go` file). Each start appends its session id to pi.log. Linear, reached through a
  * fetch the command loads with --import, serves ALE-9's sub-issues, or a 500 with `linear: 'down'`. `reviews` seeds the PR's earlier reviews.
+ * `slowPs` makes each `ps` take 0.3 s, as on a loaded Mac.
  */
-function setup(stub = 'clean', o: { body?: string; linear?: 'down'; reviews?: string[] } = {}) {
+function setup(stub = 'clean', o: { body?: string; linear?: 'down'; reviews?: string[]; slowPs?: boolean } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'review-'));
   const file = (name: string) => path.join(dir, name);
   for (const folder of ['bin', 'job-ale-9-thing/.runner', 'job-ale-9-thing-ALE-10/src']) mkdirSync(file(folder), { recursive: true });
@@ -47,6 +48,7 @@ else if (args[0] === 'pr') console.log(fs.readFileSync(${JSON.stringify(file('pr
 else if (args[0] === 'api' && args[1] === 'repos/owner/repo/compare/${BASE_TIP}...${HEAD}') console.log('${MERGE_BASE}');
 else { console.error('fake gh: unexpected ' + args.join(' ')); process.exit(1); }
 `, { mode: 0o755 });
+  if (o.slowPs) writeFileSync(file('bin/ps'), '#!/bin/sh\nsleep 0.3\nexec /bin/ps "$@"\n', { mode: 0o755 });
   writeFileSync(file('bin/pi'), `#!/usr/bin/env node
 const fs = require('node:fs');
 process.title = 'pi'; // as Pi does, so ps shows no arguments
@@ -95,7 +97,7 @@ async function until(what: string, done: () => boolean) {
 }
 
 test("a bash timeout that kills review.ts's process group mid-round does not end the round: a rerun for that head waits on the same reviewer and prints its record", async (ctx) => {
-  const t = setup('wait');
+  const t = setup('wait', { slowPs: true });
   ctx.after(t.go);
   const killed = t.shell(`${REVIEW} 7 --round 1 --trigger first`);
   await until('the first reviewer to start', () => t.starts().length === 1);
