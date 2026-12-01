@@ -70,13 +70,14 @@ export type Ticket = { state: string; assignee: string | null; asking: boolean; 
 /** A ticket as the runner sees it this poll. With no repo label, `repo` and `branch` are empty and `dir` is a folder with no repo. */
 export type Work = { id: string; key: string; title: string; url: string; description: string; repo: string; branch: string; dir: string; models: { lead: string; review: string } };
 /**
- * `quiet` holds, per ticket, the newest touch the runner read with no events, so it reads that ticket again only once something changes.
+ * `quiet` holds, per ticket, the newest touch the runner read with no events, so it reads that ticket again only once something changes,
+ * and the runner's comments from that read: the ack still needs them to see it already replied.
  * With a webhook, `webhook` is set: `handled` holds the events a pass has acted on,
  * so the backup poll can name one no webhook delivered, and `since` is when the runner started listening.
  * `reacted` holds comments the runner put its 👀 on this run, before Linear shows the reaction.
  */
 type Ctx = {
-  config: Config; linear: ReturnType<typeof linearClient>; quiet: Map<string, string>; reacted: Set<string>;
+  config: Config; linear: ReturnType<typeof linearClient>; quiet: Map<string, { mark: string; mine: Comment[] }>; reacted: Set<string>;
   webhook: boolean; since: string; handled: Set<string>;
   /** Per issue id, when its last webhook arrived: an event on it no later than that was delivered, even if a live lead meant no pass acted on it. */
   delivered: Map<string, string>;
@@ -890,11 +891,10 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
     let state: State | null, lost: string | undefined;
     try { state = readState(config, w); } catch (error) { lost = `the runner lost its state (${message(error)}), so it counts only events from now`; state = { seen: new Date().toISOString() }; }
     if (lost && !dryRun) writeState(config, w.key, state!);
-    const since = state?.seen ?? '';
-    const at = touched(issue);
-    const fresh = at > since && ctx.quiet.get(w.key) !== `${since} ${at}`;
-    const seen = fresh ? await linear.events(issue, since) : { events: [], mine: [] };
-    if (fresh && seen && !seen.events.length) ctx.quiet.set(w.key, `${since} ${at}`);
+    const since = state?.seen ?? '', at = touched(issue), mark = `${since} ${at}`;
+    const quiet = ctx.quiet.get(w.key), fresh = at > since && quiet?.mark !== mark;
+    const seen = fresh ? await linear.events(issue, since) : { events: [], mine: quiet?.mark === mark ? quiet.mine : [] };
+    if (fresh && seen && !seen.events.length) ctx.quiet.set(w.key, { mark, mine: seen.mine });
     // Who must act is read from the comments each pass: an open ask means Alex, a live lead with none means not Alex.
     // So any other assign, such as the GitHub link's when a PR links, is undone.
     const asking = (issue.asked.nodes[0]?.createdAt ?? '') > (issue.answered.nodes[0]?.createdAt ?? '');
