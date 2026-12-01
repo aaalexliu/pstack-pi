@@ -253,7 +253,8 @@ Start at: 2026-12-01 09:00
 
 The time is `YYYY-MM-DD HH:MM`, or `YYYY-MM-DD` for the start of that day, in this Mac's local time. Until then the runner starts no lead. It replies once, "Seen. Waiting to start: scheduled to start at Dec 1, 2026, 9:00 AM EST", which shows how it read the line. From that time on the ticket is an ordinary one, and the next pass starts it. No timer fires at that time: with a webhook that pass is the backup poll, so the lead starts up to 10 minutes late, and with no webhook it is the next poll.
 
-- A line the runner cannot read, such as `Start at: tomorrow 9am` or a time with a zone, holds the ticket, and the reply gives the format. So a typo never starts a ticket early. Markdown around the label or the time, as in `**Start at:** 2026-12-01`, is ignored, and a `T` may join the date and the time.
+- A line the runner cannot read, such as `Start at: tomorrow 9am` or a time with a zone, holds the ticket, and the reply gives the format. So a typo never starts a ticket early. A `T` may join the date and the time.
+- The line is one that begins with the words `Start at` and then a colon, in either case, with only punctuation before and between them. So markdown around the label or the time, as in `**Start at:** 2026-12-01` or `- _Start at:_ 2026-12-01`, cannot hide the line. A ticket that mentions `Start at:` in the middle of a line is not scheduled; one whose line begins "Start at: the README" is held until you reword it.
 - An edit to the description is an event, so the runner reads a changed line within seconds. Delete the line to start the ticket now.
 - Only a Todo ticket waits. Once its lead has started, the line means nothing.
 - A "blocked by" issue still holds the ticket after its time, and the reply names both.
