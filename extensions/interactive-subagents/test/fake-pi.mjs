@@ -1,7 +1,9 @@
 // Stands in for `pi -p` in headless subagent tests. The task file's last line picks the behavior:
-// HANG <file> writes its pid and never exits, SLOW <ms> <log> logs start and end, FAIL exits 3.
+// HANG <file> starts a grandchild, writes both pids, one per line, and never exits.
+// MEET <mine> <theirs> creates <mine>, waits until <theirs> exists, then finishes. FAIL exits 3.
 // A `START_AFTER <ms>` line before it holds the child that long first, as a loaded Mac's slow start does.
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
 const flag = (name) => { const index = args.indexOf(name); return index === -1 ? undefined : args[index + 1]; };
@@ -12,16 +14,18 @@ await new Promise((resolve) => setTimeout(resolve, Number(/^START_AFTER (\d+)$/m
 const [verb, ...rest] = task.trim().split("\n").filter((line) => line.trim() && !line.startsWith("Your FINAL")).at(-1).trim().split(" ");
 
 if (verb === "HANG") {
-  writeFileSync(rest[0], String(process.pid));
+  const grandchild = spawn("sleep", ["600"], { stdio: "ignore" });
+  // Rename, so a reader never sees half the file.
+  writeFileSync(`${rest[0]}.tmp`, `${process.pid}\n${grandchild.pid}\n`);
+  renameSync(`${rest[0]}.tmp`, rest[0]);
   setInterval(() => {}, 1000);
 } else if (verb === "FAIL") {
   process.stderr.write("child exploded\n");
   process.exit(3);
 } else {
-  if (verb === "SLOW") {
-    appendFileSync(rest[1], `start ${Date.now()}\n`);
-    await new Promise((resolve) => setTimeout(resolve, Number(rest[0])));
-    appendFileSync(rest[1], `end ${Date.now()}\n`);
+  if (verb === "MEET") {
+    writeFileSync(rest[0], "");
+    while (!existsSync(rest[1])) await new Promise((resolve) => setTimeout(resolve, 20));
   }
   const model = (flag("--model") ?? "fixture/model").replace(/:[a-z]+$/, "");
   const capture = JSON.stringify({ args, cwd: process.cwd(), denied: process.env.PI_DENY_TOOLS, autoExit: process.env.PI_SUBAGENT_AUTO_EXIT, pid: process.pid });

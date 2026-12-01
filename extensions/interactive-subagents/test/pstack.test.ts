@@ -12,6 +12,8 @@ import { spawnHeadless, waitForHeadlessExit } from "../pi-extension/subagents/he
 const SPAWNING_TOOLS = ["subagent", "subagent_interrupt", "subagent_resume", "subagents_list"];
 const CHILD_ENV = ["PI_SUBAGENT_NAME", "PI_DENY_TOOLS"] as const;
 const saved = Object.fromEntries(CHILD_ENV.map((name) => [name, process.env[name]]));
+/** Kept before any test mocks timers. */
+const realSetTimeout = globalThis.setTimeout;
 
 function fakePi() {
   const tools: string[] = [];
@@ -216,14 +218,25 @@ describe("subagent with wait: true", () => {
   let root: string;
   let shutdown = async () => {};
 
-  /** Fail the test instead of hanging when a file never appears. */
-  async function waitForFile(file: string) {
-    const deadline = Date.now() + 5000;
-    while (!existsSync(file)) {
-      assert.ok(Date.now() < deadline, `${file} never appeared`);
-      await new Promise((resolve) => setTimeout(resolve, 20));
+  /**
+   * Each wait lasts until its event, however long a loaded Mac takes to start a child. The test's `timeout` only
+   * ends a test whose event never comes, and its `signal` then stops the wait, so the file can exit. The pause uses
+   * the real clock, so it still runs while a test mocks timers.
+   */
+  const events = { timeout: 60_000 };
+  async function until(check: () => boolean, signal: AbortSignal) {
+    while (!check()) {
+      signal.throwIfAborted();
+      await new Promise((resolve) => realSetTimeout(resolve, 20));
     }
   }
+  const waitForFile = (file: string, signal: AbortSignal) => until(() => existsSync(file), signal);
+  /** The HANG child's pid file holds its own pid and its grandchild's. */
+  const pids = (file: string) => readFileSync(file, "utf8").trim().split("\n").map(Number);
+  const alive = (pid: number) => {
+    try { process.kill(pid, 0); return true; } catch { return false; }
+  };
+  const waitForExit = (pid: number, signal: AbortSignal) => until(() => !alive(pid), signal);
 
   /** A root Pi with no multiplexer whose children are the fake Pi. */
   async function setup() {
@@ -293,16 +306,22 @@ describe("subagent with wait: true", () => {
     assert.equal(explicit[explicit.indexOf("--thinking") + 1], "low");
   });
 
-  it("stops a child that runs past timeoutMs, with its whole process group", async () => {
+  it("stops a child that runs past timeoutMs, with its whole process group", events, async (t) => {
     const { call } = await setup();
     const pidFile = join(root, "pid");
-    // The child starts after 1 s, as it may on a loaded Mac.
-    const result = await call({ name: "Stuck", task: `START_AFTER 1000\nHANG ${pidFile}`, wait: true, timeoutMs: 500 });
+    // The test moves the clock, so the 500 ms pass only once the child runs, however slowly it starts.
+    // This child starts after 1 s, as it may on a loaded Mac.
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const pending = call({ name: "Stuck", task: `START_AFTER 1000\nHANG ${pidFile}`, wait: true, timeoutMs: 500 });
+    await waitForFile(pidFile, t.signal);
+    const [child, grandchild] = pids(pidFile);
+    t.mock.timers.tick(500);
+    const result = await pending;
     assert.equal(result.isError, true);
     assert.match(result.content[0].text, /timed out after 500 ms/);
-    const pid = Number(readFileSync(pidFile, "utf8"));
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.throws(() => process.kill(pid, 0), /ESRCH/);
+    assert.equal(alive(child), false, "the child outlived the call");
+    // A grandchild the group kill missed keeps this wait going until the test times out.
+    await waitForExit(grandchild, t.signal);
   });
 
   it("reports a child that exits non-zero as an error, with its stderr", async () => {
@@ -312,26 +331,29 @@ describe("subagent with wait: true", () => {
     assert.match(result.content[0].text, /child exploded/);
   });
 
-  it("throws when the parent aborts, and kills the child", async () => {
+  it("throws when the parent aborts, and kills the child", events, async (t) => {
     const { call } = await setup();
     const pidFile = join(root, "pid");
     const stop = new AbortController();
     const pending = call({ name: "Stuck", task: `HANG ${pidFile}`, wait: true }, stop.signal);
-    await waitForFile(pidFile);
+    await waitForFile(pidFile, t.signal);
     stop.abort();
     await assert.rejects(pending, /aborted/);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.throws(() => process.kill(Number(readFileSync(pidFile, "utf8")), 0), /ESRCH/);
+    const [child, grandchild] = pids(pidFile);
+    assert.equal(alive(child), false, "the child outlived the call");
+    await waitForExit(grandchild, t.signal);
   });
 
-  it("runs two wait calls side by side", async () => {
+  it("runs two wait calls side by side", events, async () => {
     const { call } = await setup();
-    const logs = [join(root, "a.log"), join(root, "b.log")];
-    // The second child starts 1 s late, as it may on a loaded Mac.
-    const results = await Promise.all(logs.map((log, i) => call({ name: `Slow ${i}`, task: `START_AFTER ${i * 1000}\nSLOW 400 ${log}`, wait: true })));
-    for (const result of results) assert.equal(result.isError, false);
-    const times = logs.map((log) => Object.fromEntries(readFileSync(log, "utf8").trim().split("\n").map((line) => line.split(" ")).map(([k, v]) => [k, Number(v)])));
-    assert.ok(times[0].start < times[1].end && times[1].start < times[0].end, JSON.stringify(times));
+    // Each child finishes only once the other has started, so two calls that run one after the other never finish.
+    // B starts 1 s late, as it may on a loaded Mac.
+    const [a, b] = [join(root, "a"), join(root, "b")];
+    const results = await Promise.all([
+      call({ name: "Meet A", task: `MEET ${a} ${b}`, wait: true }),
+      call({ name: "Meet B", task: `START_AFTER 1000\nMEET ${b} ${a}`, wait: true }),
+    ]);
+    for (const result of results) assert.equal(result.isError, false, result.content[0].text);
   });
 
   it("without wait, launches headless and delivers the result later as a new turn", async () => {
@@ -366,7 +388,7 @@ describe("subagent with wait: true", () => {
     assert.match(readFileSync(join(root, "cmux.log"), "utf8"), /workspace/);
   });
 
-  it("kills a descendant that ignores SIGTERM after the grace period, even once the direct child is gone", async () => {
+  it("kills a descendant that ignores SIGTERM after the grace period, even once the direct child is gone", events, async (t) => {
     root = mkdtempSync(join(tmpdir(), "subagent-group-"));
     const pidFile = join(root, "grandchild.pid");
     const script = join(root, "parent.mjs");
@@ -376,7 +398,7 @@ setInterval(() => {}, 1000);
 `);
     process.argv[1] = script;
     const proc = spawnHeadless([], { cwd: root, env: process.env });
-    await waitForFile(pidFile);
+    await waitForFile(pidFile, t.signal);
     const pid = Number(readFileSync(pidFile, "utf8"));
     const stop = new AbortController();
     const exit = waitForHeadlessExit(proc, stop.signal, 200);
