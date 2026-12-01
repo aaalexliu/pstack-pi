@@ -327,9 +327,10 @@ export function renderStatus(w: Pick<Work, 'key' | 'dir' | 'branch'>, sessionId:
   ].join('\n');
 }
 
-/** Why a lead cannot start now, or null. `swapIns` is the pages macOS swapped back in over the last minute. */
-export function startBlock(o: { running: number; maxLeads: number; swapIns: number; maxSwapIns: number }): string | null {
+/** Why a lead cannot start now, or null. `low` marks the first start of a Low ticket, which waits for a quiet runner. `swapIns` is the pages macOS swapped back in over the last minute. */
+export function startBlock(o: { running: number; maxLeads: number; low?: boolean; swapIns: number; maxSwapIns: number }): string | null {
   if (o.running >= o.maxLeads) return `all ${o.maxLeads} lead slots are busy`;
+  if (o.low && o.running * 2 >= o.maxLeads) return `its priority is Low, so it waits until fewer than half of the ${o.maxLeads} lead slots are busy`;
   const [now, max] = [o.swapIns, o.maxSwapIns].map((n) => n.toLocaleString('en-US'));
   if (o.swapIns > o.maxSwapIns) return `the Mac swaps ${now} pages a minute back in, over the ${max} limit`;
   return null;
@@ -939,11 +940,9 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
       }
       note(w, move.events);
       await react(ctx, move.events);
-      // vm_stat takes 10 s, so a pass reads it once, and only when a slot is free.
-      if (move.kind !== 'hold' && running.length < config.maxLeads) swapIns ??= await swapInsPerMinute();
-      const reason = move.kind === 'hold' ? move.reason : startBlock({
-        running: running.length, maxLeads: config.maxLeads, swapIns: swapIns ?? 0, maxSwapIns: config.maxSwapInsPerMinute,
-      });
+      // vm_stat takes 10 s, so a pass reads it once, and only for a ticket that nothing else holds.
+      const limits = { running: running.length, maxLeads: config.maxLeads, low: ticket.state === 'unstarted' && ticket.priority === 4, maxSwapIns: config.maxSwapInsPerMinute };
+      const reason = move.kind === 'hold' ? move.reason : startBlock({ ...limits, swapIns: 0 }) ?? startBlock({ ...limits, swapIns: swapIns ??= await swapInsPerMinute() });
       if (reason) {
         say(`Not starting ${w.key} yet: ${reason}`);
         await ack(ctx, w, ticket, move.events, reason);
