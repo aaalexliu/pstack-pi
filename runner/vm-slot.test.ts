@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, type AddressInfo, type Socket } from 'node:net';
+import { createServer, Socket, type AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -31,8 +31,9 @@ const opts = { skip: !existsSync('/usr/bin/lockf') && 'vm-slot needs the macOS l
  * A fake VM host reached through a fake `ssh`. The `ssh` on this side's PATH drops its own flags and the host name and
  * runs the remote command string with zsh and the host's PATH, as sshd does. Without -n it reads all of its stdin
  * first, as ssh sends it to the host whether or not the remote command reads it. While the file `down` exists it fails as
- * an unreachable host does. While the file `silent` exists, it runs the real ssh, with its flags, against the port on
- * 127.0.0.1 that the file names. The host's PATH has the only `tart`, so a tart call that stays on this side fails.
+ * an unreachable host does. While the file `sshd` exists, it runs the real ssh, with its flags, against the port on
+ * 127.0.0.1 that the file names (see `realHost`). The host's PATH has the only `tart`, so a tart call that stays on this
+ * side fails.
  * The host's `pmset` says it runs on battery while the file `battery` exists, and its `vm_stat` reports the swap-ins
  * in the file `swapins` (0 when missing) over its sample. Its `caffeinate` logs the command it wraps to `calls`.
  *
@@ -53,8 +54,9 @@ function setup(boot = 0) {
   const script = (file: string, body: string) => { writeFileSync(file, `#!/bin/sh\n${body}`); chmodSync(file, 0o755); };
   script(
     path.join(dir, 'bin', 'ssh'),
-    `if [ -e '${dir}/silent' ]; then
-  exec /usr/bin/ssh -F /dev/null -o HostName=127.0.0.1 -o Port="$(cat '${dir}/silent')" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$@"
+    `if [ -e '${dir}/sshd' ]; then
+  exec /usr/bin/ssh -F /dev/null -i '${dir}/key' -o IdentitiesOnly=yes -o HostName=127.0.0.1 -o Port="$(cat '${dir}/sshd')" \\
+    -o HostKeyAlias=vm-host -o UserKnownHostsFile='${dir}/known_hosts' "$@"
 fi
 in=
 while [ $# -gt 0 ]; do case $1 in -n) in=/dev/null; shift ;; -o) shift 2 ;; *) break ;; esac; done
@@ -152,6 +154,88 @@ esac
     groups.add(child.pid!);
   };
   return { dir, lines, list, calls, run, step, startOutside, tart, release: (key: string) => writeFileSync(path.join(dir, key), ''), env };
+}
+
+/**
+ * Makes the fake host of `setup` a real one: a real sshd on 127.0.0.1 runs each remote command with zsh and the host's
+ * PATH, and this side's fake ssh runs the real ssh against it through a proxy that can go silent. While silent, the
+ * proxy holds what each side sends, as a network that drops packets does, and passes it on when the host speaks again.
+ * A connection made while silent gets the SSH banner and then nothing, as alex-m5 did. `gaveUp` holds the time of each
+ * ssh that closed its connection while the host was silent.
+ */
+async function realHost(dir: string) {
+  for (const key of ['host-key', 'key']) execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(dir, key)]);
+  writeFileSync(path.join(dir, 'known_hosts'), `vm-host ${readFileSync(path.join(dir, 'host-key.pub'), 'utf8')}`);
+  const free = createServer();
+  await new Promise<void>((resolve) => free.listen(0, '127.0.0.1', resolve));
+  const port = (free.address() as AddressInfo).port;
+  await new Promise((resolve) => free.close(resolve));
+  writeFileSync(
+    path.join(dir, 'sshd_config'),
+    `ListenAddress 127.0.0.1:${port}
+HostKey ${dir}/host-key
+AuthorizedKeysFile ${dir}/key.pub
+PidFile none
+UsePAM no
+StrictModes no
+PerSourcePenalties no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+ForceCommand PATH=${dir}/remote:/usr/bin:/bin exec /bin/zsh -fc "$SSH_ORIGINAL_COMMAND"
+`,
+  );
+  const sshd = spawn('/usr/sbin/sshd', ['-D', '-e', '-f', path.join(dir, 'sshd_config')], { detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
+  groups.add(sshd.pid!);
+  let log = '';
+  sshd.stderr.on('data', (chunk) => { log += chunk; });
+  await until(() => log.includes('Server listening'));
+
+  let silent = false;
+  const gaveUp: number[] = [];
+  const sockets = new Set<Socket>();
+  /** What a side sent while the host was silent, in order, with the socket it goes to. */
+  const held: [Socket, Buffer][] = [];
+  /** Connections made while the host was silent, which never reach sshd. */
+  const mute = new Set<Socket>();
+  const proxy = createServer((client) => {
+    sockets.add(client);
+    client.on('close', () => { if (silent) gaveUp.push(Date.now()); });
+    client.on('error', () => {});
+    if (silent) {
+      mute.add(client);
+      client.on('data', () => {});
+      client.write('SSH-2.0-OpenSSH_10.0\r\n');
+      return;
+    }
+    const upstream = new Socket();
+    sockets.add(upstream);
+    upstream.connect(port, '127.0.0.1');
+    const pass = (from: Socket, to: Socket) => {
+      from.on('data', (chunk) => (silent ? held.push([to, chunk]) : to.write(chunk)));
+      from.on('close', () => to.destroy());
+      from.on('error', () => {});
+    };
+    pass(client, upstream);
+    pass(upstream, client);
+  });
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  writeFileSync(path.join(dir, 'sshd'), String((proxy.address() as AddressInfo).port));
+  return {
+    gaveUp,
+    /** Goes silent and returns the time it did. */
+    silence: () => { silent = true; return Date.now(); },
+    speak: () => {
+      silent = false;
+      for (const socket of mute) socket.destroy();
+      mute.clear();
+      for (const [to, chunk] of held.splice(0)) to.write(chunk);
+    },
+    close: () => {
+      for (const socket of sockets) socket.destroy();
+      proxy.close();
+      try { process.kill(-sshd.pid!, 'SIGKILL'); } catch {}
+    },
+  };
 }
 
 async function until(check: () => boolean) {
@@ -265,28 +349,42 @@ test('an unreachable VM host makes a run wait with one line naming it, and it st
 
 test('a VM host that accepts the connection and then goes silent makes a run wait as unreachable, checking again within 30 s', opts, async () => {
   const t = setup();
-  // A host that sends its SSH banner and then nothing, as alex-m5 did on 2026-12-01 when it came back from sleep.
-  const checks: number[] = [];
-  const sockets = new Set<Socket>();
-  const server = createServer((socket) => {
-    checks.push(Date.now());
-    sockets.add(socket);
-    socket.write('SSH-2.0-OpenSSH_10.0\r\n');
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  writeFileSync(path.join(t.dir, 'silent'), String((server.address() as AddressInfo).port));
+  const host = await realHost(t.dir);
   try {
+    // A host that sends its SSH banner and then nothing, as alex-m5 did on 2026-12-01 when it came back from sleep.
+    const start = host.silence();
     const run = t.step('ALE-1', 'true');
-    await until(() => checks.length >= 2);
-    assert.ok(checks[1] - checks[0] < 30_000, `the second check came ${checks[1] - checks[0]} ms after the first`);
+    await until(() => host.gaveUp.length > 0 && run.stderr().includes('unreachable'));
+    assert.ok(host.gaveUp[0] - start < 30_000, `the first check gave up ${host.gaveUp[0] - start} ms after the host went silent`);
     assert.match(run.stderr(), /^vm-slot: ALE-1 holds slot 1 and waits: alex-m5-agent is unreachable over ssh: .+\n$/);
     assert.equal(t.calls(), '', 'tart ran while the host was silent');
-    rmSync(path.join(t.dir, 'silent'));
+    host.speak();
     assert.equal((await run.done).code, 0);
     assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-1 end']);
+    await until(() => t.list().length === 1);
   } finally {
-    for (const socket of sockets) socket.destroy();
-    server.close();
+    host.close();
+  }
+});
+
+test('a VM host that goes silent while a VM boots: a boot check gives up within 30 s, and the VM lives through 20 s of it', opts, async () => {
+  const t = setup(3);
+  const host = await realHost(t.dir);
+  try {
+    const run = t.step('ALE-1', 'true');
+    await until(() => /^tart run /m.test(t.calls()));
+    const start = host.silence();
+    await until(() => host.gaveUp.length > 0 || Date.now() - start > 30_000);
+    assert.ok(host.gaveUp.length > 0, 'no tart call gave up in 30 s of silence');
+    await until(() => Date.now() - start > 20_000);
+    host.speak();
+    const result = await run.done;
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-1 end']);
+    assert.equal(t.calls().match(/^tart run /gm)?.length, 1, 'the VM booted again');
+    await until(() => t.list().length === 1);
+  } finally {
+    host.close();
   }
 });
 
