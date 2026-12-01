@@ -3,8 +3,9 @@
 // Runs one review round of the lead prompt's merge gate. It reads the PR head and base (and, for a rebase, the merge base
 // it sits on; for a later round, the head the last record reviewed), takes asked_by from $PI_SESSION_ID, gives the reviewer a new session id, runs it with `pi -p` and prompts/review.md,
 // and waits. The reviewer runs in its own process session with its output in a log file, so a caller killed by a bash
-// timeout leaves it running. A file per PR head in the temp folder names that reviewer: a later call for the same head
-// waits on it, or reads its record if it already posted, and starts a new reviewer only when it ended with no record.
+// timeout leaves it running. A file per PR head and round in the temp folder names that reviewer: a later call for the
+// same head and round waits on it, or reads its record if it already posted, and starts a new reviewer only when it
+// ended with no record. A higher round on the same head starts its own reviewer.
 // Then it finds that session's record on the PR, checks the record names the same head, session, round and
 // asker, and prints it. Exit 0 on `verdict: clean`, 2 on `must-fix`, 1 when the record is missing or wrong, 64 on bad use.
 // The ticket's key, title, description and review model come from the .runner/work.json the runner writes, found as
@@ -101,7 +102,7 @@ const siblings = subIssues.filter((s) => !goals.includes(s) && s.state.type !== 
 const section = (s: SubIssue) => [`${s.identifier} (${s.state.name}): ${s.title} (${s.url})`, '', s.description ?? ''];
 
 type Round = { sessionId: string; pid: number; started: string; name: string; round: string; trigger: string; askedBy: string; log: string };
-const roundFile = path.join(os.tmpdir(), 'job-runner-reviews', `${repo.replace('/', '-')}-${head.number}-${head.headRefOid}.json`);
+const roundFile = path.join(os.tmpdir(), 'job-runner-reviews', `${repo.replace('/', '-')}-${head.number}-${head.headRefOid}-r${round}.json`);
 const recordOf = (sessionId: string) => records().filter((body) => fields(body).session_id === sessionId).at(-1);
 // Pi renames its process, so ps shows no session id; a process with the reviewer's pid and start time is the reviewer,
 // not a later process that reused its pid.
