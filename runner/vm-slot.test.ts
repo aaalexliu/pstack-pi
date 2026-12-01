@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type AddressInfo, type Socket } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -30,7 +31,8 @@ const opts = { skip: !existsSync('/usr/bin/lockf') && 'vm-slot needs the macOS l
  * A fake VM host reached through a fake `ssh`. The `ssh` on this side's PATH drops its own flags and the host name and
  * runs the remote command string with zsh and the host's PATH, as sshd does. Without -n it reads all of its stdin
  * first, as ssh sends it to the host whether or not the remote command reads it. While the file `down` exists it fails as
- * an unreachable host does. The host's PATH has the only `tart`, so a tart call that stays on this side fails.
+ * an unreachable host does. While the file `silent` exists, it runs the real ssh, with its flags, against the port on
+ * 127.0.0.1 that the file names. The host's PATH has the only `tart`, so a tart call that stays on this side fails.
  * The host's `pmset` says it runs on battery while the file `battery` exists, and its `vm_stat` reports the swap-ins
  * in the file `swapins` (0 when missing) over its sample. Its `caffeinate` logs the command it wraps to `calls`.
  *
@@ -51,7 +53,10 @@ function setup(boot = 0) {
   const script = (file: string, body: string) => { writeFileSync(file, `#!/bin/sh\n${body}`); chmodSync(file, 0o755); };
   script(
     path.join(dir, 'bin', 'ssh'),
-    `in=
+    `if [ -e '${dir}/silent' ]; then
+  exec /usr/bin/ssh -F /dev/null -o HostName=127.0.0.1 -o Port="$(cat '${dir}/silent')" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$@"
+fi
+in=
 while [ $# -gt 0 ]; do case $1 in -n) in=/dev/null; shift ;; -o) shift 2 ;; *) break ;; esac; done
 # Without -n, ssh reads all of its stdin and sends it to the host, whether or not the remote command reads it.
 [ -n "$in" ] || { in=$(mktemp '${dir}/stdin.XXXXXX'); cat > "$in"; }
@@ -256,6 +261,33 @@ test('an unreachable VM host makes a run wait with one line naming it, and it st
   rmSync(path.join(t.dir, 'down'));
   assert.equal((await run.done).code, 0);
   assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-1 end']);
+});
+
+test('a VM host that accepts the connection and then goes silent makes a run wait as unreachable, checking again within 30 s', opts, async () => {
+  const t = setup();
+  // A host that sends its SSH banner and then nothing, as alex-m5 did on 2026-12-01 when it came back from sleep.
+  const checks: number[] = [];
+  const sockets = new Set<Socket>();
+  const server = createServer((socket) => {
+    checks.push(Date.now());
+    sockets.add(socket);
+    socket.write('SSH-2.0-OpenSSH_10.0\r\n');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  writeFileSync(path.join(t.dir, 'silent'), String((server.address() as AddressInfo).port));
+  try {
+    const run = t.step('ALE-1', 'true');
+    await until(() => checks.length >= 2);
+    assert.ok(checks[1] - checks[0] < 30_000, `the second check came ${checks[1] - checks[0]} ms after the first`);
+    assert.match(run.stderr(), /^vm-slot: ALE-1 holds slot 1 and waits: alex-m5-agent is unreachable over ssh: .+\n$/);
+    assert.equal(t.calls(), '', 'tart ran while the host was silent');
+    rmSync(path.join(t.dir, 'silent'));
+    assert.equal((await run.done).code, 0);
+    assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-1 end']);
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    server.close();
+  }
 });
 
 test('a VM host on battery or swapping makes a run wait, saying each reason once', opts, async () => {
