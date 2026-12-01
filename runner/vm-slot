@@ -90,7 +90,6 @@ set -m
 ) < /dev/null > /dev/null 2>&1 &
 set +m
 
-others() { tart list --source local | awk -v vm="$vm" 'NR > 1 && $NF == "running" && $2 != vm { print $2 }' | paste -sd ' ' -; }
 said=
 cloned=
 while :; do
@@ -104,7 +103,9 @@ while :; do
     fi
     cloned=1
   fi
-  running=$(others)
+  # A list that failed, as on a host gone silent, says nothing of which VMs run, so check the host again.
+  list=$(tart list --source local) || continue
+  running=$(echo "$list" | awk -v vm="$vm" 'NR > 1 && $NF == "running" && $2 != vm { print $2 }' | paste -sd ' ' -)
   if [ "$(echo "$running" | wc -w)" -ge 2 ]; then
     [ -n "$said" ] || echo "vm-slot: $key holds slot $slot and waits for one of the two running VMs to stop: $running" >&2
     said=1
