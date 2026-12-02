@@ -92,7 +92,7 @@ test('old session entries recover the cited path for copying after resume', asyn
   assert.equal(published.items[0].path, join(session.cwd, 'a.png'));
 });
 
-test('old citations with the same caption and filename keep their distinct source paths', async (t) => {
+test('old citations with the same caption and filename do not guess a source path', async (t) => {
   const session = await setup(t, undefined, async () => { throw Error('not in cmux'); });
   for (const dir of ['one', 'two']) {
     await mkdir(join(session.cwd, dir));
@@ -103,7 +103,7 @@ test('old citations with the same caption and filename keep their distinct sourc
   for (const item of entries[1].data.items) delete item.path;
   await session.tree(entries);
   const published = (/** @type {any} */ (await (await session.feed()).response.json())).turns[0];
-  assert.deepEqual(published.items.map((/** @type {any} */ item) => item.path), ['one', 'two'].map((dir) => join(session.cwd, dir, 'a.png')));
+  assert.deepEqual(published.items.map((/** @type {any} */ item) => item.path), [undefined, undefined]);
 });
 
 test('a new reply caps the published text at 20,000 characters', async (t) => {

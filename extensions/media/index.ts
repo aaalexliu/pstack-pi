@@ -53,9 +53,8 @@ export default function media(pi: ExtensionAPI, rootDirectory = join(getAgentDir
       return {
         ...turn,
         items: turn.items.map((item) => {
-          const index = sources.findIndex((source) => source.caption === item.caption && source.path.endsWith(`/${item.name}`));
-          const source = index < 0 ? undefined : sources.splice(index, 1)[0];
-          return { ...item, path: item.path ?? source?.path };
+          const matches = sources.filter((source) => source.caption === item.caption && source.path.endsWith(`/${item.name}`));
+          return { ...item, path: item.path ?? (matches.length === 1 ? matches[0].path : undefined) };
         }),
         reply: replyText(branch, turn.replyId),
       };
