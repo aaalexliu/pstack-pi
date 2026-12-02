@@ -67,6 +67,10 @@ const el = (tag, cls, text) => {
   return node;
 };
 const src = (item) => item.url;
+const labels = (item) => {
+  const title = item.caption.trim() || item.name;
+  return title === item.name ? [title] : [title, item.name];
+};
 
 async function copyPath(button, path) {
   const label = button.textContent;
@@ -94,7 +98,7 @@ function lightbox(images, position) {
   const close = () => { box.remove(); removeEventListener('keydown', key, true); };
   const draw = () => {
     const item = images[position];
-    const label = el('span', '', `${item.caption} · ${item.name} · ${position + 1}/${images.length} · click for ${fit ? '100%' : 'fit'} · ← → · Esc`);
+    const label = el('span', '', `${labels(item).join(' · ')} · ${position + 1}/${images.length} · click for ${fit ? '100%' : 'fit'} · ← → · Esc`);
     const button = el('button', '', 'Close');
     button.onclick = close;
     const image = el('img', fit ? 'fit' : '');
@@ -148,7 +152,9 @@ function figure(item, images) {
     frame.append(pdf);
   }
   const caption = el('figcaption');
-  caption.append(el('b', '', item.caption), el('span', '', item.name));
+  const [title, name] = labels(item);
+  caption.append(el('b', '', title));
+  if (name) caption.append(el('span', '', name));
   if (item.path) caption.append(copyButton(item));
   if (item.kind === 'pdf') {
     const link = el('a', '', 'Open PDF');
