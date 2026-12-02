@@ -8,6 +8,8 @@
 // ended with no record. A higher round on the same head starts its own reviewer.
 // Then it finds that session's record on the PR, checks the record names the same head, session, round and
 // asker, and prints it. Exit 0 on `verdict: clean`, 2 on `must-fix`, 1 when the record is missing or wrong, 64 on bad use.
+// Before any reviewer starts, the PR body must say, once and outside code fences, `Repro: <sha>`, naming a commit of the PR before its last, or
+// `Repro: none`; it exits 1 otherwise, so a bug fix's missing red commit costs no round.
 // The ticket's key, title, description and review model come from the .runner/work.json the runner writes, found as
 // `ticket.ts` finds it, so it works in a sub-lead's worktree too. When a `Fixes` line in the PR body names a sub-issue
 // of the ticket, that sub-issue is the reviewer's goal, and the ticket and its other sub-issues are context only.
@@ -76,8 +78,30 @@ function records() {
   return reviews.map((r) => r.body).filter((body) => body.startsWith('runner-review v1'));
 }
 
-const head = JSON.parse(run('gh', ['pr', 'view', pr, '--json', 'url,number,headRefOid,baseRefOid,body'])) as { url: string; number: number; headRefOid: string; baseRefOid: string; body: string };
+const head = JSON.parse(run('gh', ['pr', 'view', pr, '--json', 'url,number,headRefOid,baseRefOid,body,commits'])) as { url: string; number: number; headRefOid: string; baseRefOid: string; body: string; commits: { oid: string }[] };
 const repo = head.url.match(/github\.com\/([^/]+\/[^/]+)\/pull\//)?.[1] ?? fail(`not a GitHub PR url: ${head.url}`);
+
+/** The body without its Markdown code fences, whose `Repro:` lines are examples, not the PR's own. */
+function unfenced(body: string) {
+  const out: string[] = [];
+  let close: RegExp | undefined;
+  for (const line of body.split('\n')) {
+    const open = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+    if (close) close = close.test(line) ? undefined : close;
+    else if (open) close = new RegExp(`^ {0,3}\\${open[0]}{${open.length},}\\s*$`);
+    else out.push(line);
+  }
+  return out.join('\n');
+}
+// A PR that fixes a bug names the commit with that bug's failing repro, which the fix must follow; any other PR says none.
+const declared = new Set([...unfenced(head.body).matchAll(/^Repro: +`?(none|[0-9a-f]{7,40})\b/gim)].map((m) => m[1].toLowerCase()));
+if (declared.size > 1) fail(`the PR body has more than one \`Repro:\` line (${[...declared].join(', ')}); keep the one that names this PR's repro commit, or \`Repro: none\`.`);
+const reproLine = [...declared][0]
+  ?? fail('the PR body has no `Repro:` line. A PR that fixes a bug says `Repro: <sha>`, the commit with that bug\'s failing repro, before the fix; any other PR says `Repro: none`. A fix for a review finding needs no repro commit of its own.');
+const reproAt = head.commits.findIndex((c) => c.oid.startsWith(reproLine));
+if (reproLine !== 'none' && reproAt < 0) fail(`Repro: ${reproLine} is not a commit of ${head.url}. A rewrite or rebase gives the repro commit a new sha; name it as it is now.`);
+if (reproLine !== 'none' && reproAt === head.commits.length - 1) fail(`Repro: ${reproLine} is the last commit of ${head.url}, so no fix follows it. Commit the failing repro first, then the fix.`);
+const repro = reproLine === 'none' ? 'Repro: none.' : `Repro commit: ${head.commits[reproAt].oid}.`;
 const fullTrigger = trigger === 'rebase'
   ? `rebase onto ${run('gh', ['api', `repos/${repo}/compare/${head.baseRefOid}...${head.headRefOid}`, '--jq', '.merge_base_commit.sha']).trim()}`
   : trigger;
@@ -117,7 +141,7 @@ const sessionId = joined?.sessionId ?? randomUUID();
 const name = `review ${work.key} PR ${head.number} round ${round}`;
 // The reviewer reads the diff file by file against the base, and a later round starts from the last head reviewed.
 const lastHead = round > 1 ? records().map((body) => fields(body).head).filter(Boolean).at(-1) : undefined;
-const facts = `round ${round}, trigger ${fullTrigger}. Head commit: ${head.headRefOid}. asked_by: ${askedBy}. Base commit: ${head.baseRefOid}.${lastHead ? ` Last reviewed head: ${lastHead}.` : ''}`;
+const facts = `round ${round}, trigger ${fullTrigger}. Head commit: ${head.headRefOid}. asked_by: ${askedBy}. Base commit: ${head.baseRefOid}.${lastHead ? ` Last reviewed head: ${lastHead}.` : ''} ${repro}`;
 const task = (goals.length ? [
   `Review PR ${head.url} for ${goals.map((s) => s.identifier).join(' and ')}, part of ${work.key}, ${facts} Goal: ${goals.map((s) => `${s.title} (${s.url})`).join('; ')}. Follow ${REVIEW_PROMPT}.`,
   '',
