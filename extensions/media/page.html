@@ -27,6 +27,7 @@
   figure img { cursor:zoom-in; }
   figcaption { display:flex; justify-content:space-between; gap:8px; padding:5px 8px; color:var(--muted); font-size:12px; border-top:1px solid var(--line); }
   figcaption b { color:var(--text); font-weight:500; }
+  figcaption .copy-path { margin:-2px 0; padding:0; border:0; background:none; color:var(--accent); white-space:nowrap; }
   a { color:var(--accent); }
   .grid { display:grid; gap:8px; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); }
   .stack { display:grid; gap:8px; }
@@ -66,6 +67,25 @@ const el = (tag, cls, text) => {
   return node;
 };
 const src = (item) => item.url;
+
+async function copyPath(button, path) {
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(path);
+    else {
+      const input = el('textarea');
+      input.value = path;
+      input.style.position = 'fixed';
+      input.style.opacity = '0';
+      document.body.append(input);
+      input.select();
+      const copied = document.execCommand('copy');
+      input.remove();
+      if (!copied) throw Error('Copy failed');
+    }
+    button.textContent = 'Copied!';
+  } catch { button.textContent = 'Copy failed'; }
+  setTimeout(() => { button.textContent = 'Copy path'; }, 2000);
+}
 
 function lightbox(images, position) {
   let fit = true;
@@ -121,6 +141,12 @@ function figure(item, images) {
   }
   const caption = el('figcaption');
   caption.append(el('b', '', item.caption), el('span', '', item.name));
+  if (item.path) {
+    const copy = el('button', 'copy-path', 'Copy path');
+    copy.title = item.path;
+    copy.onclick = () => copyPath(copy, item.path);
+    caption.append(copy);
+  }
   if (item.kind === 'pdf') {
     const link = el('a', '', 'Open PDF');
     link.href = src(item);
