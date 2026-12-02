@@ -52,7 +52,11 @@ export default function media(pi: ExtensionAPI, rootDirectory = join(getAgentDir
       const sources = citations(text, cwd);
       return {
         ...turn,
-        items: turn.items.map((item) => ({ ...item, path: item.path ?? sources.find((source) => source.caption === item.caption && source.path.endsWith(`/${item.name}`))?.path })),
+        items: turn.items.map((item) => {
+          const index = sources.findIndex((source) => source.caption === item.caption && source.path.endsWith(`/${item.name}`));
+          const source = index < 0 ? undefined : sources.splice(index, 1)[0];
+          return { ...item, path: item.path ?? source?.path };
+        }),
         reply: replyText(branch, turn.replyId),
       };
     }) as Feed;

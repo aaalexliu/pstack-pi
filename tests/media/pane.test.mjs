@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -90,6 +90,20 @@ test('old session entries recover the cited path for copying after resume', asyn
   await session.tree(entries);
   const published = (/** @type {any} */ (await (await session.feed()).response.json())).turns[0];
   assert.equal(published.items[0].path, join(session.cwd, 'a.png'));
+});
+
+test('old citations with the same caption and filename keep their distinct source paths', async (t) => {
+  const session = await setup(t, undefined, async () => { throw Error('not in cmux'); });
+  for (const dir of ['one', 'two']) {
+    await mkdir(join(session.cwd, dir));
+    await writeFile(join(session.cwd, dir, 'a.png'), png);
+  }
+  await session.add('old', '![same](./one/a.png) ![same](./two/a.png)');
+  const entries = session.entries();
+  for (const item of entries[1].data.items) delete item.path;
+  await session.tree(entries);
+  const published = (/** @type {any} */ (await (await session.feed()).response.json())).turns[0];
+  assert.deepEqual(published.items.map((/** @type {any} */ item) => item.path), ['one', 'two'].map((dir) => join(session.cwd, dir, 'a.png')));
 });
 
 test('a new reply caps the published text at 20,000 characters', async (t) => {

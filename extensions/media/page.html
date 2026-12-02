@@ -69,6 +69,7 @@ const el = (tag, cls, text) => {
 const src = (item) => item.url;
 
 async function copyPath(button, path) {
+  const label = button.textContent;
   try {
     if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(path);
     else {
@@ -84,7 +85,7 @@ async function copyPath(button, path) {
     }
     button.textContent = 'Copied!';
   } catch { button.textContent = 'Copy failed'; }
-  setTimeout(() => { button.textContent = 'Copy path'; }, 2000);
+  setTimeout(() => { button.textContent = label; }, 2000);
 }
 
 function lightbox(images, position) {
@@ -116,6 +117,13 @@ function lightbox(images, position) {
   draw();
 }
 
+function copyButton(item, label = 'Copy path') {
+  const button = el('button', 'copy-path', label);
+  button.title = item.path;
+  button.onclick = () => copyPath(button, item.path);
+  return button;
+}
+
 function figure(item, images) {
   const frame = el('figure');
   if (item.kind === 'image') {
@@ -141,12 +149,7 @@ function figure(item, images) {
   }
   const caption = el('figcaption');
   caption.append(el('b', '', item.caption), el('span', '', item.name));
-  if (item.path) {
-    const copy = el('button', 'copy-path', 'Copy path');
-    copy.title = item.path;
-    copy.onclick = () => copyPath(copy, item.path);
-    caption.append(copy);
-  }
+  if (item.path) caption.append(copyButton(item));
   if (item.kind === 'pdf') {
     const link = el('a', '', 'Open PDF');
     link.href = src(item);
@@ -187,6 +190,8 @@ function compare([before, after], images) {
     const frame = el('figure');
     const caption = el('figcaption');
     caption.append(el('b', '', mode === 'flip' ? 'Click to flip' : 'Drag to compare'), el('span', '', `${before.name} / ${after.name}`));
+    if (before.path) caption.append(copyButton(before, 'Copy before path'));
+    if (after.path) caption.append(copyButton(after, 'Copy after path'));
     frame.append(swipe, caption);
     body.replaceChildren(frame);
   };
