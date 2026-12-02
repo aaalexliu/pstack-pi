@@ -10,7 +10,8 @@ const HEAD = 'a'.repeat(40);
 const BASE_TIP = 'b'.repeat(40);
 const MERGE_BASE = 'c'.repeat(40);
 const LEAD = '11111111-2222-3333-4444-555555555555';
-const PR = { url: 'https://github.com/owner/repo/pull/7', number: 7, headRefOid: HEAD, baseRefOid: BASE_TIP, body: 'Makes the thing.' };
+const REPRO = '7'.repeat(40);
+const PR = { url: 'https://github.com/owner/repo/pull/7', number: 7, headRefOid: HEAD, baseRefOid: BASE_TIP, body: 'Makes the thing.\n\nRepro: none', commits: [{ oid: REPRO }, { oid: HEAD }] };
 const SUB_ISSUES = [
   { identifier: 'ALE-10', title: 'Make the first half', url: 'https://linear.app/x/issue/ALE-10', description: 'Goal: the first half.', state: { name: 'In Progress', type: 'started' } },
   { identifier: 'ALE-11', title: 'Make the second half', url: 'https://linear.app/x/issue/ALE-11', description: 'Goal: the second half.', state: { name: 'Todo', type: 'unstarted' } },
@@ -171,7 +172,7 @@ test('the record names the PR head the command read, the new session and the ask
   assert.equal(field(record, 'session_id'), sessionId);
   assert.deepEqual(args.slice(0, -1), ['-p', '--session-id', sessionId, '--name', 'review ALE-9 PR 7 round 1', '--model', 'review/model',
     '--append-system-prompt', path.join(import.meta.dirname, 'prompts', 'review.md')]);
-  assert.match(args.at(-1)!, /^Review PR https:\/\/github.com\/owner\/repo\/pull\/7 for ALE-9, round 1, trigger first\. Head commit: a{40}\. asked_by: 11111111-2222-3333-4444-555555555555\. Base commit: b{40}\. Goal: Make the thing \(https:\/\/linear.app\/x\/issue\/ALE-9\)\. Follow \S+\/prompts\/review.md\.\n\nThe ticket:\n\nThe ticket body\.$/);
+  assert.match(args.at(-1)!, /^Review PR https:\/\/github.com\/owner\/repo\/pull\/7 for ALE-9, round 1, trigger first\. Head commit: a{40}\. asked_by: 11111111-2222-3333-4444-555555555555\. Base commit: b{40}\. Repro: none\. Goal: Make the thing \(https:\/\/linear.app\/x\/issue\/ALE-9\)\. Follow \S+\/prompts\/review.md\.\n\nThe ticket:\n\nThe ticket body\.$/);
   assert.equal(r.out.trim(), record);
 });
 
@@ -183,15 +184,15 @@ test("the reviewer's shell finds a bare vm-slot and screen-lock as the runner's 
 });
 
 test('a PR that fixes a sub-issue gets it as the goal, with the ticket and its open sibling sub-issues as context only', () => {
-  const t = setup('clean', { body: 'Makes the first half.\n\nFixes [ALE-10](https://linear.app/x/issue/ALE-10)\nPart of [ALE-9](https://linear.app/x/issue/ALE-9)\n' });
+  const t = setup('clean', { body: 'Makes the first half.\n\nRepro: none\n\nFixes [ALE-10](https://linear.app/x/issue/ALE-10)\nPart of [ALE-9](https://linear.app/x/issue/ALE-9)\n' });
   const r = t.review([PR.url, '--round', '1', '--trigger', 'first']);
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(t.linearReads().map((read) => read.variables), [{ id: 'ale-9-id' }]);
-  assert.match(t.pi().at(-1)!, /^Review PR https:\/\/github.com\/owner\/repo\/pull\/7 for ALE-10, part of ALE-9, round 1, trigger first\. Head commit: a{40}\. asked_by: 11111111-2222-3333-4444-555555555555\. Base commit: b{40}\. Goal: Make the first half \(https:\/\/linear.app\/x\/issue\/ALE-10\)\. Follow \S+\/prompts\/review.md\.\n\nThe goal, the sub-issue this PR fixes:\n\nALE-10 \(In Progress\): Make the first half \(https:\/\/linear.app\/x\/issue\/ALE-10\)\n\nGoal: the first half\.\n\nThe parent ticket, context only: ALE-9: Make the thing \(https:\/\/linear.app\/x\/issue\/ALE-9\)\n\nThe ticket body\.\n\nALE-9's other sub-issues, whose work belongs to other PRs:\n\nALE-11 \(Todo\): Make the second half \(https:\/\/linear.app\/x\/issue\/ALE-11\)\n\nGoal: the second half\.$/);
+  assert.match(t.pi().at(-1)!, /^Review PR https:\/\/github.com\/owner\/repo\/pull\/7 for ALE-10, part of ALE-9, round 1, trigger first\. Head commit: a{40}\. asked_by: 11111111-2222-3333-4444-555555555555\. Base commit: b{40}\. Repro: none\. Goal: Make the first half \(https:\/\/linear.app\/x\/issue\/ALE-10\)\. Follow \S+\/prompts\/review.md\.\n\nThe goal, the sub-issue this PR fixes:\n\nALE-10 \(In Progress\): Make the first half \(https:\/\/linear.app\/x\/issue\/ALE-10\)\n\nGoal: the first half\.\n\nThe parent ticket, context only: ALE-9: Make the thing \(https:\/\/linear.app\/x\/issue\/ALE-9\)\n\nThe ticket body\.\n\nALE-9's other sub-issues, whose work belongs to other PRs:\n\nALE-11 \(Todo\): Make the second half \(https:\/\/linear.app\/x\/issue\/ALE-11\)\n\nGoal: the second half\.$/);
 });
 
 test('a PR that fixes only the ticket, or no sub-issue of it, is judged against the ticket', () => {
-  for (const [body, note, reads] of [['Makes the thing.', '', 0], ['Fixes ALE-9', '', 0], ['fixes ALE-99\nPart of ALE-9', 'review: ALE-99 is not a sub-issue of ALE-9; the goal is the ticket\n', 1]] as const) {
+  for (const [body, note, reads] of [['Makes the thing.\nRepro: none', '', 0], ['Fixes ALE-9\nRepro: none', '', 0], ['fixes ALE-99\nPart of ALE-9\nRepro: none', 'review: ALE-99 is not a sub-issue of ALE-9; the goal is the ticket\n', 1]] as const) {
     const t = setup('clean', { body });
     const r = t.review(['7', '--round', '1', '--trigger', 'first']);
     assert.equal(r.code, 0, r.err);
@@ -202,11 +203,34 @@ test('a PR that fixes only the ticket, or no sub-issue of it, is judged against 
 });
 
 test('a sub-issue PR whose sub-issues Linear cannot list fails before any reviewer starts', () => {
-  const t = setup('clean', { body: 'Fixes ALE-10', linear: 'down' });
+  const t = setup('clean', { body: 'Fixes ALE-10\nRepro: none', linear: 'down' });
   const r = t.review(['7', '--round', '1', '--trigger', 'first']);
   assert.equal(r.code, 1);
   assert.match(r.err, /^review: could not read ALE-9's sub-issues from Linear: Linear 500/);
   assert.deepEqual(t.records(), []);
+});
+
+test('a PR body with no Repro line, or one naming a commit outside the PR or its last commit, is refused before any reviewer starts', () => {
+  for (const [body, said] of [
+    ['Fixes the parser.', /^review: the PR body has no `Repro:` line\. A PR that fixes a bug says `Repro: <sha>`/],
+    ['Repro: 1234567', /^review: Repro: 1234567 is not a commit of https:\/\/github.com\/owner\/repo\/pull\/7\. A rewrite or rebase/],
+    [`Repro: ${HEAD.slice(0, 7)}`, /^review: Repro: aaaaaaa is the last commit of https:\/\/github.com\/owner\/repo\/pull\/7, so no fix follows it\./],
+  ] as const) {
+    const t = setup('clean', { body });
+    const r = t.review(['7', '--round', '1', '--trigger', 'first']);
+    assert.equal(r.code, 1, body);
+    assert.match(r.err, said, body);
+    assert.deepEqual(t.starts(), [], body);
+  }
+});
+
+test('a PR body naming an earlier commit of the PR as its Repro, short or full, gives the reviewer that full sha', () => {
+  for (const body of [`Fixes the parser.\n\nRepro: ${REPRO.slice(0, 7)}`, `repro: \`${REPRO}\``]) {
+    const t = setup('clean', { body });
+    const r = t.review(['7', '--round', '1', '--trigger', 'first']);
+    assert.equal(r.code, 0, r.err);
+    assert.match(t.pi().at(-1)!, new RegExp(`Base commit: b{40}\\. Repro commit: ${REPRO}\\. Goal:`), body);
+  }
 });
 
 test("a sub-lead's worktree, the lead's path plus -<sub-issue key>, finds the lead's ticket; an unrelated folder does not", () => {
@@ -232,7 +256,7 @@ test('a later round names the head the last runner-review record reviewed, so th
   const t = setup('clean', { reviews: [old('e'.repeat(40)), 'Looks good to me.', old('f'.repeat(40))] });
   const r = t.review(['7', '--round', '2', '--trigger', 'fix']);
   assert.equal(r.code, 0, r.err);
-  assert.match(t.pi().at(-1)!, /^Review PR \S+ for ALE-9, round 2, trigger fix\. Head commit: a{40}\. asked_by: \S+\. Base commit: b{40}\. Last reviewed head: f{40}\. Goal:/);
+  assert.match(t.pi().at(-1)!, /^Review PR \S+ for ALE-9, round 2, trigger fix\. Head commit: a{40}\. asked_by: \S+\. Base commit: b{40}\. Last reviewed head: f{40}\. Repro: none\. Goal:/);
 });
 
 test('a must-fix verdict exits 2 and still prints the record', () => {
