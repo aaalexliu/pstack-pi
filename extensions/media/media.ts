@@ -24,7 +24,7 @@ export const mediaFormats = {
 } as const;
 
 type Extension = keyof typeof mediaFormats;
-export type MediaItem = { kind: 'image' | 'video' | 'pdf'; mime: string; caption: string; name: string; object: string; bytes: number };
+export type MediaItem = { kind: 'image' | 'video' | 'pdf'; mime: string; caption: string; name: string; path?: string; object: string; bytes: number };
 export type MediaTurn = { replyId: string; at: string } & ({ items: [MediaItem, ...MediaItem[]]; skipped?: string[] } | { items: []; skipped: [string, ...string[]] });
 type Citation = { path: string; caption: string };
 
@@ -112,7 +112,7 @@ export function decodeMediaTurn(data: unknown): MediaTurn | undefined {
   if (turn.skipped !== undefined && (!Array.isArray(turn.skipped) || !turn.skipped.every((name) => typeof name === 'string'))) return undefined;
   if (!turn.items.length && !turn.skipped?.length) return undefined;
   for (const item of turn.items) {
-    if (!item || typeof item !== 'object' || typeof item.name !== 'string' || typeof item.caption !== 'string' || typeof item.object !== 'string' || !Number.isSafeInteger(item.bytes) || item.bytes < 0) return undefined;
+    if (!item || typeof item !== 'object' || typeof item.name !== 'string' || typeof item.caption !== 'string' || (item.path !== undefined && (typeof item.path !== 'string' || !item.path.startsWith('/'))) || typeof item.object !== 'string' || !Number.isSafeInteger(item.bytes) || item.bytes < 0) return undefined;
     const ext = extname(item.object).toLowerCase() as Extension;
     const format = mediaFormats[ext];
     if (!format || !new RegExp(`^[a-f0-9]{64}\\${ext}$`, 'u').test(item.object) || item.kind !== format.kind || item.mime !== format.mime) return undefined;
@@ -165,7 +165,7 @@ export async function collectMediaTurn(replyId: string, text: string, cwd: strin
     const ext = extname(citation.path).toLowerCase() as Extension;
     const result = await snapshot(citation.path, root, limit).catch(() => 'skipped' as const);
     if (result === 'skipped') skipped.push(basename(citation.path));
-    else if (result) items.push({ ...mediaFormats[ext], caption: citation.caption, name: basename(citation.path), ...result });
+    else if (result) items.push({ ...mediaFormats[ext], caption: citation.caption, name: basename(citation.path), path: citation.path, ...result });
   }
   if (!items.length && !skipped.length) return undefined;
   return { replyId, at: new Date().toISOString(), items, ...(skipped.length ? { skipped } : {}) } as MediaTurn;

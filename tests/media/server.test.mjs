@@ -13,7 +13,7 @@ test('the token page and feed expose only current files, with conditional pollin
   const bytes = Buffer.from('abcdefghij');
   const object = `${createHash('sha256').update(bytes).digest('hex')}.png`;
   await writeFile(join(root, object), bytes);
-  const item = /** @type {const} */ ({ kind: 'image', mime: 'image/png', caption: 'before', name: 'first.png', object, bytes: bytes.length });
+  const item = /** @type {const} */ ({ kind: 'image', mime: 'image/png', caption: 'before', name: 'first.png', path: '/Users/example/Movies/demo.png', object, bytes: bytes.length });
   /** @type {import('../../extensions/media/server.ts').Feed} */
   let feed = [
     { replyId: 'first', at: '2026-01-01T00:00:00.000Z', reply: 'First reply\n\nNext line', items: [item] },
@@ -32,6 +32,7 @@ test('the token page and feed expose only current files, with conditional pollin
   assert.match(html, /scrollHeight > reply\.clientHeight \+ 1/u);
   assert.match(html, /Show more/u);
   assert.match(html, /Show less/u);
+  assert.match(html, /Copy path/u);
   assert.match(html, /label\.dateTime = turn\.at/u);
   assert.match(page.headers.get('content-security-policy') ?? '', /frame-src 'self'/u);
   assert.equal(page.headers.get('x-content-type-options'), 'nosniff');
@@ -48,7 +49,7 @@ test('the token page and feed expose only current files, with conditional pollin
   assert.equal(json.turns[0].reply, 'Second reply');
   assert.equal(json.turns[1].reply, 'First reply\n\nNext line');
   assert.equal('excerpt' in json.turns[0], false);
-  assert.deepEqual(json.turns[0].items[0], { kind: 'image', mime: 'image/png', caption: 'before', name: 'first.png', bytes: 10, url: `file/${object}` });
+  assert.deepEqual(json.turns[0].items[0], { kind: 'image', mime: 'image/png', caption: 'before', name: 'first.png', path: '/Users/example/Movies/demo.png', bytes: 10, url: `file/${object}` });
   const etag = first.headers.get('etag');
   assert.ok(etag);
   assert.equal(json.revision, etag);

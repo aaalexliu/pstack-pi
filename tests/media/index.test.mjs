@@ -62,6 +62,7 @@ test('one settled reply keeps the before/after pair, video and PDF in citation o
   assert.equal(pi.turns().length, 1);
   const turn = pi.turns()[0];
   assert.equal(turn.replyId, 'reply-1');
+  assert.deepEqual(turn.items.map((/** @type {any} */ item) => item.path), ['before.png', 'after.jpg', 'clip.mp4', 'report.pdf'].map((name) => join(cwd, name)));
   assert.ok(!Number.isNaN(Date.parse(turn.at)));
   assert.deepEqual(turn.items.map((/** @type {any} */ item) => [item.kind, item.mime, item.caption, item.name]), [
     ['image', 'image/png', 'before', 'before.png'],

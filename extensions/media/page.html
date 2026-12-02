@@ -27,6 +27,7 @@
   figure img { cursor:zoom-in; }
   figcaption { display:flex; justify-content:space-between; gap:8px; padding:5px 8px; color:var(--muted); font-size:12px; border-top:1px solid var(--line); }
   figcaption b { color:var(--text); font-weight:500; }
+  figcaption .copy-path { margin:-2px 0; padding:0; border:0; background:none; color:var(--accent); white-space:nowrap; }
   a { color:var(--accent); }
   .grid { display:grid; gap:8px; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); }
   .stack { display:grid; gap:8px; }
@@ -67,6 +68,26 @@ const el = (tag, cls, text) => {
 };
 const src = (item) => item.url;
 
+async function copyPath(button, path) {
+  const label = button.textContent;
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(path);
+    else {
+      const input = el('textarea');
+      input.value = path;
+      input.style.position = 'fixed';
+      input.style.opacity = '0';
+      document.body.append(input);
+      input.select();
+      const copied = document.execCommand('copy');
+      input.remove();
+      if (!copied) throw Error('Copy failed');
+    }
+    button.textContent = 'Copied!';
+  } catch { button.textContent = 'Copy failed'; }
+  setTimeout(() => { button.textContent = label; }, 2000);
+}
+
 function lightbox(images, position) {
   let fit = true;
   const box = el('div', 'box');
@@ -96,6 +117,13 @@ function lightbox(images, position) {
   draw();
 }
 
+function copyButton(item, label = 'Copy path') {
+  const button = el('button', 'copy-path', label);
+  button.title = item.path;
+  button.onclick = () => copyPath(button, item.path);
+  return button;
+}
+
 function figure(item, images) {
   const frame = el('figure');
   if (item.kind === 'image') {
@@ -121,6 +149,7 @@ function figure(item, images) {
   }
   const caption = el('figcaption');
   caption.append(el('b', '', item.caption), el('span', '', item.name));
+  if (item.path) caption.append(copyButton(item));
   if (item.kind === 'pdf') {
     const link = el('a', '', 'Open PDF');
     link.href = src(item);
@@ -161,6 +190,8 @@ function compare([before, after], images) {
     const frame = el('figure');
     const caption = el('figcaption');
     caption.append(el('b', '', mode === 'flip' ? 'Click to flip' : 'Drag to compare'), el('span', '', `${before.name} / ${after.name}`));
+    if (before.path) caption.append(copyButton(before, 'Copy before path'));
+    if (after.path) caption.append(copyButton(after, 'Copy after path'));
     frame.append(swipe, caption);
     body.replaceChildren(frame);
   };

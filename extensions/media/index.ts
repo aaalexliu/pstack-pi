@@ -3,7 +3,7 @@ import { extname, join } from 'node:path';
 import { getAgentDir, type ExtensionAPI, type SessionEntry } from '@earendil-works/pi-coding-agent';
 import { Container, getCapabilities, hyperlink, Image, Text, TruncatedText } from '@earendil-works/pi-tui';
 import { stripControls } from '../shared/model.ts';
-import { collectMediaTurn, decodeMediaTurn, maxMediaBytes, mediaEntryType, mediaFormats, mediaTurns } from './media.ts';
+import { citations, collectMediaTurn, decodeMediaTurn, maxMediaBytes, mediaEntryType, mediaFormats, mediaTurns } from './media.ts';
 import { startMediaServer, type Feed } from './server.ts';
 
 const guideline = 'To show the user an image, video, or PDF, cite it in your final reply as a Markdown image with an absolute path, for example `![before](/tmp/before.png)`. Pi shows cited media under your reply.';
@@ -44,8 +44,21 @@ export default function media(pi: ExtensionAPI, rootDirectory = join(getAgentDir
   let pane: Pane = !process.env.CMUX_SOCKET_PATH ? { kind: 'none' }
     : /^127\.0\.0\.1:\d+$/u.test(process.env.CMUX_SOCKET_PATH) ? { kind: 'remote' } : { kind: 'local' };
   const cli = process.env.CMUX_BUNDLED_CLI_PATH || 'cmux';
-  const rebuild = (branch: SessionEntry[]) => {
-    feed = mediaTurns(branch).map((turn) => ({ ...turn, reply: replyText(branch, turn.replyId) }));
+  const rebuild = (branch: SessionEntry[], cwd: string) => {
+    feed = mediaTurns(branch).map((turn) => {
+      const reply = branch.find((entry) => entry.id === turn.replyId);
+      const text = reply?.type === 'message' && reply.message.role === 'assistant'
+        ? reply.message.content.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n') : '';
+      const sources = citations(text, cwd);
+      return {
+        ...turn,
+        items: turn.items.map((item) => {
+          const matches = sources.filter((source) => source.caption === item.caption && source.path.endsWith(`/${item.name}`));
+          return { ...item, path: item.path ?? (matches.length === 1 ? matches[0].path : undefined) };
+        }),
+        reply: replyText(branch, turn.replyId),
+      };
+    }) as Feed;
   };
   const start = async () => {
     if (!starting) starting = startMediaServer(() => feed, rootDirectory);
@@ -74,11 +87,11 @@ export default function media(pi: ExtensionAPI, rootDirectory = join(getAgentDir
     } catch { pane = { kind: 'local' }; }
   };
   pi.on('session_start', async (_event, ctx) => {
-    rebuild(ctx.sessionManager.getBranch());
+    rebuild(ctx.sessionManager.getBranch(), ctx.cwd);
     if (ctx.mode === 'tui' && feed.length) await start();
   });
   pi.on('session_tree', async (_event, ctx) => {
-    rebuild(ctx.sessionManager.getBranch());
+    rebuild(ctx.sessionManager.getBranch(), ctx.cwd);
     if (ctx.mode === 'tui' && feed.length) await start();
   });
   pi.on('session_shutdown', async () => {

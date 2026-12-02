@@ -45,7 +45,7 @@ export async function startMediaServer(feed: () => Feed, root: string): Promise<
     const turns = feed();
     if (path === `${prefix}feed.json`) {
       const published = { turns: turns.slice().reverse().map(({ replyId, at, reply, skipped, items }) => ({
-        replyId, at, reply, skipped: skipped ?? [], items: items.map(({ kind, mime, caption, name, object, bytes }) => ({ kind, mime, caption, name, bytes, url: `file/${object}` })),
+        replyId, at, reply, skipped: skipped ?? [], items: items.map(({ kind, mime, caption, name, path, object, bytes }) => ({ kind, mime, caption, name, bytes, url: `file/${object}`, ...(path ? { path } : {}) })),
       })) };
       const revision = `"${createHash('sha256').update(JSON.stringify(published)).digest('hex')}"`;
       if (req.headers['if-none-match'] === revision) { res.writeHead(304, { ETag: revision }).end(); return; }

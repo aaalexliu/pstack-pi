@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -44,9 +44,10 @@ async function setup(t, socket, exec) {
     setCapabilities(original.capabilities);
   });
   return {
-    notices,
+    notices, cwd,
     async start() { await hooks.get('session_start')?.({}, ctx); },
     seed(/** @type {any[]} */ entries) { branch = entries; },
+    entries() { return branch; },
     async tree(/** @type {any[]} */ entries) { branch = entries; await hooks.get('session_tree')?.({}, ctx); },
     async add(/** @type {string} */ id, text = './a.png') { branch.push(reply(id, text)); await hooks.get('agent_settled')?.({}, ctx); },
     async command() { await commands.get('media').handler('', ctx); },
@@ -79,6 +80,30 @@ test('resume rebuilds the feed, tree navigation replaces it, and shutdown closes
   await session.shutdown();
   assert.ok(url);
   await assert.rejects(fetch(url));
+});
+
+test('old session entries recover the cited path for copying after resume', async (t) => {
+  const session = await setup(t, undefined, async () => { throw Error('not in cmux'); });
+  await session.add('old', '![a](./a.png)');
+  const entries = session.entries();
+  delete entries[1].data.items[0].path;
+  await session.tree(entries);
+  const published = (/** @type {any} */ (await (await session.feed()).response.json())).turns[0];
+  assert.equal(published.items[0].path, join(session.cwd, 'a.png'));
+});
+
+test('old citations with the same caption and filename do not guess a source path', async (t) => {
+  const session = await setup(t, undefined, async () => { throw Error('not in cmux'); });
+  for (const dir of ['one', 'two']) {
+    await mkdir(join(session.cwd, dir));
+    await writeFile(join(session.cwd, dir, 'a.png'), png);
+  }
+  await session.add('old', '![same](./one/a.png) ![same](./two/a.png)');
+  const entries = session.entries();
+  for (const item of entries[1].data.items) delete item.path;
+  await session.tree(entries);
+  const published = (/** @type {any} */ (await (await session.feed()).response.json())).turns[0];
+  assert.deepEqual(published.items.map((/** @type {any} */ item) => item.path), [undefined, undefined]);
 });
 
 test('a new reply caps the published text at 20,000 characters', async (t) => {
