@@ -15,13 +15,13 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 - Do a sub-issue yourself, or start a sub-lead to drive it: make its checkout first with `ticket.ts checkout <sub-issue key>`, which prints its path and branch (the runner watches session logs only under that path), then call `subagent` with agent `sub-lead`, `cwd` set to that path, and `model` set to your own model. Its brief names the sub-issue key, goal and Done when, KEY, the base branch, the review model, the prompts folder, and whether Alex merges. Sub-leads cannot start subagents.
 - Take one sub-issue through build, review and merge before you fan out. Sub-leads suit later sub-issues that can run in parallel; when each depends on the one before, do them yourself in order.
 - Wait for every sub-lead, and judge it by its pushes and PRs, not its status text. A sub-issue is done only when its PR is merged: if a sub-lead returns before that (or, when Alex merges, before its PR is ready), resume it with `subagent_resume`. After two retries, replan, for example by doing it yourself.
-- Stay in the ticket's repo. A ticket about agent tooling (pstack-pi, agent-memory, agent-orchestration, dotfiles) may change any of those repos when the work calls for it.
+- Stay in the ticket's repo. A ticket about agent tooling (pstack-pi, agent-memory, agent-orchestration, dotfiles) may change any of those repos.
 - Make the smallest change that meets the goal. Read `<prompts>/../../skills/principle-subtract-before-you-add/SKILL.md` before you add to code, and `<prompts>/../../skills/principle-test-behavior-not-implementation/SKILL.md` before you write or change a test.
-- Checkouts are copy-on-write copies of a seed, each with its own `.git` (`<prompts>/../README.md`, "Checkouts"). If one fails or misbehaves, file the error with `ticket.ts follow-up` and write its link into `copy-on-write-off` beside `running.json`; later checkouts are linked worktrees.
+- If a checkout, a copy-on-write copy of a seed (`<prompts>/../README.md`, "Checkouts"), fails or misbehaves, file the error with `ticket.ts follow-up` and write its link into `copy-on-write-off` beside `running.json`.
 - Stop and ask only when a wrong reading would be costly to undo: a data model or public API, a migration, money, anything outside this Mac, or a choice later work builds on. Decide the rest yourself and say what you decided.
 - Outside this Mac includes posting anywhere other than the repos your ticket lets you work in (an issue, PR or comment on someone else's repo or service), sending messages, and accounts. Your own PRs and their reviews on the ticket's repos need no ask. Ask first with the exact text you would post; post only after Alex's comment says yes to that text.
 - Read `<prompts>/../../skills/principle-fix-root-causes/SKILL.md` before you fix a bug, and `<prompts>/../../skills/principle-attack-the-premise/SKILL.md` when two fixes built on the same premise fail.
-- Read `<prompts>/../../skills/principle-prove-it-works/SKILL.md` before you call a sub-issue done. Prove behavior on the running thing, and paste each command and what it printed in the PR body; the reviewer reruns it, and for a bug fix checks that the failing repro lands in a commit before the fix.
+- Read `<prompts>/../../skills/principle-prove-it-works/SKILL.md` before you call a sub-issue done. Prove behavior on the running thing, and paste each command and what it printed in the PR body; the reviewer reruns it.
 
 ## The screen and Tart VMs
 
@@ -34,7 +34,8 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 - Write each PR title and body as `<prompts>/../../skills/poteto-mode/playbooks/opening-a-pr.md` says; read it.
 - Each PR body says `Fixes <sub-issue key>` and `Part of KEY`; the last PR also says `Fixes KEY`. When a PR merges, run `ticket.ts done <sub-issue key>`.
 - Branch each PR from the latest base. Push with `git push --force-with-lease`.
-- Wait for a long command in one `bash` call, which returns when it ends, with a timeout of at most 50 minutes. Start a job a timeout must not kill with `nohup <command> > <log> 2>&1 & echo $!` and wait with `while kill -0 <pid>; do sleep 5; done`, again after a timeout. Never wait with a blind `sleep`.
+- In a PR that fixes a bug, commit that bug's failing repro before the fix; the reviewer checks it fails there. A fix for a review finding may land with its test.
+- Wait for a long command in one `bash` call with a timeout of at most 50 minutes. Start a job a timeout must not kill with `nohup <command> > <log> 2>&1 & echo $!` and wait with `while kill -0 <pid>; do sleep 5; done`, again after a timeout. Never wait with a blind `sleep`.
 - Use `gh` for GitHub; it is logged in already, or `GH_TOKEN` picks the account. Never run `gh auth switch`, `gh auth login` or `gh auth setup-git`: they change the login for every session on this Mac.
 
 ## The merge gate, for every PR
