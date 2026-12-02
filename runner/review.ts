@@ -11,7 +11,8 @@
 // The ticket's key, title, description and review model come from the .runner/work.json the runner writes, found as
 // `ticket.ts` finds it, so it works in a sub-lead's worktree too. When a `Fixes` line in the PR body names a sub-issue
 // of the ticket, that sub-issue is the reviewer's goal, and the ticket and its other sub-issues are context only.
-// JOB_RUNNER_PI replaces the pi binary, for tests.
+// The reviewer runs with this folder first on PATH, so a PR's proof that calls `vm-slot` or `screen-lock` by bare name
+// runs as written. JOB_RUNNER_PI replaces the pi binary, for tests.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -146,7 +147,7 @@ if (joined) {
   const out = openSync(log, 'w');
   const child = spawn(process.env.JOB_RUNNER_PI || 'pi',
     ['-p', '--session-id', sessionId, '--name', name, '--model', work.models.review, '--append-system-prompt', REVIEW_PROMPT, task],
-    { detached: true, stdio: ['ignore', out, out] });
+    { detached: true, stdio: ['ignore', out, out], env: { ...process.env, PATH: `${import.meta.dirname}:${process.env.PATH}` } });
   reviewer = { sessionId, pid: child.pid!, started: startTime(child.pid!), name, round: String(round), trigger: fullTrigger, askedBy, log };
   writeFileSync(roundFile, JSON.stringify(reviewer));
   console.error(`review: ${name}, head ${head.headRefOid}, session ${sessionId}, model ${work.models.review}, log ${log}`);
