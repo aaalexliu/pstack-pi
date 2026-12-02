@@ -217,6 +217,10 @@ test('a PR body with no Repro line outside code fences, more than one, or one na
     [`Repro: ${HEAD.slice(0, 7)}`, /^review: Repro: aaaaaaa is the last commit of https:\/\/github.com\/owner\/repo\/pull\/7, so no fix follows it\./],
     [`\`\`\`\nRepro: none    any other PR\n\`\`\`\n\nRepro: ${HEAD}`, /^review: Repro: a{40} is the last commit of /],
     ['```\nRepro: none\n```\n\nFixes the parser.', /^review: the PR body has no `Repro:` line\./],
+    ['~~~\nRepro: none\n~~~', /^review: the PR body has no `Repro:` line\./],
+    ['   ````md\nRepro: none\n```\nstill fenced\n  ````\r\n', /^review: the PR body has no `Repro:` line\./],
+    [`~~~\nRepro: none\n~~~\nRepro: ${HEAD}`, /^review: Repro: a{40} is the last commit of /],
+    ['~~~~\nRepro: none\n~~~~\nRepro: 1234567', /^review: Repro: 1234567 is not a commit of /],
     [`Repro: none\nRepro: ${REPRO}`, new RegExp(`^review: the PR body has more than one \`Repro:\` line \\(none, ${REPRO}\\)`)],
   ] as const) {
     const t = setup('clean', { body });
@@ -228,7 +232,7 @@ test('a PR body with no Repro line outside code fences, more than one, or one na
 });
 
 test('a PR body naming an earlier commit of the PR as its Repro, short or full, gives the reviewer that full sha, whatever examples it fences', () => {
-  for (const body of [`Fixes the parser.\n\nRepro: ${REPRO.slice(0, 7)}`, `repro: \`${REPRO}\``, `\`\`\`\nRepro: none    any other PR\n\`\`\`\n\nRepro: ${REPRO}`]) {
+  for (const body of [`Fixes the parser.\n\nRepro: ${REPRO.slice(0, 7)}`, `repro: \`${REPRO}\``, `\`\`\`\nRepro: none    any other PR\n\`\`\`\n\nRepro: ${REPRO}`, `  ~~~\r\nRepro: none\r\n  ~~~\r\nRepro: ${REPRO}\r\n`]) {
     const t = setup('clean', { body });
     const r = t.review(['7', '--round', '1', '--trigger', 'first']);
     assert.equal(r.code, 0, r.err);

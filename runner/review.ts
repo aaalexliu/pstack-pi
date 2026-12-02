@@ -81,9 +81,20 @@ function records() {
 const head = JSON.parse(run('gh', ['pr', 'view', pr, '--json', 'url,number,headRefOid,baseRefOid,body,commits'])) as { url: string; number: number; headRefOid: string; baseRefOid: string; body: string; commits: { oid: string }[] };
 const repo = head.url.match(/github\.com\/([^/]+\/[^/]+)\/pull\//)?.[1] ?? fail(`not a GitHub PR url: ${head.url}`);
 
+/** The body without its Markdown code fences, whose `Repro:` lines are examples, not the PR's own. */
+function unfenced(body: string) {
+  const out: string[] = [];
+  let close: RegExp | undefined;
+  for (const line of body.split('\n')) {
+    const open = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+    if (close) close = close.test(line) ? undefined : close;
+    else if (open) close = new RegExp(`^ {0,3}\\${open[0]}{${open.length},}\\s*$`);
+    else out.push(line);
+  }
+  return out.join('\n');
+}
 // A PR that fixes a bug names the commit with that bug's failing repro, which the fix must follow; any other PR says none.
-// A `Repro:` line inside a code fence is an example, not the PR's own.
-const declared = new Set([...head.body.replace(/^```[\s\S]*?^```/gm, '').matchAll(/^Repro: +`?(none|[0-9a-f]{7,40})\b/gim)].map((m) => m[1].toLowerCase()));
+const declared = new Set([...unfenced(head.body).matchAll(/^Repro: +`?(none|[0-9a-f]{7,40})\b/gim)].map((m) => m[1].toLowerCase()));
 if (declared.size > 1) fail(`the PR body has more than one \`Repro:\` line (${[...declared].join(', ')}); keep the one that names this PR's repro commit, or \`Repro: none\`.`);
 const reproLine = [...declared][0]
   ?? fail('the PR body has no `Repro:` line. A PR that fixes a bug says `Repro: <sha>`, the commit with that bug\'s failing repro, before the fix; any other PR says `Repro: none`. A fix for a review finding needs no repro commit of its own.');
