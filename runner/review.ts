@@ -8,7 +8,7 @@
 // ended with no record. A higher round on the same head starts its own reviewer.
 // Then it finds that session's record on the PR, checks the record names the same head, session, round and
 // asker, and prints it. Exit 0 on `verdict: clean`, 2 on `must-fix`, 1 when the record is missing or wrong, 64 on bad use.
-// Before any reviewer starts, the PR body must say `Repro: <sha>`, naming a commit of the PR before its last, or
+// Before any reviewer starts, the PR body must say, once and outside code fences, `Repro: <sha>`, naming a commit of the PR before its last, or
 // `Repro: none`; it exits 1 otherwise, so a bug fix's missing red commit costs no round.
 // The ticket's key, title, description and review model come from the .runner/work.json the runner writes, found as
 // `ticket.ts` finds it, so it works in a sub-lead's worktree too. When a `Fixes` line in the PR body names a sub-issue
@@ -82,7 +82,10 @@ const head = JSON.parse(run('gh', ['pr', 'view', pr, '--json', 'url,number,headR
 const repo = head.url.match(/github\.com\/([^/]+\/[^/]+)\/pull\//)?.[1] ?? fail(`not a GitHub PR url: ${head.url}`);
 
 // A PR that fixes a bug names the commit with that bug's failing repro, which the fix must follow; any other PR says none.
-const reproLine = head.body.match(/^Repro: +`?(none|[0-9a-f]{7,40})\b/im)?.[1].toLowerCase()
+// A `Repro:` line inside a code fence is an example, not the PR's own.
+const declared = new Set([...head.body.replace(/^```[\s\S]*?^```/gm, '').matchAll(/^Repro: +`?(none|[0-9a-f]{7,40})\b/gim)].map((m) => m[1].toLowerCase()));
+if (declared.size > 1) fail(`the PR body has more than one \`Repro:\` line (${[...declared].join(', ')}); keep the one that names this PR's repro commit, or \`Repro: none\`.`);
+const reproLine = [...declared][0]
   ?? fail('the PR body has no `Repro:` line. A PR that fixes a bug says `Repro: <sha>`, the commit with that bug\'s failing repro, before the fix; any other PR says `Repro: none`. A fix for a review finding needs no repro commit of its own.');
 const reproAt = head.commits.findIndex((c) => c.oid.startsWith(reproLine));
 if (reproLine !== 'none' && reproAt < 0) fail(`Repro: ${reproLine} is not a commit of ${head.url}. A rewrite or rebase gives the repro commit a new sha; name it as it is now.`);

@@ -210,11 +210,14 @@ test('a sub-issue PR whose sub-issues Linear cannot list fails before any review
   assert.deepEqual(t.records(), []);
 });
 
-test('a PR body with no Repro line, or one naming a commit outside the PR or its last commit, is refused before any reviewer starts', () => {
+test('a PR body with no Repro line outside code fences, more than one, or one naming a commit outside the PR or its last commit, is refused before any reviewer starts', () => {
   for (const [body, said] of [
     ['Fixes the parser.', /^review: the PR body has no `Repro:` line\. A PR that fixes a bug says `Repro: <sha>`/],
     ['Repro: 1234567', /^review: Repro: 1234567 is not a commit of https:\/\/github.com\/owner\/repo\/pull\/7\. A rewrite or rebase/],
     [`Repro: ${HEAD.slice(0, 7)}`, /^review: Repro: aaaaaaa is the last commit of https:\/\/github.com\/owner\/repo\/pull\/7, so no fix follows it\./],
+    [`\`\`\`\nRepro: none    any other PR\n\`\`\`\n\nRepro: ${HEAD}`, /^review: Repro: a{40} is the last commit of /],
+    ['```\nRepro: none\n```\n\nFixes the parser.', /^review: the PR body has no `Repro:` line\./],
+    [`Repro: none\nRepro: ${REPRO}`, new RegExp(`^review: the PR body has more than one \`Repro:\` line \\(none, ${REPRO}\\)`)],
   ] as const) {
     const t = setup('clean', { body });
     const r = t.review(['7', '--round', '1', '--trigger', 'first']);
@@ -224,8 +227,8 @@ test('a PR body with no Repro line, or one naming a commit outside the PR or its
   }
 });
 
-test('a PR body naming an earlier commit of the PR as its Repro, short or full, gives the reviewer that full sha', () => {
-  for (const body of [`Fixes the parser.\n\nRepro: ${REPRO.slice(0, 7)}`, `repro: \`${REPRO}\``]) {
+test('a PR body naming an earlier commit of the PR as its Repro, short or full, gives the reviewer that full sha, whatever examples it fences', () => {
+  for (const body of [`Fixes the parser.\n\nRepro: ${REPRO.slice(0, 7)}`, `repro: \`${REPRO}\``, `\`\`\`\nRepro: none    any other PR\n\`\`\`\n\nRepro: ${REPRO}`]) {
     const t = setup('clean', { body });
     const r = t.review(['7', '--round', '1', '--trigger', 'first']);
     assert.equal(r.code, 0, r.err);
