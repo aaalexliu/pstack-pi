@@ -136,7 +136,9 @@ test('session_start swaps the store and base URLs inside the profile, exports it
   assert.equal(process.env[profileVariable], 'client-a');
   assert.deepEqual(refreshed, [{ allowNetwork: false, providers: ['anthropic'] }]);
   assert.deepEqual(providerCalls, ['register anthropic https://hub.example:8317']);
-  assert.equal(statuses.at(-1), 'anthropic default');
+  assert.equal(statuses.at(-1), 'anthropic client-a (no login)');
+  assert.equal(await credentials.store.read('anthropic'), undefined, 'the default login never reaches the profile base URL');
+  assert.deepEqual((await credentials.store.list()).map((/** @type {any} */ entry) => entry.providerId), []);
   assert.equal(existsSync(join(agentDir, 'pstack-pi/profiles/client-a/auth.json')), false);
 
   await credentials.store.modify('anthropic', async () => clientA);
@@ -153,4 +155,25 @@ test('session_start swaps the store and base URLs inside the profile, exports it
   assert.equal(credentials.store, original);
   assert.equal(process.env[profileVariable], 'default');
   assert.equal(providerCalls.length, 2, 'a session outside the profile registers no base URL');
+
+  await handlers.get('session_start')({}, ctx(join(work, 'client-a/repo')));
+  assert.equal(providerCalls.at(-1), 'register anthropic https://hub.example:8317');
+  await writeFile(join(agentDir, 'pstack-pi/profiles.json'), '{"profiles": {}}');
+  await handlers.get('session_start')({}, ctx(join(work, 'client-a/repo')));
+  assert.equal(providerCalls.at(-1), 'unregister anthropic', 'emptying the config drops the base URL');
+  assert.equal(credentials.store, original);
+  assert.equal(process.env[profileVariable], 'default');
+  assert.equal(statuses.at(-1), undefined);
+});
+
+test('a provider with a profile base URL never refreshes or borrows the default login', async () => {
+  const base = new MemoryStore({ anthropic: personal });
+  const profile = file(undefined);
+  const routed = routeCredentials(base, profile, owned, owned);
+  assert.equal(await routed.read('anthropic'), undefined);
+  assert.equal(await routed.modify('anthropic', refresh), undefined);
+  assert.equal(base.data.anthropic, personal);
+  await routed.modify('anthropic', async () => clientA);
+  assert.equal((await routed.read('anthropic'))?.access, 'client-a');
+  assert.equal(base.data.anthropic, personal);
 });

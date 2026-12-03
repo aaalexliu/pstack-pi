@@ -65,11 +65,13 @@ case "$child" in
   *) echo "FAIL  subagent child: $child"; failures=$((failures + 1)) ;;
 esac
 hub_lines=$(wc -l < "$root/hub.log")
+direct_lines=$(wc -l < "$root/requests.log")
 expect "$root/work/other" - DELEGATE "parent-after-subagent key=hub"
-child="$(tail -n 2 "$root/requests.log" | tail -n 1)"
+child="$(tail -n +"$((direct_lines + 1))" "$root/requests.log")"
 case "$child" in
-  *'"label":"client-a"'*) echo 'pass  subagent child of a hub parent in client-a/repo used client-a, not the hub' ;;
-  *) echo "FAIL  hub parent's child: $child"; failures=$((failures + 1)) ;;
+  '{"label":"client-a"'*) [ "$(printf '%s\n' "$child" | wc -l)" -eq 1 ] && echo 'pass  subagent child of a hub parent in client-a/repo used client-a, not the hub' \
+    || { echo "FAIL  hub parent's child sent more than one direct request: $child"; failures=$((failures + 1)); } ;;
+  *) echo "FAIL  hub parent's child: ${child:-no direct request}"; failures=$((failures + 1)) ;;
 esac
 [ "$(wc -l < "$root/hub.log")" -eq $((hub_lines + 2)) ] || { echo "FAIL  hub stand-in saw $(( $(wc -l < "$root/hub.log") - hub_lines )) request(s) from the delegating run, want 2 (parent only)"; failures=$((failures + 1)); }
 grep -q '"label":"hub"' "$root/requests.log" && { echo 'FAIL  the hub key reached the direct endpoint'; failures=$((failures + 1)); }

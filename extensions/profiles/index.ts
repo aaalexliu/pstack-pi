@@ -35,16 +35,19 @@ type RoutedStore = CredentialStore & { [baseStoreKey]?: CredentialStore };
  * Owned providers read the profile file first and fall back to the default file. A
  * refresh of a fallback credential finds nothing in the profile file, declines, and
  * retries against the default file, so the profile file only ever gains a login made
- * inside the profile.
+ * inside the profile. Strict providers, whose requests go to the profile's own base URL,
+ * never fall back: the default login must not reach that endpoint.
  */
-export function routeCredentials(base: CredentialStore, profile: ProfileFile, owned: ReadonlySet<string>): CredentialStore {
+export function routeCredentials(base: CredentialStore, profile: ProfileFile, owned: ReadonlySet<string>, strict: ReadonlySet<string> = new Set()): CredentialStore {
   const routed: RoutedStore = {
     async read(providerId, options) {
       if (!owned.has(providerId)) return base.read(providerId, options);
-      return (await profile.existing()?.read(providerId, options)) ?? base.read(providerId, options);
+      const own = await profile.existing()?.read(providerId, options);
+      return own ?? (strict.has(providerId) ? undefined : base.read(providerId, options));
     },
     async list(options) {
       const entries = new Map((await base.list(options)).map((entry) => [entry.providerId, entry]));
+      for (const providerId of strict) entries.delete(providerId);
       for (const entry of (await profile.existing()?.list(options)) ?? []) {
         if (owned.has(entry.providerId)) entries.set(entry.providerId, entry);
       }
@@ -59,7 +62,7 @@ export function routeCredentials(base: CredentialStore, profile: ProfileFile, ow
         declined = next === undefined;
         return next;
       }, options);
-      return declined ? base.modify(providerId, fn, options) : result;
+      return declined && !strict.has(providerId) ? base.modify(providerId, fn, options) : result;
     },
     async delete(providerId, options) {
       if (!owned.has(providerId)) return base.delete(providerId, options);
@@ -104,9 +107,14 @@ export default function profiles(pi: ExtensionAPI): void {
   const inherited = launchProfile();
   let installed: { credentials: RuntimeCredentials; base: CredentialStore; profile: Profile; file: ProfileFile } | undefined;
   let overridden: string[] = [];
-  const restoreBaseUrls = () => {
+
+  /** Undo the last session's profile: logins, base URLs and footer, so no early return below can leave them behind. */
+  const uninstall = (ctx?: ExtensionContext) => {
     for (const provider of overridden) pi.unregisterProvider(provider);
     overridden = [];
+    if (installed) installed.credentials.store = installed.base;
+    installed = undefined;
+    if (ctx?.hasUI) ctx.ui.setStatus(profileStatusKey, undefined);
   };
 
   const showStatus = async (ctx: ExtensionContext, provider = ctx.model?.provider) => {
@@ -117,15 +125,22 @@ export default function profiles(pi: ExtensionAPI): void {
   };
 
   pi.on('session_start', async (_event, ctx) => {
+    const wasInstalled = installed !== undefined;
+    uninstall(ctx);
     const agentDir = getAgentDir();
     const config = loadProfileConfig(agentDir);
     const notify = (message: string) => { if (ctx.hasUI) ctx.ui.notify(`[profiles] ${message}`, 'warning'); };
     if (config.error) notify(`ignoring ${agentDir}/pstack-pi/profiles.json: ${config.error}`);
-    if (config.profiles.length === 0) return;
-
+    if (config.profiles.length === 0) {
+      // Without profiles the extension stays out of the way, except to stop children inheriting a profile this process just dropped.
+      if (wasInstalled) exportProfile({ profile: undefined, source: 'none' });
+      return;
+    }
     const selection = selectProfile(config, ctx.cwd, inherited);
     if (selection.warning) notify(selection.warning);
     exportProfile(selection);
+    const { profile } = selection;
+    if (!profile) return;
 
     const credentials = runtimeCredentials(ctx);
     const base = credentials && baseStore(credentials.store);
@@ -134,15 +149,8 @@ export default function profiles(pi: ExtensionAPI): void {
       notify('this Pi version does not expose its credential store; every session uses the default logins');
       return;
     }
-    const { profile } = selection;
-    restoreBaseUrls();
-    if (!profile) {
-      credentials.store = base;
-      if (ctx.hasUI) ctx.ui.setStatus(profileStatusKey, undefined);
-      return;
-    }
     const file = profileFile(profileAuthPath(agentDir, profile.name), factory);
-    credentials.store = routeCredentials(base, file, new Set(profile.providers));
+    credentials.store = routeCredentials(base, file, new Set(profile.providers), new Set(Object.keys(profile.baseUrls)));
     installed = { credentials, base, profile, file };
     for (const [provider, baseUrl] of Object.entries(profile.baseUrls)) {
       pi.registerProvider(provider, { baseUrl });
@@ -154,10 +162,5 @@ export default function profiles(pi: ExtensionAPI): void {
 
   pi.on('turn_start', (_event, ctx) => showStatus(ctx));
   pi.on('model_select', (event, ctx) => showStatus(ctx, event.model.provider));
-
-  pi.on('session_shutdown', () => {
-    if (installed) installed.credentials.store = installed.base;
-    installed = undefined;
-    restoreBaseUrls();
-  });
+  pi.on('session_shutdown', () => uninstall());
 }
