@@ -60,7 +60,6 @@ test('owned providers read the profile file, others and missing logins read the 
 
 test('a login inside the profile lands in the profile file and leaves the default login alone', async () => {
   const base = new MemoryStore({ anthropic: personal });
-  const profile = file(undefined);
   const routed = routeCredentials(base, profile, owned);
   await routed.modify('anthropic', async () => clientA);
   assert.equal(profile.get()?.data.anthropic, clientA);
@@ -153,6 +152,7 @@ test('session_start swaps the store and base URLs inside the profile, exports it
   // Pi's store writes the file on login; the in-memory stand-in does not.
   await mkdir(join(agentDir, 'pstack-pi/profiles/client-a'), { recursive: true });
   await writeFile(join(agentDir, 'pstack-pi/profiles/client-a/auth.json'), '{}');
+  assert.deepEqual(providerCalls, ['register anthropic https://hub.example:8317'], 'logging in turns the base URL on without a restart');
   await handlers.get('turn_start')({}, ctx(repo));
   assert.equal(statuses.at(-1), 'anthropic client-a');
   await handlers.get('model_select')({ model: { provider: 'openai', id: 'gpt-6-astra' } }, ctx(repo));
@@ -163,11 +163,11 @@ test('session_start swaps the store and base URLs inside the profile, exports it
   await start(work);
   assert.equal(credentials.store, original);
   assert.equal(process.env[profileVariable], 'default');
-  assert.deepEqual(providerCalls, [], 'a session outside the profile registers no base URL');
+  assert.deepEqual(providerCalls, ['register anthropic https://hub.example:8317', 'unregister anthropic'], 'shutdown drops the base URL and a session outside the profile registers none');
 
-  // With its own login, the profile sends anthropic to its base URL and never borrows the default login.
+  // With its own login at start, the profile sends anthropic to its base URL.
   await start(repo);
-  assert.deepEqual(providerCalls, ['register anthropic https://hub.example:8317']);
+  assert.equal(providerCalls.at(-1), 'register anthropic https://hub.example:8317');
   assert.equal(statuses.at(-1), 'anthropic client-a');
   await credentials.store.delete('anthropic');
   assert.equal(providerCalls.at(-1), 'unregister anthropic', 'logging out removes the base URL');
@@ -175,8 +175,7 @@ test('session_start swaps the store and base URLs inside the profile, exports it
   assert.equal(original.data.anthropic, personal);
 
   await credentials.store.modify('anthropic', async () => clientA);
-  await start(repo);
-  assert.equal(providerCalls.at(-1), 'register anthropic https://hub.example:8317');
+  assert.equal(providerCalls.at(-1), 'register anthropic https://hub.example:8317', 'logging in turns the base URL on without a restart');
   await writeFile(join(agentDir, 'pstack-pi/profiles.json'), '{"profiles": {}}');
   await start(repo);
   assert.equal(providerCalls.at(-1), 'unregister anthropic', 'emptying the config drops the base URL');
@@ -185,21 +184,18 @@ test('session_start swaps the store and base URLs inside the profile, exports it
   assert.equal(statuses.at(-1), undefined);
 });
 
-test('a provider with a profile base URL never refreshes or borrows the default login', async () => {
+test('every read, login and logout reports whether the profile has its own login', async () => {
   const base = new MemoryStore({ anthropic: personal });
-  const profile = file(undefined);
-  const strict = new Set(owned);
   /** @type {string[]} */
-  const released = [];
-  const routed = routeCredentials(base, profile, owned, strict, (id) => { released.push(id); strict.delete(id); });
-  assert.equal(await routed.read('anthropic'), undefined);
-  assert.equal(await routed.modify('anthropic', refresh), undefined);
-  assert.deepEqual(await routed.list(), []);
-  assert.equal(base.data.anthropic, personal);
+  const pairs = [];
+  const routed = routeCredentials(base, file(undefined), owned, (id, ownLogin) => pairs.push(`${id} ${ownLogin}`));
+  assert.equal((await routed.read('anthropic'))?.access, 'personal');
+  await routed.modify('anthropic', refresh);
   await routed.modify('anthropic', async () => clientA);
   assert.equal((await routed.read('anthropic'))?.access, 'client-a');
   await routed.delete('anthropic');
-  assert.deepEqual(released, ['anthropic']);
-  assert.equal((await routed.read('anthropic'))?.access, 'personal');
-  assert.equal(base.data.anthropic, personal);
+  await routed.read('xai');
+  assert.deepEqual(pairs, ['anthropic false', 'anthropic false', 'anthropic true', 'anthropic true', 'anthropic false']);
+  assert.equal(base.data.anthropic.access, 'personal+', 'a declined profile refresh still refreshes the default login');
 });
+  const profile = file(undefined);

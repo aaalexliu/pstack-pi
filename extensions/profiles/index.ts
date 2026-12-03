@@ -36,26 +36,24 @@ type RoutedStore = CredentialStore & { [baseStoreKey]?: CredentialStore };
  * Owned providers read the profile file first and fall back to the default file. A
  * refresh of a fallback credential finds nothing in the profile file, declines, and
  * retries against the default file, so the profile file only ever gains a login made
- * inside the profile. Strict providers, whose requests go to the profile's own base URL,
- * never fall back: the default login must not reach that endpoint. Logging out of a
- * strict provider calls `release`, which removes the base URL, so it stops being strict.
+ * inside the profile. Each read, login and logout of an owned provider reports whether
+ * the profile has its own login, so the caller can keep a base URL paired with it.
  */
 export function routeCredentials(
   base: CredentialStore,
   profile: ProfileFile,
   owned: ReadonlySet<string>,
-  strict: ReadonlySet<string> = new Set(),
-  release: (providerId: string) => void = () => {},
+  pair: (providerId: string, ownLogin: boolean) => void = () => {},
 ): CredentialStore {
   const routed: RoutedStore = {
     async read(providerId, options) {
       if (!owned.has(providerId)) return base.read(providerId, options);
       const own = await profile.existing()?.read(providerId, options);
-      return own ?? (strict.has(providerId) ? undefined : base.read(providerId, options));
+      pair(providerId, own !== undefined);
+      return own ?? base.read(providerId, options);
     },
     async list(options) {
       const entries = new Map((await base.list(options)).map((entry) => [entry.providerId, entry]));
-      for (const providerId of strict) entries.delete(providerId);
       for (const entry of (await profile.existing()?.list(options)) ?? []) {
         if (owned.has(entry.providerId)) entries.set(entry.providerId, entry);
       }
@@ -70,12 +68,13 @@ export function routeCredentials(
         declined = next === undefined;
         return next;
       }, options);
-      return declined && !strict.has(providerId) ? base.modify(providerId, fn, options) : result;
+      pair(providerId, !declined && result !== undefined);
+      return declined ? base.modify(providerId, fn, options) : result;
     },
     async delete(providerId, options) {
       if (!owned.has(providerId)) return base.delete(providerId, options);
       await profile.existing()?.delete(providerId, options);
-      if (strict.has(providerId)) release(providerId);
+      pair(providerId, false);
     },
   };
   routed[baseStoreKey] = base;
@@ -115,11 +114,10 @@ function storeFactory(store: CredentialStore): StoreFactory | undefined {
 export default function profiles(pi: ExtensionAPI): void {
   const inherited = launchProfile();
   let installed: { credentials: RuntimeCredentials; base: CredentialStore; profile: Profile; file: ProfileFile } | undefined;
-  /** Providers whose base URL this process overrode; the routed store treats them as strict. */
+  /** Providers whose base URL this process overrode. */
   const overridden = new Set<string>();
   const release = (provider: string) => {
-    pi.unregisterProvider(provider);
-    overridden.delete(provider);
+    if (overridden.delete(provider)) pi.unregisterProvider(provider);
   };
 
   /** Undo the last session's profile: logins, base URLs and footer, so no early return below can leave them behind. */
@@ -162,17 +160,22 @@ export default function profiles(pi: ExtensionAPI): void {
       return;
     }
     const file = profileFile(profileAuthPath(agentDir, profile.name), factory);
-    // A base URL applies only with the profile's own login, so no other key (default file or environment) reaches that endpoint.
-    for (const [provider, baseUrl] of Object.entries(profile.baseUrls)) {
-      if ((await file.existing()?.read(provider)) === undefined) {
-        notify(`profile ${profile.name} has no ${provider} login, so ${provider} goes direct with the default login; run /login here to use ${baseUrl}`);
-        continue;
-      }
+    // A base URL is on exactly while the profile has its own login for that provider, checked on every
+    // read, login and logout, so no other key (default file or environment) reaches that endpoint.
+    const pair = (provider: string, ownLogin: boolean) => {
+      const baseUrl = profile.baseUrls[provider];
+      if (baseUrl === undefined) return;
+      if (!ownLogin) return release(provider);
+      if (overridden.has(provider)) return;
       pi.registerProvider(provider, { baseUrl });
       overridden.add(provider);
-    }
-    credentials.store = routeCredentials(base, file, new Set(profile.providers), overridden, release);
+    };
+    credentials.store = routeCredentials(base, file, new Set(profile.providers), pair);
     installed = { credentials, base, profile, file };
+    for (const [provider, baseUrl] of Object.entries(profile.baseUrls)) {
+      await credentials.store.read(provider);
+      if (!overridden.has(provider)) notify(`profile ${profile.name} has no ${provider} login, so ${provider} goes direct with the default login; run /login here to use ${baseUrl}`);
+    }
     await ctx.modelRegistry.refresh({ allowNetwork: false, providers: profile.providers } as Parameters<typeof ctx.modelRegistry.refresh>[0]);
     await showStatus(ctx);
   });
