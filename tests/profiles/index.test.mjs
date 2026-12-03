@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -60,6 +60,7 @@ test('owned providers read the profile file, others and missing logins read the 
 
 test('a login inside the profile lands in the profile file and leaves the default login alone', async () => {
   const base = new MemoryStore({ anthropic: personal });
+  const profile = file(undefined);
   const routed = routeCredentials(base, profile, owned);
   await routed.modify('anthropic', async () => clientA);
   assert.equal(profile.get()?.data.anthropic, clientA);
@@ -176,6 +177,10 @@ test('session_start swaps the store and base URLs inside the profile, exports it
 
   await credentials.store.modify('anthropic', async () => clientA);
   assert.equal(providerCalls.at(-1), 'register anthropic https://hub.example:8317', 'logging in turns the base URL on without a restart');
+  await rm(join(agentDir, 'pstack-pi/profiles/client-a/auth.json'));
+  MemoryStore.byPath[join(agentDir, 'pstack-pi/profiles/client-a/auth.json')].data = {}; // Pi's file store rereads the file
+  await handlers.get('turn_start')({}, ctx(repo));
+  assert.equal(providerCalls.at(-1), 'unregister anthropic', 'a profile file deleted outside Pi turns the base URL off before the next turn');
   await writeFile(join(agentDir, 'pstack-pi/profiles.json'), '{"profiles": {}}');
   await start(repo);
   assert.equal(providerCalls.at(-1), 'unregister anthropic', 'emptying the config drops the base URL');
@@ -198,4 +203,3 @@ test('every read, login and logout reports whether the profile has its own login
   assert.deepEqual(pairs, ['anthropic false', 'anthropic false', 'anthropic true', 'anthropic true', 'anthropic false']);
   assert.equal(base.data.anthropic.access, 'personal+', 'a declined profile refresh still refreshes the default login');
 });
-  const profile = file(undefined);

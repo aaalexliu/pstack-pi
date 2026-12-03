@@ -122,11 +122,15 @@ export default function profiles(pi: ExtensionAPI): void {
 
   /** Undo the last session's profile: logins, base URLs and footer, so no early return below can leave them behind. */
   const uninstall = (ctx?: ExtensionContext) => {
+    syncBaseUrls = async () => {};
     for (const provider of overridden) release(provider);
     if (installed) installed.credentials.store = installed.base;
     installed = undefined;
     if (ctx?.hasUI) ctx.ui.setStatus(profileStatusKey, undefined);
   };
+
+  /** Turn each base URL on or off from the profile file itself, before Pi locks the next request's model. */
+  let syncBaseUrls = async () => {};
 
   const showStatus = async (ctx: ExtensionContext, provider = ctx.model?.provider) => {
     if (!installed || !ctx.hasUI) return;
@@ -172,15 +176,21 @@ export default function profiles(pi: ExtensionAPI): void {
     };
     credentials.store = routeCredentials(base, file, new Set(profile.providers), pair);
     installed = { credentials, base, profile, file };
+    syncBaseUrls = async () => {
+      for (const provider of Object.keys(profile.baseUrls)) pair(provider, (await file.existing()?.read(provider)) !== undefined);
+    };
+    await syncBaseUrls();
     for (const [provider, baseUrl] of Object.entries(profile.baseUrls)) {
-      await credentials.store.read(provider);
       if (!overridden.has(provider)) notify(`profile ${profile.name} has no ${provider} login, so ${provider} goes direct with the default login; run /login here to use ${baseUrl}`);
     }
     await ctx.modelRegistry.refresh({ allowNetwork: false, providers: profile.providers } as Parameters<typeof ctx.modelRegistry.refresh>[0]);
     await showStatus(ctx);
   });
 
-  pi.on('turn_start', (_event, ctx) => showStatus(ctx));
+  pi.on('turn_start', async (_event, ctx) => {
+    if (installed) await syncBaseUrls();
+    await showStatus(ctx);
+  });
   pi.on('model_select', (event, ctx) => showStatus(ctx, event.model.provider));
   pi.on('session_shutdown', () => uninstall());
 }
