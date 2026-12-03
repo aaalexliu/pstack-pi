@@ -1,4 +1,4 @@
-import { isToolCallEventType, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { isToolCallEventType, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
@@ -8,6 +8,10 @@ export const findHint = 'Blocked: `find` from `~` or `/` walks the whole home fo
 export const osascriptHint = 'Blocked: `osascript` sends Apple Events, so macOS asks the user to let this terminal control another app (Automation) or the whole Mac (Accessibility), and the command hangs until they answer. Use a plain command instead: trash with `mv PATH ~/.Trash/`, open with `open PATH` or `open -a App`, quit with `pkill -x Name` or `kill PID`, read settings with `defaults read`, notify with `cmux notify`, and drive a window with `agent-desktop`. If no plain command can do it, ask the user before you script an app. This is a routine redirect, not a papercut.';
 export const stashHint = 'Blocked: this repo has linked worktrees, and all of them share one stash list, so another agent\'s `git stash` between your push and pop swaps their changes with yours. Keep your changes out of the stash: make a temp commit (`git commit -m wip`, later `git reset HEAD~`), use a throwaway branch or `git worktree add`, or save a patch with `git diff --binary > /tmp/NAME.patch` and restore it with `git apply /tmp/NAME.patch`. `git stash list` and `git stash show` still run. This is a routine redirect, not a papercut.';
 export const mergeHint = 'Blocked: JOB_RUNNER_NO_MERGE is set, so Alex merges this repo\'s PRs, never an agent. Once every check on the head passed and the latest review names it with `verdict: clean`, ask him to merge with `ticket.ts ask`: the PR link, the review verdict, and "comment here once merged", since a merge on GitHub does not wake you. Then leave the ticket In Review and end. A sub-lead ends its turn with the PR ready instead.';
+export const sharedWriteHint = (target: string): string => `Shared-system write: this command names \`${target}\`, a shared environment. Before it runs, write one line in your message naming the command, the target, and whether the target is local or hosted, such as "Running \`sh scripts/migrate.sh ${target}\` against ${target} (hosted)." Then call it again in that same message. This is a routine redirect, not a papercut.`;
+
+// Words that name a shared environment when they stand alone, as in `migrate.sh staging`, or follow `=`, as in `--env=prod`.
+const sharedTargets = new Set(['staging', 'prod', 'production']);
 
 const maxFindDepth = 3;
 
@@ -397,10 +401,52 @@ export function searchGuardReason(command: string, cwd: string, home: string = h
   return visit(parseScript(command, 0).items, cwd);
 }
 
+export function sharedTarget(command: string): string | undefined {
+  const visit = (items: Item[]): string | undefined => {
+    for (const item of items) {
+      if (item.kind === 'child') {
+        const found = visit(item.items);
+        if (found) return found;
+        continue;
+      }
+      for (const word of item.words) {
+        const value = word.text.slice(word.text.indexOf('=') + 1).toLowerCase();
+        if (sharedTargets.has(value)) return value;
+      }
+      const words = stripPrefixes(item.words);
+      if (!shells.has(base(words[0]?.text ?? ''))) continue;
+      const flag = words.findIndex((word) => /^-[a-z]*c[a-z]*$/u.test(word.text));
+      const script = flag === -1 ? undefined : words[flag + 1]?.text;
+      const found = script === undefined ? undefined : visit(parseScript(script, 0).items);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  return visit(parseScript(command, 0).items);
+}
+
+// The text of the assistant message that carries the current call. Pi syncs the session through that message before `tool_call`.
+function callingMessageText(ctx: ExtensionContext): string {
+  const branch = ctx.sessionManager.getBranch();
+  for (let index = branch.length - 1; index >= 0; index--) {
+    const entry = branch[index];
+    if (entry.type !== 'message' || entry.message.role !== 'assistant') continue;
+    return entry.message.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n');
+  }
+  return '';
+}
+
+function namesSharedWrite(text: string, target: string): boolean {
+  return text.split('\n').some((line) => line.toLowerCase().includes(target) && /\b(?:hosted|local)\b/iu.test(line));
+}
+
 export function registerSearchGuard(pi: ExtensionAPI): void {
   pi.on('tool_call', (event, ctx) => {
     if (!isToolCallEventType('bash', event)) return;
     const reason = searchGuardReason(event.input.command, ctx.cwd);
     if (reason) return { block: true, reason };
+    // Agents named a shared write only in their final report, whatever the prompt said (ALE-394), so the hook asks for it.
+    const target = sharedTarget(event.input.command);
+    if (target && !namesSharedWrite(callingMessageText(ctx), target)) return { block: true, reason: sharedWriteHint(target) };
   });
 }
