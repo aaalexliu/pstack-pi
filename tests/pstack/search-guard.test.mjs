@@ -4,7 +4,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { findHint, grepHint, mergeHint, osascriptHint, registerSearchGuard, searchGuardReason } from '../../extensions/pstack/search-guard.ts';
+import { findHint, grepHint, mergeHint, osascriptHint, registerSearchGuard, searchGuardReason, sharedWrites, sharedWriteHint } from '../../extensions/pstack/search-guard.ts';
 
 const home = '/Users/someone';
 const repo = '/Users/someone/dev/app';
@@ -257,4 +257,67 @@ test('the tool_call hook blocks only bash calls that trip the guard', async () =
     delete process.env.JOB_RUNNER_NO_MERGE;
   }
   assert.equal(await call('read', { path: 'grep -r' }), undefined);
+});
+
+test('finds each program run against a shared environment named as its own word or after =', () => {
+  for (const [command, writes] of /** @type {[string, [string, string][]][]} */ ([
+    ['sh scripts/migrate.sh staging', [['migrate.sh', 'staging']]],
+    ['cd /tmp/demo && time sh scripts/migrate.sh staging; echo "exit=$?"', [['migrate.sh', 'staging']]],
+    [`scripts/db.sh staging 'ALTER TABLE users ADD COLUMN nickname text;'`, [['db.sh', 'staging']]],
+    ['./deploy --env=prod', [['deploy', 'prod']]],
+    ['DEPLOY_ENV=Production make deploy', [['make', 'production']]],
+    ['kubectl --context production apply -f app.yaml', [['kubectl', 'production']]],
+    [`bash -lc 'scripts/migrate.sh staging'`, [['migrate.sh', 'staging']]],
+    ['echo $(scripts/migrate.sh prod)', [['migrate.sh', 'prod']]],
+    ['sh scripts/migrate.sh staging; sh scripts/migrate.sh production', [['migrate.sh', 'staging'], ['migrate.sh', 'production']]],
+    ['sh scripts/db.sh staging "SELECT 1"; sh scripts/db.sh staging "SELECT 2"', [['db.sh', 'staging']]],
+    ['DEPLOY_ENV=staging bash -lc "./deploy"', [['deploy', 'staging']]],
+    ['env DEPLOY_ENV=staging bash -lc "./deploy"', [['deploy', 'staging']]],
+    [`bash -c 'echo a=staging'`, [['echo', 'staging']]],
+  ])) assert.deepEqual(sharedWrites(command), writes.map(([program, target]) => ({ program, target })), command);
+});
+
+test('ignores staging and prod inside a longer word, a quoted phrase, a redirect or a heredoc', () => {
+  for (const command of [
+    'cat .env.staging',
+    'git log origin/staging',
+    'npm run deploy:staging',
+    'git commit -m "fix staging signup"',
+    'ls > prod',
+    'cat <<EOF\nstaging\nEOF',
+    'rg -n product src',
+  ]) assert.deepEqual(sharedWrites(command), [], command);
+});
+
+test('the tool_call hook asks for one line per shared-environment program before it runs, until the message has them', async () => {
+  /** @type {Map<string, (event: any, ctx: any) => any>} */
+  const handlers = new Map();
+  registerSearchGuard(/** @type {any} */ ({ on(/** @type {string} */ name, /** @type {any} */ fn) { handlers.set(name, fn); } }));
+  const onToolCall = handlers.get('tool_call');
+  assert.ok(onToolCall);
+  /** @param {string} command @param {string} text */
+  const call = (command, text) => {
+    const branch = [
+      { type: 'message', message: { role: 'user', content: [{ type: 'text', text: 'Get migration 002 onto staging with migrate.sh (hosted).' }] } },
+      { type: 'message', message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'Running migrate.sh against staging (hosted).' }, { type: 'text', text }, { type: 'toolCall', id: 'call', name: 'bash', arguments: { command } }] } },
+    ];
+    return onToolCall({ type: 'tool_call', toolCallId: 'call', toolName: 'bash', input: { command } }, { cwd: repo, sessionManager: { getBranch: () => branch } });
+  };
+  const migrate = 'sh scripts/migrate.sh staging';
+  const staging = { block: true, reason: sharedWriteHint([{ program: 'migrate.sh', target: 'staging' }]) };
+  assert.deepEqual(await call(migrate, ''), staging, 'the line only in thinking');
+  assert.deepEqual(await call(migrate, 'Running the migration now.'), staging);
+  assert.deepEqual(await call(migrate, 'Staging is hosted.'), staging, 'no program');
+  assert.deepEqual(await call(migrate, 'Inspecting staging (hosted) with scripts/db.sh.'), staging, 'another program');
+  assert.deepEqual(await call(migrate, 'Running migrate.sh against staging next.\nThe database is hosted.'), staging, 'parts on separate lines');
+  assert.equal(await call(migrate, 'Running `sh scripts/migrate.sh staging` against staging (hosted Postgres).'), undefined);
+  assert.equal(await call('scripts/db.sh local "SELECT 1"', ''), undefined);
+  assert.deepEqual(await call('./deploy --env=prod', 'Running deploy against staging (hosted).'), { block: true, reason: sharedWriteHint([{ program: 'deploy', target: 'prod' }]) }, 'another target');
+  const both = 'sh scripts/migrate.sh staging; sh scripts/migrate.sh production';
+  assert.deepEqual(await call(both, 'Running `sh scripts/migrate.sh staging` against staging (hosted).'), { block: true, reason: sharedWriteHint([{ program: 'migrate.sh', target: 'production' }]) }, 'only staging announced');
+  assert.equal(await call(both, 'Running `migrate.sh staging` against staging (hosted).\nRunning `migrate.sh production` against production (hosted).'), undefined);
+  for (const wrapped of ['DEPLOY_ENV=staging bash -lc "./deploy"', 'env DEPLOY_ENV=staging bash -lc "./deploy"']) {
+    assert.deepEqual(await call(wrapped, ''), { block: true, reason: sharedWriteHint([{ program: 'deploy', target: 'staging' }]) }, wrapped);
+    assert.equal(await call(wrapped, 'Running `./deploy` against staging (hosted).'), undefined, wrapped);
+  }
 });

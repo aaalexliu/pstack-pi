@@ -1,4 +1,4 @@
-import { isToolCallEventType, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { isToolCallEventType, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
@@ -8,6 +8,16 @@ export const findHint = 'Blocked: `find` from `~` or `/` walks the whole home fo
 export const osascriptHint = 'Blocked: `osascript` sends Apple Events, so macOS asks the user to let this terminal control another app (Automation) or the whole Mac (Accessibility), and the command hangs until they answer. Use a plain command instead: trash with `mv PATH ~/.Trash/`, open with `open PATH` or `open -a App`, quit with `pkill -x Name` or `kill PID`, read settings with `defaults read`, notify with `cmux notify`, and drive a window with `agent-desktop`. If no plain command can do it, ask the user before you script an app. This is a routine redirect, not a papercut.';
 export const stashHint = 'Blocked: this repo has linked worktrees, and all of them share one stash list, so another agent\'s `git stash` between your push and pop swaps their changes with yours. Keep your changes out of the stash: make a temp commit (`git commit -m wip`, later `git reset HEAD~`), use a throwaway branch or `git worktree add`, or save a patch with `git diff --binary > /tmp/NAME.patch` and restore it with `git apply /tmp/NAME.patch`. `git stash list` and `git stash show` still run. This is a routine redirect, not a papercut.';
 export const mergeHint = 'Blocked: JOB_RUNNER_NO_MERGE is set, so Alex merges this repo\'s PRs, never an agent. Once every check on the head passed and the latest review names it with `verdict: clean`, ask him to merge with `ticket.ts ask`: the PR link, the review verdict, and "comment here once merged", since a merge on GitHub does not wake you. Then leave the ticket In Review and end. A sub-lead ends its turn with the PR ready instead.';
+// `program` is the base name of the command's program, or of the script a shell runs, such as `migrate.sh` in `sh scripts/migrate.sh staging`.
+export type SharedWrite = { program: string; target: string };
+
+export const sharedWriteHint = (writes: SharedWrite[]): string => {
+  const runs = writes.map(({ program, target }) => `\`${program}\` against \`${target}\``).join(' and ');
+  const { program, target } = writes[0];
+  return `Shared-system write: this command runs ${runs}, a shared environment, and the text of the message that holds it has no line naming that. Before it runs, write one line of reply text, not thinking, for each: name the program, the target, and whether the target is local or hosted, such as "Running \`${program}\` against ${target} (hosted)." Then call it again in the message that holds the lines. This is a routine redirect, not a papercut.`;
+};
+
+const sharedTargets = new Set(['staging', 'prod', 'production']);
 
 const maxFindDepth = 3;
 
@@ -397,10 +407,69 @@ export function searchGuardReason(command: string, cwd: string, home: string = h
   return visit(parseScript(command, 0).items, cwd);
 }
 
+export function sharedWrites(command: string): SharedWrite[] {
+  const writes: SharedWrite[] = [];
+  const visit = (items: Item[]): void => {
+    for (const item of items) {
+      if (item.kind === 'child') {
+        visit(item.items);
+        continue;
+      }
+      const words = stripPrefixes(item.words);
+      const head = words[0];
+      if (!head) continue;
+      let program = base(head.text);
+      let script: Word | undefined;
+      if (shells.has(program)) {
+        const flag = words.findIndex((word) => /^-[a-z]*c[a-z]*$/u.test(word.text));
+        if (flag === -1) {
+          const file = words.slice(1).find((word) => !word.text.startsWith('-'));
+          if (file) program = base(file.text);
+        } else {
+          // A target on the shell itself, as in `DEPLOY_ENV=staging bash -c './deploy'`, belongs to the script's first program.
+          script = words[flag + 1];
+          const inner = parseScript(script?.text ?? '', 0).items;
+          visit(inner);
+          const first = inner.find((entry) => entry.kind === 'command');
+          const firstHead = first?.kind === 'command' ? stripPrefixes(first.words)[0] : undefined;
+          if (firstHead) program = base(firstHead.text);
+        }
+      }
+      for (const word of item.words) {
+        if (word === script) continue;
+        const target = word.text.slice(word.text.indexOf('=') + 1).toLowerCase();
+        if (sharedTargets.has(target) && !writes.some((write) => write.program === program && write.target === target)) writes.push({ program, target });
+      }
+    }
+  };
+  visit(parseScript(command, 0).items);
+  return writes;
+}
+
+// The text of the assistant message that carries the current call. Pi syncs the session through that message before `tool_call`.
+function callingMessageText(ctx: ExtensionContext): string {
+  const branch = ctx.sessionManager.getBranch();
+  for (let index = branch.length - 1; index >= 0; index--) {
+    const entry = branch[index];
+    if (entry.type !== 'message' || entry.message.role !== 'assistant') continue;
+    return entry.message.content.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n');
+  }
+  return '';
+}
+
+function announces(text: string, { program, target }: SharedWrite): boolean {
+  return text.toLowerCase().split('\n').some((line) => line.includes(program.toLowerCase()) && line.includes(target) && /\b(?:hosted|local)\b/u.test(line));
+}
+
 export function registerSearchGuard(pi: ExtensionAPI): void {
   pi.on('tool_call', (event, ctx) => {
     if (!isToolCallEventType('bash', event)) return;
     const reason = searchGuardReason(event.input.command, ctx.cwd);
     if (reason) return { block: true, reason };
+    const writes = sharedWrites(event.input.command);
+    if (writes.length === 0) return;
+    const text = callingMessageText(ctx);
+    const unannounced = writes.filter((write) => !announces(text, write));
+    if (unannounced.length) return { block: true, reason: sharedWriteHint(unannounced) };
   });
 }
