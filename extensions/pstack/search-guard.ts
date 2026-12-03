@@ -14,7 +14,7 @@ export type SharedWrite = { program: string; target: string };
 export const sharedWriteHint = (writes: SharedWrite[]): string => {
   const runs = writes.map(({ program, target }) => `\`${program}\` against \`${target}\``).join(' and ');
   const { program, target } = writes[0];
-  return `Shared-system write: this command runs ${runs}, a shared environment. Before it runs, write one line of reply text, not thinking, for each: name the program, the target, and whether the target is local or hosted, such as "Running \`${program}\` against ${target} (hosted)." Then call it again in the message that holds the lines. This is a routine redirect, not a papercut.`;
+  return `Shared-system write: this command runs ${runs}, a shared environment, and the text of the message that holds it has no line naming that. Before it runs, write one line of reply text, not thinking, for each: name the program, the target, and whether the target is local or hosted, such as "Running \`${program}\` against ${target} (hosted)." Then call it again in the message that holds the lines. This is a routine redirect, not a papercut.`;
 };
 
 const sharedTargets = new Set(['staging', 'prod', 'production']);
@@ -430,7 +430,7 @@ export function sharedWrites(command: string): SharedWrite[] {
       }
       for (const word of item.words) {
         const target = word.text.slice(word.text.indexOf('=') + 1).toLowerCase();
-        if (sharedTargets.has(target)) writes.push({ program, target });
+        if (sharedTargets.has(target) && !writes.some((write) => write.program === program && write.target === target)) writes.push({ program, target });
       }
     }
   };

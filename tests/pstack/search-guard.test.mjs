@@ -270,6 +270,7 @@ test('finds each program run against a shared environment named as its own word 
     [`bash -lc 'scripts/migrate.sh staging'`, [['migrate.sh', 'staging']]],
     ['echo $(scripts/migrate.sh prod)', [['migrate.sh', 'prod']]],
     ['sh scripts/migrate.sh staging; sh scripts/migrate.sh production', [['migrate.sh', 'staging'], ['migrate.sh', 'production']]],
+    ['sh scripts/db.sh staging "SELECT 1"; sh scripts/db.sh staging "SELECT 2"', [['db.sh', 'staging']]],
   ])) assert.deepEqual(sharedWrites(command), writes.map(([program, target]) => ({ program, target })), command);
 });
 
