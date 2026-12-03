@@ -186,23 +186,28 @@ The child receives the choice as `--model provider/model-id` and resolves creden
 
 ## Auth profiles
 
-An auth profile gives chats under chosen folders their own logins for chosen providers, such as a second Claude account for one client's repositories. Model names stay the same. Without `~/.pi/agent/pstack-pi/profiles.json` the extension does nothing.
+An auth profile gives chats under chosen folders their own logins for chosen providers, such as a second Claude account for one client's repositories. A profile can also send a provider's requests to another endpoint, such as a proxy. Model names stay the same. Without `~/.pi/agent/pstack-pi/profiles.json` the extension does nothing.
 
 ```json
-{"profiles":{"client-a":{"dirs":["~/dev/clients/client-a"],"providers":["anthropic"]}}}
+{"profiles":{
+  "proxy":{"dirs":["~/dev"],"providers":["anthropic"],"baseUrls":{"anthropic":"https://proxy.example:8317"}},
+  "client-a":{"dirs":["~/dev/clients/client-a"],"providers":["anthropic"]}
+}}
 ```
 
 Each session start, including `/new`, `/resume`, `/fork` and `/reload`, picks one profile:
 
-1. `PI_AUTH_PROFILE`, if it was set when this Pi process started. A parent Pi sets it for its children. `default` means no profile.
-2. Otherwise, the deepest `dirs` entry that contains the session folder, compared as real paths.
+1. The deepest `dirs` entry that contains the session folder, compared as real paths.
+2. Otherwise, `PI_AUTH_PROFILE`, if it was set when this Pi process started. A parent Pi sets it for its children. `default` means no profile.
 3. Otherwise, no profile.
 
-Pi then sets `PI_AUTH_PROFILE` to that choice, so the bash tool, `!` commands and subagents inherit it wherever they run. To start in a profile from any folder, run `PI_AUTH_PROFILE=client-a pi`.
+A folder's own profile wins over an inherited one, so a subagent that a `proxy` session starts in `~/dev/clients/client-a` uses `client-a`. Pi then sets `PI_AUTH_PROFILE` to the choice, so the bash tool, `!` commands and subagents inherit it in folders with no profile. To start in a profile from such a folder, run `PI_AUTH_PROFILE=client-a pi`.
 
-Inside a profile, its providers read `~/.pi/agent/pstack-pi/profiles/<name>/auth.json` first. `/login` saves there, refreshes write back to the file the login came from, and `/logout` removes only the profile login. A provider with no profile login falls back to the normal `auth.json`. The footer names the login behind the current model, for example `profile: client-a` or `profile: client-a (openai: default login)`.
+Inside a profile, its providers read `~/.pi/agent/pstack-pi/profiles/<name>/auth.json` first. `/login` saves there, refreshes write back to the file the login came from, and `/logout` removes only the profile login. A provider with no profile login falls back to the normal `auth.json`. The footer names the provider of the current model and the login behind it, for example `anthropic client-a` or `openai default`.
 
-The extension swaps the credential store on Pi's private `modelRegistry.runtime.credentials.store` and restores it on `session_shutdown`. If a Pi release changes that field, it warns and leaves the normal logins in place. `tests/profiles/e2e/run.sh` checks it against real Pi with a loopback Anthropic stand-in and fake keys.
+`baseUrls` may name only providers in the profile's `providers`, so the endpoint and the login come from the same profile. Store a key the endpoint accepts as the profile login, for example `{"anthropic":{"type":"api_key","key":"..."}}`. The base URL is on exactly while the profile has its own login for that provider. The extension checks on every credential read, `/login` and `/logout`, so no other key, from `auth.json` or the environment, reaches the endpoint. Without the profile login, the provider goes direct with the default login, Pi warns, and the footer shows `anthropic default`. The extension applies each base URL with `pi.registerProvider` and removes it on `session_shutdown` or when the next session picks another profile.
+
+The extension swaps the credential store on Pi's private `modelRegistry.runtime.credentials.store` and restores it on `session_shutdown`. If a Pi release changes that field, it warns and leaves the normal logins in place. `tests/profiles/e2e/run.sh` checks it against real Pi with two loopback Anthropic stand-ins and fake keys.
 
 ## Session titles
 

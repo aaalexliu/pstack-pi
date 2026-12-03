@@ -8,27 +8,34 @@ root="$(mktemp -d "${TMPDIR:-/tmp}/pstack-profiles-e2e.XXXXXX")"
 agent="$root/agent"
 port="${PROFILES_E2E_PORT:-47811}"
 mock=""
+hub=""
 failures=0
 
 cleanup() {
   [ -n "$mock" ] && kill "$mock" 2>/dev/null || true
+  [ -n "$hub" ] && kill "$hub" 2>/dev/null || true
   rm -rf "$root"
 }
 trap cleanup EXIT
 
-mkdir -p "$root/work/client-a/repo" "$root/work/nologin" "$root/work/other" "$agent/pstack-pi/profiles/client-a"
+mkdir -p "$root/work/client-a/repo" "$root/work/nologin" "$root/work/other" "$root/work/hubless" "$agent/pstack-pi/profiles/client-a" "$agent/pstack-pi/profiles/hub"
 printf '{"providers":{"anthropic":{"baseUrl":"http://127.0.0.1:%s"}}}\n' "$port" > "$agent/models.json"
-printf '{"profiles":{"client-a":{"dirs":["%s"],"providers":["anthropic"]},"nologin":{"dirs":["%s"],"providers":["anthropic"]}}}\n' \
-  "$root/work/client-a" "$root/work/nologin" > "$agent/pstack-pi/profiles.json"
+# "hub" covers all of work/ and sends anthropic to a second stand-in; deeper profiles keep the first.
+printf '{"profiles":{"hub":{"dirs":["%s"],"providers":["anthropic"],"baseUrls":{"anthropic":"http://127.0.0.1:%s"}},"client-a":{"dirs":["%s"],"providers":["anthropic"]},"nologin":{"dirs":["%s"],"providers":["anthropic"]},"hubless":{"dirs":["%s"],"providers":["anthropic"],"baseUrls":{"anthropic":"http://127.0.0.1:%s"}}}}\n' \
+  "$root/work" "$((port + 1))" "$root/work/client-a" "$root/work/nologin" "$root/work/hubless" "$((port + 1))" > "$agent/pstack-pi/profiles.json"
 printf '{"extensions":["%s","%s"],"defaultProvider":"anthropic","defaultModel":"claude-haiku-5-5","defaultThinkingLevel":"off","quietStartup":true,"enableInstallTelemetry":false}\n' \
   "$repo/extensions/profiles/index.ts" "$repo/extensions/interactive-subagents/pi-extension/subagents/index.ts" > "$agent/settings.json"
 printf '{"anthropic":{"type":"api_key","key":"sk-ant-api03-DEFAULT"}}\n' > "$agent/auth.json"
 printf '{"anthropic":{"type":"api_key","key":"sk-ant-api03-CLIENT_A"}}\n' > "$agent/pstack-pi/profiles/client-a/auth.json"
-chmod 600 "$agent/auth.json" "$agent/pstack-pi/profiles/client-a/auth.json"
+printf '{"anthropic":{"type":"api_key","key":"sk-ant-api03-HUB"}}\n' > "$agent/pstack-pi/profiles/hub/auth.json"
+chmod 600 "$agent/auth.json" "$agent/pstack-pi/profiles/client-a/auth.json" "$agent/pstack-pi/profiles/hub/auth.json"
 
 : > "$root/requests.log"
+: > "$root/hub.log"
 CHILD_MODEL=anthropic/claude-haiku-5-5 node "$repo/tests/profiles/e2e/mock-anthropic.mjs" "$port" "$root/requests.log" &
 mock=$!
+CHILD_MODEL=anthropic/claude-haiku-5-5 CHILD_CWD="$root/work/client-a/repo" node "$repo/tests/profiles/e2e/mock-anthropic.mjs" "$((port + 1))" "$root/hub.log" &
+hub=$!
 sleep 1
 
 # expect <cwd> <inherited profile or -> <prompt> <expected last line>
@@ -46,16 +53,30 @@ expect() {
 }
 
 expect "$root/work/client-a/repo" - hi key=client-a
-expect "$root/work/other" - hi key=default
+expect "$root/work/other" - hi key=hub
 expect "$root/work/nologin" - hi key=default
+expect "$root/work/hubless" - hi key=default
 expect /tmp client-a hi key=client-a
-expect "$root/work/client-a/repo" default hi key=default
+expect "$root/work/client-a/repo" default hi key=client-a
+expect "$root/work/client-a/repo" hub hi key=client-a
 expect "$root/work/client-a/repo" - DELEGATE "parent-after-subagent key=client-a"
 child="$(tail -n 2 "$root/requests.log" | head -n 1)"
 case "$child" in
   *'"label":"client-a"'*) echo 'pass  subagent child in /tmp used client-a' ;;
   *) echo "FAIL  subagent child: $child"; failures=$((failures + 1)) ;;
 esac
+hub_lines=$(wc -l < "$root/hub.log")
+direct_lines=$(wc -l < "$root/requests.log")
+expect "$root/work/other" - DELEGATE "parent-after-subagent key=hub"
+child="$(tail -n +"$((direct_lines + 1))" "$root/requests.log")"
+case "$child" in
+  '{"label":"client-a"'*) [ "$(printf '%s\n' "$child" | wc -l)" -eq 1 ] && echo 'pass  subagent child of a hub parent in client-a/repo used client-a, not the hub' \
+    || { echo "FAIL  hub parent's child sent more than one direct request: $child"; failures=$((failures + 1)); } ;;
+  *) echo "FAIL  hub parent's child: ${child:-no direct request}"; failures=$((failures + 1)) ;;
+esac
+[ "$(wc -l < "$root/hub.log")" -eq $((hub_lines + 2)) ] || { echo "FAIL  hub stand-in saw $(( $(wc -l < "$root/hub.log") - hub_lines )) request(s) from the delegating run, want 2 (parent only)"; failures=$((failures + 1)); }
+grep -q '"label":"default"' "$root/hub.log" && { echo 'FAIL  the default login reached the hub'; failures=$((failures + 1)); }
+grep -q '"label":"hub"' "$root/requests.log" && { echo 'FAIL  the hub key reached the direct endpoint'; failures=$((failures + 1)); }
 
 [ ! -e "$agent/pstack-pi/profiles/nologin" ] || { echo 'FAIL  created a profile file without a login'; failures=$((failures + 1)); }
 echo "$failures failure(s)"

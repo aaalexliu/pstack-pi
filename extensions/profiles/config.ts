@@ -10,6 +10,8 @@ export interface Profile {
   name: string;
   dirs: string[];
   providers: string[];
+  /** Provider id to the base URL its requests go to inside this profile. */
+  baseUrls: Record<string, string>;
 }
 
 export interface ProfileConfig {
@@ -65,7 +67,7 @@ export function parseProfileConfig(text: string, home = homedir()): ProfileConfi
   }
   const profiles: Profile[] = [];
   for (const [name, value] of Object.entries(entries)) {
-    const { dirs, providers } = (value ?? {}) as { dirs?: unknown; providers?: unknown };
+    const { dirs, providers, baseUrls = {} } = (value ?? {}) as { dirs?: unknown; providers?: unknown; baseUrls?: unknown };
     if (!profileName.test(name) || name === defaultProfileName) {
       return { profiles: [], error: `profile "${name}" must be a lowercase slug other than "${defaultProfileName}"` };
     }
@@ -75,7 +77,15 @@ export function parseProfileConfig(text: string, home = homedir()): ProfileConfi
     const expanded = dirs.map((dir) => expandHome(dir, home));
     const relative = expanded.find((dir) => !isAbsolute(dir));
     if (relative !== undefined) return { profiles: [], error: `profile "${name}" dir "${relative}" must be absolute or start with ~/` };
-    profiles.push({ name, dirs: expanded.map(canonical), providers: [...new Set(providers)] });
+    if (typeof baseUrls !== 'object' || baseUrls === null || Array.isArray(baseUrls)) {
+      return { profiles: [], error: `profile "${name}" "baseUrls" must map provider ids to URLs` };
+    }
+    for (const [provider, url] of Object.entries(baseUrls)) {
+      // The login and the endpoint must come from the same profile, so a half-applied profile is refused upstream.
+      if (!providers.includes(provider)) return { profiles: [], error: `profile "${name}" sets a base URL for "${provider}", which is not in its "providers"` };
+      if (typeof url !== 'string' || !/^https?:\/\//u.test(url)) return { profiles: [], error: `profile "${name}" base URL for "${provider}" must start with http:// or https://` };
+    }
+    profiles.push({ name, dirs: expanded.map(canonical), providers: [...new Set(providers)], baseUrls: baseUrls as Record<string, string> });
   }
   return { profiles };
 }
@@ -96,12 +106,6 @@ function contains(dir: string, path: string): boolean {
 }
 
 export function selectProfile(config: ProfileConfig, cwd: string, inherited: string | undefined): ProfileSelection {
-  if (inherited !== undefined) {
-    if (inherited === defaultProfileName) return { profile: undefined, source: 'inherited' };
-    const profile = config.profiles.find((candidate) => candidate.name === inherited);
-    if (profile) return { profile, source: 'inherited' };
-    return { profile: undefined, source: 'inherited', warning: `${profileVariable}=${inherited} names no configured profile; using the default logins` };
-  }
   const path = canonical(cwd);
   let best: { profile: Profile; length: number } | undefined;
   for (const profile of config.profiles) {
@@ -109,7 +113,13 @@ export function selectProfile(config: ProfileConfig, cwd: string, inherited: str
       if (contains(dir, path) && dir.length > (best?.length ?? -1)) best = { profile, length: dir.length };
     }
   }
-  return best ? { profile: best.profile, source: 'directory' } : { profile: undefined, source: 'none' };
+  // A folder's own profile beats one passed down, so a child Pi working in another profile's folder uses that folder's logins and endpoints.
+  if (best) return { profile: best.profile, source: 'directory' };
+  if (inherited === undefined) return { profile: undefined, source: 'none' };
+  if (inherited === defaultProfileName) return { profile: undefined, source: 'inherited' };
+  const profile = config.profiles.find((candidate) => candidate.name === inherited);
+  if (profile) return { profile, source: 'inherited' };
+  return { profile: undefined, source: 'inherited', warning: `${profileVariable}=${inherited} names no configured profile; using the default logins` };
 }
 
 const launchKey = Symbol.for('pstack-pi.profiles.launch');
@@ -129,9 +139,9 @@ export function exportProfile(selection: ProfileSelection, env: NodeJS.ProcessEn
   env[profileVariable] = selection.profile?.name ?? defaultProfileName;
 }
 
-/** Footer text for the login that serves the current model's provider. */
+/** Footer text naming the provider and the login that serves it, such as "anthropic client-a" or "openai default". */
 export function profileStatus(profile: Profile | undefined, provider: string | undefined, ownLogin: boolean): string | undefined {
   if (!profile) return undefined;
-  if (provider === undefined || ownLogin) return `profile: ${profile.name}`;
-  return `profile: ${profile.name} (${provider}: default login)`;
+  if (provider === undefined) return `profile ${profile.name}`;
+  return `${provider} ${ownLogin ? profile.name : defaultProfileName}`;
 }

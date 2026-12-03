@@ -7,6 +7,7 @@ import {
   profileAuthPath,
   profileStatus,
   profileStatusKey,
+  profileVariable,
   selectProfile,
   type Profile,
 } from './config.ts';
@@ -35,13 +36,21 @@ type RoutedStore = CredentialStore & { [baseStoreKey]?: CredentialStore };
  * Owned providers read the profile file first and fall back to the default file. A
  * refresh of a fallback credential finds nothing in the profile file, declines, and
  * retries against the default file, so the profile file only ever gains a login made
- * inside the profile.
+ * inside the profile. Each read, login and logout of an owned provider reports whether
+ * the profile has its own login, so the caller can keep a base URL paired with it.
  */
-export function routeCredentials(base: CredentialStore, profile: ProfileFile, owned: ReadonlySet<string>): CredentialStore {
+export function routeCredentials(
+  base: CredentialStore,
+  profile: ProfileFile,
+  owned: ReadonlySet<string>,
+  pair: (providerId: string, ownLogin: boolean) => void = () => {},
+): CredentialStore {
   const routed: RoutedStore = {
     async read(providerId, options) {
       if (!owned.has(providerId)) return base.read(providerId, options);
-      return (await profile.existing()?.read(providerId, options)) ?? base.read(providerId, options);
+      const own = await profile.existing()?.read(providerId, options);
+      pair(providerId, own !== undefined);
+      return own ?? base.read(providerId, options);
     },
     async list(options) {
       const entries = new Map((await base.list(options)).map((entry) => [entry.providerId, entry]));
@@ -59,11 +68,13 @@ export function routeCredentials(base: CredentialStore, profile: ProfileFile, ow
         declined = next === undefined;
         return next;
       }, options);
+      pair(providerId, !declined && result !== undefined);
       return declined ? base.modify(providerId, fn, options) : result;
     },
     async delete(providerId, options) {
       if (!owned.has(providerId)) return base.delete(providerId, options);
       await profile.existing()?.delete(providerId, options);
+      pair(providerId, false);
     },
   };
   routed[baseStoreKey] = base;
@@ -103,6 +114,23 @@ function storeFactory(store: CredentialStore): StoreFactory | undefined {
 export default function profiles(pi: ExtensionAPI): void {
   const inherited = launchProfile();
   let installed: { credentials: RuntimeCredentials; base: CredentialStore; profile: Profile; file: ProfileFile } | undefined;
+  /** Providers whose base URL this process overrode. */
+  const overridden = new Set<string>();
+  const release = (provider: string) => {
+    if (overridden.delete(provider)) pi.unregisterProvider(provider);
+  };
+
+  /** Undo the last session's profile: logins, base URLs and footer, so no early return below can leave them behind. */
+  const uninstall = (ctx?: ExtensionContext) => {
+    syncBaseUrls = async () => {};
+    for (const provider of overridden) release(provider);
+    if (installed) installed.credentials.store = installed.base;
+    installed = undefined;
+    if (ctx?.hasUI) ctx.ui.setStatus(profileStatusKey, undefined);
+  };
+
+  /** Turn each base URL on or off from the profile file itself, before Pi locks the next request's model. */
+  let syncBaseUrls = async () => {};
 
   const showStatus = async (ctx: ExtensionContext, provider = ctx.model?.provider) => {
     if (!installed || !ctx.hasUI) return;
@@ -112,15 +140,21 @@ export default function profiles(pi: ExtensionAPI): void {
   };
 
   pi.on('session_start', async (_event, ctx) => {
+    uninstall(ctx);
     const agentDir = getAgentDir();
     const config = loadProfileConfig(agentDir);
     const notify = (message: string) => { if (ctx.hasUI) ctx.ui.notify(`[profiles] ${message}`, 'warning'); };
     if (config.error) notify(`ignoring ${agentDir}/pstack-pi/profiles.json: ${config.error}`);
-    if (config.profiles.length === 0) return;
-
+    if (config.profiles.length === 0) {
+      // Children read the same empty config, so a profile name passed down means nothing; clear it.
+      if (process.env[profileVariable] !== undefined) exportProfile({ profile: undefined, source: 'none' });
+      return;
+    }
     const selection = selectProfile(config, ctx.cwd, inherited);
     if (selection.warning) notify(selection.warning);
     exportProfile(selection);
+    const { profile } = selection;
+    if (!profile) return;
 
     const credentials = runtimeCredentials(ctx);
     const base = credentials && baseStore(credentials.store);
@@ -129,24 +163,34 @@ export default function profiles(pi: ExtensionAPI): void {
       notify('this Pi version does not expose its credential store; every session uses the default logins');
       return;
     }
-    const { profile } = selection;
-    if (!profile) {
-      credentials.store = base;
-      if (ctx.hasUI) ctx.ui.setStatus(profileStatusKey, undefined);
-      return;
-    }
     const file = profileFile(profileAuthPath(agentDir, profile.name), factory);
-    credentials.store = routeCredentials(base, file, new Set(profile.providers));
+    // A base URL is on exactly while the profile has its own login for that provider, checked on every
+    // read, login and logout, so no other key (default file or environment) reaches that endpoint.
+    const pair = (provider: string, ownLogin: boolean) => {
+      const baseUrl = profile.baseUrls[provider];
+      if (baseUrl === undefined) return;
+      if (!ownLogin) return release(provider);
+      if (overridden.has(provider)) return;
+      pi.registerProvider(provider, { baseUrl });
+      overridden.add(provider);
+    };
+    credentials.store = routeCredentials(base, file, new Set(profile.providers), pair);
     installed = { credentials, base, profile, file };
+    syncBaseUrls = async () => {
+      for (const provider of Object.keys(profile.baseUrls)) pair(provider, (await file.existing()?.read(provider)) !== undefined);
+    };
+    await syncBaseUrls();
+    for (const [provider, baseUrl] of Object.entries(profile.baseUrls)) {
+      if (!overridden.has(provider)) notify(`profile ${profile.name} has no ${provider} login, so ${provider} goes direct with the default login; run /login here to use ${baseUrl}`);
+    }
     await ctx.modelRegistry.refresh({ allowNetwork: false, providers: profile.providers } as Parameters<typeof ctx.modelRegistry.refresh>[0]);
     await showStatus(ctx);
   });
 
-  pi.on('turn_start', (_event, ctx) => showStatus(ctx));
-  pi.on('model_select', (event, ctx) => showStatus(ctx, event.model.provider));
-
-  pi.on('session_shutdown', () => {
-    if (installed) installed.credentials.store = installed.base;
-    installed = undefined;
+  pi.on('turn_start', async (_event, ctx) => {
+    if (installed) await syncBaseUrls();
+    await showStatus(ctx);
   });
+  pi.on('model_select', (event, ctx) => showStatus(ctx, event.model.provider));
+  pi.on('session_shutdown', () => uninstall());
 }
