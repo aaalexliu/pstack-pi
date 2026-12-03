@@ -91,11 +91,8 @@ The manifest contains the exact ordered `find`, `replace`, and `count` values fo
 | `skills/teach/SKILL.md` | Parent-owned research and available visual tools; keep teaching and progressive-diagram rules. The person is not in this code: workflow and one example first, then file and function names. |
 | `skills/technical-writing/SKILL.md` | Change one skill command to Pi syntax; allow short pasted proof in PR bodies and link long output. |
 | `skills/typescript-best-practices/SKILL.md` | Remove unsupported paths frontmatter. |
-<<<<<<< HEAD
-=======
 | `skills/unslop/SKILL.md` | Add rule 34 in upstream's one-line style: reject a coined local name for a step or phase. Say what happens, or use a name the code, the docs, or the user already use. |
 | `skills/why/SKILL.md` | Present the answer as a workflow and one concrete example before the evidence, with no coined phase name. |
->>>>>>> sync-2f87c85/skills-misc
 
 ## Alex's poteto-mode cuts
 
