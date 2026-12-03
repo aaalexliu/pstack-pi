@@ -143,7 +143,5 @@ export function exportProfile(selection: ProfileSelection, env: NodeJS.ProcessEn
 export function profileStatus(profile: Profile | undefined, provider: string | undefined, ownLogin: boolean): string | undefined {
   if (!profile) return undefined;
   if (provider === undefined) return `profile ${profile.name}`;
-  if (ownLogin) return `${provider} ${profile.name}`;
-  // A provider with a base URL here never borrows the default login, so it has none.
-  return provider in profile.baseUrls ? `${provider} ${profile.name} (no login)` : `${provider} ${defaultProfileName}`;
+  return `${provider} ${ownLogin ? profile.name : defaultProfileName}`;
 }
