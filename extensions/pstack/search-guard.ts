@@ -10,7 +10,6 @@ export const stashHint = 'Blocked: this repo has linked worktrees, and all of th
 export const mergeHint = 'Blocked: JOB_RUNNER_NO_MERGE is set, so Alex merges this repo\'s PRs, never an agent. Once every check on the head passed and the latest review names it with `verdict: clean`, ask him to merge with `ticket.ts ask`: the PR link, the review verdict, and "comment here once merged", since a merge on GitHub does not wake you. Then leave the ticket In Review and end. A sub-lead ends its turn with the PR ready instead.';
 export const sharedWriteHint = (target: string): string => `Shared-system write: this command names \`${target}\`, a shared environment. Before it runs, write one line of reply text, not thinking, naming the command, the target, and whether the target is local or hosted, such as "Running \`sh scripts/migrate.sh ${target}\` against ${target} (hosted)." Then call it again in the message that holds the line. This is a routine redirect, not a papercut.`;
 
-// Words that name a shared environment when they stand alone, as in `migrate.sh staging`, or follow `=`, as in `--env=prod`.
 const sharedTargets = new Set(['staging', 'prod', 'production']);
 
 const maxFindDepth = 3;
@@ -445,7 +444,6 @@ export function registerSearchGuard(pi: ExtensionAPI): void {
     if (!isToolCallEventType('bash', event)) return;
     const reason = searchGuardReason(event.input.command, ctx.cwd);
     if (reason) return { block: true, reason };
-    // Agents named a shared write only in their final report, whatever the prompt said (ALE-394), so the hook asks for it.
     const target = sharedTarget(event.input.command);
     if (target && !namesSharedWrite(callingMessageText(ctx), target)) return { block: true, reason: sharedWriteHint(target) };
   });
