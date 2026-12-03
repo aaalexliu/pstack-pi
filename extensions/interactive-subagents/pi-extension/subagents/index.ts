@@ -1487,6 +1487,8 @@ async function launchSubagent(
   } else if (process.env.PI_CODING_AGENT_DIR) {
     env.PI_CODING_AGENT_DIR = process.env.PI_CODING_AGENT_DIR;
   }
+  // pstack-pi: a pane starts from the multiplexer's env, not this process's, so pass the auth profile on.
+  if (process.env.PI_AUTH_PROFILE) env.PI_AUTH_PROFILE = process.env.PI_AUTH_PROFILE;
 
   if (denySet.size > 0) {
     env.PI_DENY_TOOLS = [...denySet].join(",");
@@ -2372,6 +2374,9 @@ export default function subagentsExtension(pi: ExtensionAPI) {
         const resumeEnvParts: string[] = [];
         if (process.env.PI_CODING_AGENT_DIR) {
           resumeEnvParts.push(`PI_CODING_AGENT_DIR=${shellEscape(process.env.PI_CODING_AGENT_DIR)}`);
+        }
+        if (process.env.PI_AUTH_PROFILE) {
+          resumeEnvParts.push(`PI_AUTH_PROFILE=${shellEscape(process.env.PI_AUTH_PROFILE)}`);
         }
         resumeEnvParts.push(`PI_DENY_TOOLS=${shellEscape([...resolveDenyTools(null)].join(","))}`);
         resumeEnvParts.push(`PI_SUBAGENT_NAME=${shellEscape(name)}`);
