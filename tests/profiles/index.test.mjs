@@ -98,18 +98,24 @@ test('reading never creates the profile file; logging in does', async () => {
   assert.ok(profileFile(join(dir, 'present.json'), MemoryStore).existing());
 });
 
-test('session_start swaps the store inside the profile, exports it, and shutdown restores the original', async () => {
+test('session_start swaps the store and base URLs inside the profile, exports it, and shutdown restores the originals', async () => {
   const agentDir = await mkdtemp(join(tmpdir(), 'pstack-profiles-agent-'));
   const work = join(agentDir, 'work');
   await mkdir(join(work, 'client-a/repo'), { recursive: true });
   await mkdir(join(agentDir, 'pstack-pi'));
-  await writeFile(join(agentDir, 'pstack-pi/profiles.json'), JSON.stringify({ profiles: { 'client-a': { dirs: [join(work, 'client-a')], providers: ['anthropic'] } } }));
+  await writeFile(join(agentDir, 'pstack-pi/profiles.json'), JSON.stringify({ profiles: { 'client-a': { dirs: [join(work, 'client-a')], providers: ['anthropic'], baseUrls: { anthropic: 'https://hub.example:8317' } } } }));
   process.env.PI_CODING_AGENT_DIR = agentDir;
   delete process.env[profileVariable];
 
   /** @type {Map<string, any>} */
   const handlers = new Map();
-  profiles(/** @type {any} */ ({ on: (/** @type {string} */ name, /** @type {any} */ handler) => handlers.set(name, handler) }));
+  /** @type {string[]} */
+  const providerCalls = [];
+  profiles(/** @type {any} */ ({
+    on: (/** @type {string} */ name, /** @type {any} */ handler) => handlers.set(name, handler),
+    registerProvider: (/** @type {string} */ name, /** @type {any} */ config) => providerCalls.push(`register ${name} ${config.baseUrl}`),
+    unregisterProvider: (/** @type {string} */ name) => providerCalls.push(`unregister ${name}`),
+  }));
   const original = new MemoryStore({ anthropic: personal });
   const credentials = { store: /** @type {any} */ (original) };
   /** @type {any[]} */
@@ -129,19 +135,22 @@ test('session_start swaps the store inside the profile, exports it, and shutdown
   assert.equal(baseStore(credentials.store), original);
   assert.equal(process.env[profileVariable], 'client-a');
   assert.deepEqual(refreshed, [{ allowNetwork: false, providers: ['anthropic'] }]);
-  assert.equal(statuses.at(-1), 'profile: client-a (anthropic: default login)');
+  assert.deepEqual(providerCalls, ['register anthropic https://hub.example:8317']);
+  assert.equal(statuses.at(-1), 'anthropic default');
   assert.equal(existsSync(join(agentDir, 'pstack-pi/profiles/client-a/auth.json')), false);
 
   await credentials.store.modify('anthropic', async () => clientA);
   assert.equal(original.data.anthropic, personal);
   await handlers.get('turn_start')({}, ctx(join(work, 'client-a/repo')));
-  assert.equal(statuses.at(-1), 'profile: client-a');
+  assert.equal(statuses.at(-1), 'anthropic client-a');
   await handlers.get('model_select')({ model: { provider: 'openai', id: 'gpt-6-astra' } }, ctx(join(work, 'client-a/repo')));
-  assert.equal(statuses.at(-1), 'profile: client-a (openai: default login)');
+  assert.equal(statuses.at(-1), 'openai default');
 
   handlers.get('session_shutdown')();
   assert.equal(credentials.store, original);
+  assert.deepEqual(providerCalls, ['register anthropic https://hub.example:8317', 'unregister anthropic']);
   await handlers.get('session_start')({}, ctx(work));
   assert.equal(credentials.store, original);
   assert.equal(process.env[profileVariable], 'default');
+  assert.equal(providerCalls.length, 2, 'a session outside the profile registers no base URL');
 });

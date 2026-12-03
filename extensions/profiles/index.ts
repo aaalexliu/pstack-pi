@@ -103,6 +103,11 @@ function storeFactory(store: CredentialStore): StoreFactory | undefined {
 export default function profiles(pi: ExtensionAPI): void {
   const inherited = launchProfile();
   let installed: { credentials: RuntimeCredentials; base: CredentialStore; profile: Profile; file: ProfileFile } | undefined;
+  let overridden: string[] = [];
+  const restoreBaseUrls = () => {
+    for (const provider of overridden) pi.unregisterProvider(provider);
+    overridden = [];
+  };
 
   const showStatus = async (ctx: ExtensionContext, provider = ctx.model?.provider) => {
     if (!installed || !ctx.hasUI) return;
@@ -130,6 +135,7 @@ export default function profiles(pi: ExtensionAPI): void {
       return;
     }
     const { profile } = selection;
+    restoreBaseUrls();
     if (!profile) {
       credentials.store = base;
       if (ctx.hasUI) ctx.ui.setStatus(profileStatusKey, undefined);
@@ -138,6 +144,10 @@ export default function profiles(pi: ExtensionAPI): void {
     const file = profileFile(profileAuthPath(agentDir, profile.name), factory);
     credentials.store = routeCredentials(base, file, new Set(profile.providers));
     installed = { credentials, base, profile, file };
+    for (const [provider, baseUrl] of Object.entries(profile.baseUrls)) {
+      pi.registerProvider(provider, { baseUrl });
+      overridden.push(provider);
+    }
     await ctx.modelRegistry.refresh({ allowNetwork: false, providers: profile.providers } as Parameters<typeof ctx.modelRegistry.refresh>[0]);
     await showStatus(ctx);
   });
@@ -148,5 +158,6 @@ export default function profiles(pi: ExtensionAPI): void {
   pi.on('session_shutdown', () => {
     if (installed) installed.credentials.store = installed.base;
     installed = undefined;
+    restoreBaseUrls();
   });
 }

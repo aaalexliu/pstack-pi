@@ -43,14 +43,31 @@ test('the deepest configured folder wins, matched on real paths and whole segmen
   assert.deepEqual(pick(join(root, 'elsewhere')), { profile: undefined, source: 'none' });
 });
 
-test('a profile inherited from a parent Pi beats the folder', async () => {
+test("a folder's own profile beats an inherited one, which still covers folders with none", async () => {
   const root = await tree();
   const profiles = config(root);
   assert.equal(selectProfile(profiles, join(root, 'elsewhere'), 'client-a').profile?.name, 'client-a');
-  assert.deepEqual(selectProfile(profiles, join(root, 'clients/client-a/repo'), 'default'), { profile: undefined, source: 'inherited' });
-  const unknown = selectProfile(profiles, join(root, 'clients/client-a/repo'), 'ghost');
+  assert.deepEqual(selectProfile(profiles, join(root, 'elsewhere'), 'default'), { profile: undefined, source: 'inherited' });
+  assert.equal(selectProfile(profiles, join(root, 'clients/client-a/repo'), 'clients').profile?.name, 'client-a');
+  assert.equal(selectProfile(profiles, join(root, 'clients/client-a/repo'), 'default').profile?.name, 'client-a');
+  const unknown = selectProfile(profiles, join(root, 'elsewhere'), 'ghost');
   assert.equal(unknown.profile, undefined);
   assert.match(unknown.warning ?? '', /PI_AUTH_PROFILE=ghost/u);
+});
+
+test('base URLs parse per provider and must belong to a provider the profile logs in to', () => {
+  const ok = parseProfileConfig('{"profiles": {"hub": {"dirs": ["/x"], "providers": ["anthropic"], "baseUrls": {"anthropic": "https://hub.example:8317"}}}}');
+  assert.deepEqual(ok.profiles[0]?.baseUrls, { anthropic: 'https://hub.example:8317' });
+  assert.deepEqual(parseProfileConfig('{"profiles": {"plain": {"dirs": ["/x"], "providers": ["anthropic"]}}}').profiles[0]?.baseUrls, {});
+  for (const [baseUrls, pattern] of [
+    ['{"openai": "https://hub.example"}', /not in its "providers"/u],
+    ['{"anthropic": "hub.example"}', /http/u],
+    ['["https://hub.example"]', /map provider ids/u],
+  ]) {
+    const parsed = parseProfileConfig(`{"profiles": {"hub": {"dirs": ["/x"], "providers": ["anthropic"], "baseUrls": ${baseUrls}}}}`);
+    assert.deepEqual(parsed.profiles, []);
+    assert.match(parsed.error ?? '', /** @type {RegExp} */ (pattern));
+  }
 });
 
 test('bad config disables every profile and says why', () => {
