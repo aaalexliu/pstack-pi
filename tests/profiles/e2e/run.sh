@@ -10,10 +10,12 @@ port="${PROFILES_E2E_PORT:-47811}"
 mock=""
 hub=""
 failures=0
+sock="pstack-profiles-e2e-$$"
 
 cleanup() {
   [ -n "$mock" ] && kill "$mock" 2>/dev/null || true
   [ -n "$hub" ] && kill "$hub" 2>/dev/null || true
+  tmux -L "$sock" kill-server 2>/dev/null || true
   rm -rf "$root"
 }
 trap cleanup EXIT
@@ -38,12 +40,24 @@ CHILD_MODEL=anthropic/claude-haiku-5-5 CHILD_CWD="$root/work/client-a/repo" node
 hub=$!
 sleep 1
 
-# expect <cwd> <inherited profile or -> <prompt> <expected last line>
+direct() { "$@"; }
+
+# in_tmux <command...>: run the command in a pane of a private tmux server whose environment has no
+# profile or other multiplexer, and print its output. Subagents then open as tmux panes from any terminal.
+in_tmux() {
+  env -u PI_AUTH_PROFILE -u TMUX -u TMUX_PANE -u CMUX_SOCKET_PATH -u PI_SUBAGENT_MUX \
+    tmux -L "$sock" -f /dev/null new-session -d -c "$PWD" "$(printf '%q ' "$@")> $(printf '%q' "$root/tmux.out") 2>&1; tmux wait-for -S e2e"
+  tmux -L "$sock" wait-for e2e
+  cat "$root/tmux.out"
+}
+
+# expect <cwd> <inherited profile or -> <prompt> <expected last line>, run through $launch
+launch=direct
 expect() {
   local cwd="$1" inherited="$2" prompt="$3" want="$4" got
   local env=(env -u PI_AUTH_PROFILE "PI_CODING_AGENT_DIR=$agent" PI_OFFLINE=1)
   [ "$inherited" != - ] && env+=("PI_AUTH_PROFILE=$inherited")
-  got="$(cd "$cwd" && "${env[@]}" pi -p --session-dir "$root/sessions" "$prompt" 2>&1 | tail -n 1)"
+  got="$(cd "$cwd" && "$launch" "${env[@]}" pi -p --session-dir "$root/sessions" "$prompt" 2>&1 | tail -n 1)"
   if [ "$got" = "$want" ]; then
     printf 'pass  %-34s %-8s %s\n' "${cwd#"$root"/}" "$inherited" "$got"
   else
@@ -59,12 +73,21 @@ expect "$root/work/hubless" - hi key=default
 expect /tmp client-a hi key=client-a
 expect "$root/work/client-a/repo" default hi key=client-a
 expect "$root/work/client-a/repo" hub hi key=client-a
+# child_check <where>: the request before the parent's last one came from its child, with client-a.
+child_check() {
+  local child
+  child="$(tail -n 2 "$root/requests.log" | head -n 1)"
+  case "$child" in
+    *'"label":"client-a"'*) echo "pass  subagent child in /tmp used client-a$1" ;;
+    *) echo "FAIL  subagent child$1: $child"; failures=$((failures + 1)) ;;
+  esac
+}
 expect "$root/work/client-a/repo" - DELEGATE "parent-after-subagent key=client-a"
-child="$(tail -n 2 "$root/requests.log" | head -n 1)"
-case "$child" in
-  *'"label":"client-a"'*) echo 'pass  subagent child in /tmp used client-a' ;;
-  *) echo "FAIL  subagent child: $child"; failures=$((failures + 1)) ;;
-esac
+child_check ""
+launch=in_tmux
+expect "$root/work/client-a/repo" - DELEGATE "parent-after-subagent key=client-a"
+child_check " (tmux pane)"
+launch=direct
 hub_lines=$(wc -l < "$root/hub.log")
 direct_lines=$(wc -l < "$root/requests.log")
 expect "$root/work/other" - DELEGATE "parent-after-subagent key=hub"
