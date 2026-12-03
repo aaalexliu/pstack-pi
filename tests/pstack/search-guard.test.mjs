@@ -271,6 +271,9 @@ test('finds each program run against a shared environment named as its own word 
     ['echo $(scripts/migrate.sh prod)', [['migrate.sh', 'prod']]],
     ['sh scripts/migrate.sh staging; sh scripts/migrate.sh production', [['migrate.sh', 'staging'], ['migrate.sh', 'production']]],
     ['sh scripts/db.sh staging "SELECT 1"; sh scripts/db.sh staging "SELECT 2"', [['db.sh', 'staging']]],
+    ['DEPLOY_ENV=staging bash -lc "./deploy"', [['deploy', 'staging']]],
+    ['env DEPLOY_ENV=staging bash -lc "./deploy"', [['deploy', 'staging']]],
+    [`bash -c 'echo a=staging'`, [['echo', 'staging']]],
   ])) assert.deepEqual(sharedWrites(command), writes.map(([program, target]) => ({ program, target })), command);
 });
 
@@ -313,4 +316,8 @@ test('the tool_call hook asks for one line per shared-environment program before
   const both = 'sh scripts/migrate.sh staging; sh scripts/migrate.sh production';
   assert.deepEqual(await call(both, 'Running `sh scripts/migrate.sh staging` against staging (hosted).'), { block: true, reason: sharedWriteHint([{ program: 'migrate.sh', target: 'production' }]) }, 'only staging announced');
   assert.equal(await call(both, 'Running `migrate.sh staging` against staging (hosted).\nRunning `migrate.sh production` against production (hosted).'), undefined);
+  for (const wrapped of ['DEPLOY_ENV=staging bash -lc "./deploy"', 'env DEPLOY_ENV=staging bash -lc "./deploy"']) {
+    assert.deepEqual(await call(wrapped, ''), { block: true, reason: sharedWriteHint([{ program: 'deploy', target: 'staging' }]) }, wrapped);
+    assert.equal(await call(wrapped, 'Running `./deploy` against staging (hosted).'), undefined, wrapped);
+  }
 });

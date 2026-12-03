@@ -419,16 +419,24 @@ export function sharedWrites(command: string): SharedWrite[] {
       const head = words[0];
       if (!head) continue;
       let program = base(head.text);
+      let script: Word | undefined;
       if (shells.has(program)) {
         const flag = words.findIndex((word) => /^-[a-z]*c[a-z]*$/u.test(word.text));
-        if (flag !== -1) {
-          visit(parseScript(words[flag + 1]?.text ?? '', 0).items);
-          continue;
+        if (flag === -1) {
+          const file = words.slice(1).find((word) => !word.text.startsWith('-'));
+          if (file) program = base(file.text);
+        } else {
+          // A target on the shell itself, as in `DEPLOY_ENV=staging bash -c './deploy'`, belongs to the script's first program.
+          script = words[flag + 1];
+          const inner = parseScript(script?.text ?? '', 0).items;
+          visit(inner);
+          const first = inner.find((entry) => entry.kind === 'command');
+          const firstHead = first?.kind === 'command' ? stripPrefixes(first.words)[0] : undefined;
+          if (firstHead) program = base(firstHead.text);
         }
-        const script = words.slice(1).find((word) => !word.text.startsWith('-'));
-        if (script) program = base(script.text);
       }
       for (const word of item.words) {
+        if (word === script) continue;
         const target = word.text.slice(word.text.indexOf('=') + 1).toLowerCase();
         if (sharedTargets.has(target) && !writes.some((write) => write.program === program && write.target === target)) writes.push({ program, target });
       }
