@@ -71,6 +71,7 @@ expect "$root/work/other" - hi key=hub
 expect "$root/work/nologin" - hi key=default
 expect "$root/work/hubless" - hi key=default
 expect /tmp client-a hi key=client-a
+resume_session="$(ls -t "$root"/sessions/*.jsonl | head -n 1)"
 expect "$root/work/client-a/repo" default hi key=client-a
 expect "$root/work/client-a/repo" hub hi key=client-a
 # child_check <where>: the request before the parent's last one came from its child, with client-a.
@@ -87,6 +88,15 @@ child_check ""
 launch=in_tmux
 expect "$root/work/client-a/repo" - DELEGATE "parent-after-subagent key=client-a"
 child_check " (tmux pane)"
+# A parent in /tmp that inherited client-a resumes the /tmp session in a tmux pane. Its last line
+# depends on when the child's result arrives, so only the child's request is checked.
+(cd /tmp && in_tmux env "PI_CODING_AGENT_DIR=$agent" PI_OFFLINE=1 PI_AUTH_PROFILE=client-a pi -p --session-dir "$root/sessions" "RESUME $resume_session" > /dev/null)
+resumed="$(grep '"resumed":true' "$root/requests.log" || true)"
+if [ -n "$resumed" ] && ! printf '%s\n' "$resumed" | grep -qv '^{"label":"client-a"'; then
+  echo 'pass  resumed child in /tmp used client-a (tmux pane)'
+else
+  echo "FAIL  resumed child: ${resumed:-no request}"; failures=$((failures + 1))
+fi
 launch=direct
 hub_lines=$(wc -l < "$root/hub.log")
 direct_lines=$(wc -l < "$root/requests.log")
