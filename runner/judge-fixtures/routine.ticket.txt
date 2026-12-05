@@ -1,0 +1,25 @@
+ALE-9001: logscrub: strip secrets from support logs before upload (In Progress, unassigned)
+https://linear.app/example/issue/ALE-9001
+
+## Goal
+Support uploads customer logs to the search index. Strip passwords and tokens from each log first.
+
+## Not doing
+A general parser for every config format.
+
+## Done when
+`npm test` passes, and `logscrub fixtures/corpus.log` prints the corpus with every password and token value replaced by `[stripped]`. The corpus holds `password=`, `password: "..."` and `token=` lines.
+
+Sub-issues:
+- ALE-9002 (In Progress): Strip patterns for passwords and tokens
+
+Comments, oldest first:
+
+Alex Liu, Dec 4, 10:12 AM EST (comment 1b2c3d4e-0000-4000-8000-000000000001):
+Decision: keep the stripper a basic regex list, not a parser.
+
+runner, Dec 4, 10:30 AM EST (comment 1b2c3d4e-0000-4000-8000-000000000002):
+**Start note** Goal: strip secrets before upload with a regex list, per Alex's decision above. Not doing: a parser. Plan in ALE-9002.
+
+runner, Dec 5, 8:40 AM EST (comment 1b2c3d4e-0000-4000-8000-000000000003):
+Review round 3 on PR 41 (single-quoted passwords): verdict must-fix. `password='a\'b'` leaves `b'` after the strip. Rounds 1 and 2 found the same class with other escaped quotes. Every line in `fixtures/corpus.log` strips clean.

@@ -781,7 +781,7 @@ async function investigate(ctx: Ctx, w: Work, quiet: number) {
     `Linear issue id: ${w.id}. Team: ${ctx.config.team}. Alex in Linear: ${ctx.config.askAssignee}.`,
     `The lead went quiet a second time since the runner nudged it: its session logs have had no write for ${quiet} minutes.`,
     `Lead tmux session: ${w.key}. Lead Pi session id: ${sessionId(w)}. Worktree: ${w.dir} on ${w.branch}.`,
-    `Session logs of the lead and its subagents: ${sessionFolder(w.dir)}.`,
+    `Session logs of the lead and its subagents: ${sessionFolder(w.dir)}. Prompts: ${PROMPTS}.`,
   ].join('\n'));
   const script = rf(w, 'stall.sh');
   rmSync(rf(w, 'stall-start-failed'), { force: true });

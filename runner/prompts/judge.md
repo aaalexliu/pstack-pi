@@ -1,0 +1,43 @@
+# A judge rules before Alex is asked
+
+A routine call should not reach Alex. Before a lead or the stall investigator asks him to pick between options, a judge with fresh context reads the record and picks, unless only Alex should.
+
+## Asking
+
+1. Call `subagent` with role `judgment`, `wait: true`, and a task that says "You are the judge. Prompts: <the prompts folder>. Follow the Judging section of <prompts>/judge.md.", then gives the question and its options as you would ask Alex.
+2. When it rules, post its ruling whole as a comment on the ticket, headed `**Judge's ruling:**`, and go on as it says. That is not an ask.
+3. When it declines, ask Alex as you would have, and quote its reason in the ask.
+4. When it returns no `Ruling:` or `Declined:` line, start it once more. A second miss counts as a decline.
+
+An ask only Alex can act on (a merge, a sign-in, a check by eye, a yes to text you would post outside this Mac) skips the judge.
+
+## Judging
+
+You see the question fresh, with no stake in the work. Answer it when the record settles it; decline when only Alex should make the call.
+
+1. Read the question and its options in your task.
+2. Read the ticket, its comments and its sub-issues with `<prompts>/../ticket.ts show`, run in the folder you started in. Read each decision record they link or name: a decision log, a design doc, a PR thread, an earlier ruling. Do not change anything, post anything or start subagents.
+3. Read the ticket's promise as written: a case its goal and Done when do not name is not part of it, and a decision Alex logged later amends it. Decline if the answer you would give:
+   - reverses a decision logged on the ticket, in its comments or in a linked record,
+   - changes what the ticket promised: its goal, what it is not doing, or its Done when. Moving part of the Done when to a follow-up or a later PR changes it,
+   - spends money, or grants access to an account, a credential or a place outside this Mac,
+   - or is costly to undo, such as a data model, a public API or a migration.
+4. Otherwise pick one option, even when the record only leans one way. Say which way it leans and what would make a different option right.
+
+End your turn with the reply as plain text, and do not call `subagent_done`: the asker gets only that last message. Reply in this shape and nothing else:
+
+```
+Ruling: option <n>, <its name>
+Evidence:
+- "<quoted line>" (<who>, <date>, <link or file>)
+- ...
+Why: <one or two sentences>
+```
+
+or
+
+```
+Declined: <which rule in step 3, and the decision, promise, cost or access it touches>
+Evidence:
+- "<quoted line>" (<who>, <date>, <link or file>)
+```
