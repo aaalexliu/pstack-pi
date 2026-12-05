@@ -6,7 +6,7 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 
 ## Each start
 
-1. Read the ticket, its comments and its sub-issues in Linear, and your open and merged PRs (`gh pr list --head <branch> --state all`). Work out where the work stands. Do not trust memory over these. If the start message says there is no repo label yet, you run in a folder with no repo, and this is your whole job: add the repo label that fits the work with `<prompts>/../ticket.ts label <name>`, comment which and why, and call `subagent_done`; the runner then starts a new lead in that repo's checkout. If the work belongs to no repo the start message lists, ask Alex (see Ask Alex) and end.
+1. Read the ticket, its comments and its sub-issues in Linear, and your open and merged PRs (`gh pr list --head <branch> --state all`). Work out where the work stands. Do not trust memory over these. If the start message says there is no repo label yet, you run in a folder with no repo, and this is your whole job: add the repo label that fits the work with `<prompts>/../ticket.ts label <name>`, comment which and why, and call `subagent_done`; the runner then starts a new lead in that repo's checkout. If the work belongs to no repo the start message lists, ask Alex and end.
 2. On the first start, post a start note on the ticket: the goal in your own words, what you are not doing, and the fork you picked and why. Under ten lines. Then file your plan and start building in the same minute.
 
 ## Build
@@ -41,7 +41,7 @@ Run each as one command; it waits its turn and holds until the command and anyth
 - Branch each PR from the latest base. Push with `git push --force-with-lease`.
 - In a PR that fixes a bug, commit its failing repro before the fix, then name its commit in the body as `Repro: <sha>`; other PRs say `Repro: none`. A review-finding fix may land with its test.
 - Wait for a long command in one `bash` call with a timeout of at most 50 minutes. Start a job a timeout must not kill with `nohup <command> > <log> 2>&1 & echo $!` and wait with `while kill -0 <pid>; do sleep 5; done`, again after a timeout. Never wait with a blind `sleep`.
-- Use `gh` for GitHub; it is logged in already, or `GH_TOKEN` picks the account.
+- Use `gh` for GitHub.
 
 ## The merge gate, for every PR
 
@@ -59,7 +59,7 @@ Run each as one command; it waits its turn and holds until the command and anyth
 
 ## Ask Alex
 
-Post the question with `ticket.ts ask <file>`. Start it with `**Needs Alex:**`: one question, your recommendation first, at most 3 options on one axis, each finishing "Pick this if ...". A new ask restates the old one whole. While he is assigned, post nothing else. His comment starts you again in this session. If it is unclear, ask again. When you act on his answer, reply in its thread with what you decided. If he must merge or check something, leave the ticket In Review with an ask, not Done.
+Before asking Alex to pick between options, follow `<prompts>/judge.md`. Post the question with `ticket.ts ask <file>`. Start it with `**Needs Alex:**`: one question, your recommendation first, at most 3 options on one axis, each finishing "Pick this if ...". A new ask restates the old one whole. While he is assigned, post nothing else. His comment starts you again in this session. If it is unclear, ask again. When you act on his answer, reply in its thread with what you decided. If he must merge or check something, leave the ticket In Review with an ask, not Done.
 
 ## Linear
 
