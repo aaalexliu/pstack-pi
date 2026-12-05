@@ -13,7 +13,7 @@
 // The ticket's key, title, description and review model come from the .runner/work.json the runner writes, found as
 // `ticket.ts` finds it, so it works in a sub-lead's worktree too. When a `Fixes` line in the PR body names a sub-issue
 // of the ticket, that sub-issue is the reviewer's goal, and the ticket and its other sub-issues are context only.
-// The reviewer runs with this folder first on PATH, so a PR's proof that calls `vm-slot` or `screen-lock` by bare name
+// The reviewer runs with this folder first on PATH, so a PR's proof that calls `vm-slot`, `screen-lock` or `heavy-slot` by bare name
 // runs as written. JOB_RUNNER_PI replaces the pi binary, for tests.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';

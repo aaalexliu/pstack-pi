@@ -1,0 +1,24 @@
+#!/bin/sh
+# heavy-slot run KEY -- <command> [args...]
+# Runs a heavy step (a full test suite, a stress or repeat loop, CPU burners) while it holds this Mac's one heavy slot, so
+# one lead's heavy run never stacks on another's. A second run waits and names the holder. The command sees HEAVY_SLOT=KEY,
+# so a load tool can refuse to start burners outside the slot.
+# The slot is a kernel file lock (lockf) on an open file that the command and its children inherit, as in screen-lock:
+# it stays held while any of them runs and frees itself when the last one ends, however it ends, so no slot goes stale.
+# The lock file names its last holder. HEAVY_SLOT_LOCK overrides its path, for tests.
+if [ $# -lt 4 ] || [ "$1" != run ] || [ "$3" != -- ]; then
+  echo 'usage: heavy-slot run KEY -- <command> [args...]' >&2
+  exit 64
+fi
+key=$2
+shift 3
+lock=${HEAVY_SLOT_LOCK:-/tmp/heavy-slot.lock}
+exec 9>>"$lock" || exit 73
+if ! lockf -s -t 0 9; then
+  echo "heavy-slot: $key waits for the heavy slot, held by $(cat "$lock"); lsof $lock lists what has it open" >&2
+  # macOS lockf busy-loops on flock when it waits on an fd, burning a core, so poll once a second instead.
+  until lockf -s -t 0 9; do sleep 1; done
+fi
+echo "$key since $(date "+%-I:%M %p %Z")" >"$lock"
+export HEAVY_SLOT="$key"
+exec "$@"
