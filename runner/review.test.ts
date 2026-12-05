@@ -56,7 +56,7 @@ process.title = 'pi'; // as Pi does, so ps shows no arguments
 const args = process.argv.slice(2);
 fs.writeFileSync(${JSON.stringify(file('pi.json'))}, JSON.stringify(args));
 // What a bare name in a PR's proof finds, through the non-login bash -c that Pi's bash tool runs with Pi's environment.
-for (const name of ['vm-slot', 'screen-lock']) fs.appendFileSync(${JSON.stringify(file('which.log'))}, name + ': ' + require('node:child_process').spawnSync('/bin/bash', ['-c', 'command -v ' + name], { encoding: 'utf8' }).stdout);
+for (const name of ['vm-slot', 'screen-lock', 'heavy-slot']) fs.appendFileSync(${JSON.stringify(file('which.log'))}, name + ': ' + require('node:child_process').spawnSync('/bin/bash', ['-c', 'command -v ' + name], { encoding: 'utf8' }).stdout);
 fs.appendFileSync(${JSON.stringify(file('pi.log'))}, args[args.indexOf('--session-id') + 1] + '\\n');
 const task = args.at(-1);
 const fact = (re) => task.match(re)[1];
@@ -176,11 +176,12 @@ test('the record names the PR head the command read, the new session and the ask
   assert.equal(r.out.trim(), record);
 });
 
-test("the reviewer's shell finds a bare vm-slot and screen-lock as the runner's copies, so it can rerun a PR's proof as written", () => {
+test("the reviewer's shell finds a bare vm-slot, screen-lock and heavy-slot as the runner's copies, so it can rerun a PR's proof as written", () => {
   const t = setup();
   const r = t.review(['7', '--round', '1', '--trigger', 'first']);
   assert.equal(r.code, 0, r.err);
-  assert.equal(t.which(), `vm-slot: ${path.join(import.meta.dirname, 'vm-slot')}\nscreen-lock: ${path.join(import.meta.dirname, 'screen-lock')}\n`);
+  assert.equal(t.which(), `vm-slot: ${path.join(import.meta.dirname, 'vm-slot')}\nscreen-lock: ${path.join(import.meta.dirname, 'screen-lock')}\n` +
+    `heavy-slot: ${path.join(import.meta.dirname, 'heavy-slot')}\n`);
 });
 
 test('a PR that fixes a sub-issue gets it as the goal, with the ticket and its open sibling sub-issues as context only', () => {
