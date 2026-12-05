@@ -654,7 +654,7 @@ function envScript(ctx: Ctx, w: Work, name: string, failed: string) {
   ];
 }
 
-async function launch(ctx: Ctx, w: Work, events: Event[], running: Work[]) {
+async function launch(ctx: Ctx, w: Work, events: Event[], running: Work[], seen: string) {
   let fellBack: string | undefined;
   if (w.repo) fellBack = await checkout(ctx.config, ctx.config.repos[w.repo], w); else mkdirSync(rf(w, ''), { recursive: true });
   if (!sessionId(w)) put(rf(w, 'session-id'), randomUUID());
@@ -671,7 +671,7 @@ async function launch(ctx: Ctx, w: Work, events: Event[], running: Work[]) {
     `if [ -f .runner/takeover ]; then mv .runner/takeover .runner/held; ${pi()}; rm -f .runner/held; fi`,
     '',
   ].join('\n'));
-  writeState(ctx.config, w.key, { seen: new Date().toISOString(), dir: w.dir });
+  writeState(ctx.config, w.key, { seen, dir: w.dir });
   await run(bin('tmux'), ['kill-session', '-t', session(w.key)], w.dir);
   const pane = await must(bin('tmux'), ['new-session', '-d', '-s', w.key, '-x', '200', '-y', '50', '-c', w.dir, '-P', '-F', '#{pane_id}', `sh ${sh(rf(w, 'lead.sh'))}`], w.dir);
   put(rf(w, 'pane'), pane);
@@ -875,7 +875,7 @@ async function reapClosed(ctx: Ctx, open: Issue[]) {
  * is not in the list, so a webhook about it does nothing. `audit` marks the backup poll, which logs each event no webhook delivered.
  */
 async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts: { only?: string[]; audit?: boolean } = {}) {
-  const { config, linear } = ctx;
+  const { config, linear } = ctx, read = new Date().toISOString();
   let swapIns: number | undefined;
   const tickets: { w: Work; ticket: Ticket | null; live: boolean; lost?: string }[] = [];
   const issues = await linear.issues();
@@ -955,11 +955,12 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
       // The move is the runner's own, so it is not an event. A crash before the start is recorded starts the lead
       // once more on the same events; after it, nothing new means an ask (model/Ticket.tla, NoSpin).
       if (ticket.state === 'unstarted') await linear.setState(w.id, 'In Progress');
+      // `seen` is when this pass began reading Linear (or its newest event, if later), so an event during a slow checkout stays new, and only a new event retries a failed start.
+      const seen = [read, move.events.at(-1)!.at].sort().at(-1)!;
       try {
-        await launch(ctx, w, move.events, running.map((r) => r.w));
+        await launch(ctx, w, move.events, running.map((r) => r.w), seen);
       } catch (error) {
-        // Record the attempt, so only a new event retries a failed start.
-        writeState(config, w.key, { ...readState(config, w), seen: new Date().toISOString() });
+        writeState(config, w.key, { ...readState(config, w), seen });
         await ask(ctx, w, `the runner could not start the lead: ${message(error).split('\n')[0]}`);
         continue;
       }
