@@ -49,7 +49,7 @@ const local = (at: string) => new Date(at).toLocaleString('en-US', { month: 'sho
 
 /**
  * The lead's Linear commands for its own ticket. They go through the runner's Linear client, so a lead asks Alex
- * exactly as the runner does: assign him, then comment. Returns what to print.
+ * exactly as the runner does: one comment that mentions him. Returns what to print.
  */
 export async function ticket(argv: string[], o: { cwd: string; config?: Config; fetchFn?: typeof fetch; stdin?: () => string }): Promise<string> {
   const [command, ...args] = argv;
@@ -208,9 +208,8 @@ export async function ticket(argv: string[], o: { cwd: string; config?: Config; 
     return `Labeled ${work.key} ${name}.`;
   }
   const text = body(args[0]);
-  await linear.assign(work.id, true);
-  await linear.comment(work.id, text);
-  return `Assigned ${work.key} to ${config.askAssignee} and posted the ask.`;
+  await linear.ask(work.id, text);
+  return `Posted the ask on ${work.key}, mentioning ${config.askAssignee}.`;
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

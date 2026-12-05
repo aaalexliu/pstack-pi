@@ -19,7 +19,7 @@ export type Config = {
   ghTokenCommand?: string;
   team: string;
   runnerUser: string;
-  /** Alex's Linear name. A ticket assigned to him waits for him. */
+  /** Alex's Linear name. An ask mentions him, and only his comment answers it. */
   askAssignee: string;
   repos: Record<string, Repo>;
   models: { lead: string; review: string };
@@ -66,7 +66,7 @@ export type Event = { at: string; what: string; issue?: string; comment?: { id: 
  * What Linear says about a ticket this poll. `state` is the state type: `unstarted` for Todo, `started` for In Progress or In Review. `priority` is 1 for Urgent down to 4 for Low, and 0 for none.
  * `asking` says an ask is open: the newest `**Needs Alex:**` comment has no comment by Alex after it. `events` and `mine`, the runner's comments, cover the ticket and its sub-issues back to the lead's last start.
  */
-export type Ticket = { state: string; priority: number; assignee: string | null; asking: boolean; description: string; createdAt: string; mine: Comment[]; children: Child[]; events: Event[]; blockers: Blocker[] | null };
+export type Ticket = { state: string; priority: number; asking: boolean; description: string; createdAt: string; mine: Comment[]; children: Child[]; events: Event[]; blockers: Blocker[] | null };
 /** A ticket as the runner sees it this poll. With no repo label, `repo` and `branch` are empty and `dir` is a folder with no repo. */
 export type Work = { id: string; key: string; title: string; url: string; description: string; repo: string; branch: string; dir: string; models: { lead: string; review: string } };
 /**
@@ -156,7 +156,7 @@ const readOr = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8') 
 
 /** The runner's Linear calls. The lead's `ticket` command makes its calls through this client too. */
 export function linearClient(config: Config, fetchFn: typeof fetch) {
-  let askAssigneeId: string | undefined;
+  let alexUrl: string | undefined;
   /**
    * One GraphQL call. The runner and every lead share the app's hourly budgets of requests and complexity. On a
    * 429 the call waits as long as Linear's `Retry-After` says and tries again.
@@ -215,6 +215,7 @@ export function linearClient(config: Config, fetchFn: typeof fetch) {
         .map((h) => ({ at: h.createdAt, what: `${key}: ${h.actor!.name} ${change(h)}`, issue: id })),
     ];
   };
+  const comment = async (issueId: string, body: string, parentId?: string) => void await gql('mutation Comment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }', { input: { issueId, body, ...(parentId ? { parentId } : {}) } });
   return {
     gql,
     /**
@@ -283,15 +284,17 @@ export function linearClient(config: Config, fetchFn: typeof fetch) {
       const { issueUpdate } = await gql<{ issueUpdate: { success: boolean } }>('mutation Update($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }', { id, input: { stateId, ...(unassign ? { assigneeId: null } : {}) } });
       if (!issueUpdate.success) throw new Error(`Linear did not move ${id} to ${state}`);
     },
-    /** Assigns the ticket to `askAssignee`, Alex, so it shows as his to act on, or unassigns it. */
-    async assign(id: string, toAlex: boolean) {
-      if (toAlex) askAssigneeId ??= (await gql<{ users: { nodes: { id: string }[] } }>('query User($name: String!) { users(filter: { name: { eq: $name } }) { nodes { id } } }', { name: config.askAssignee })).users.nodes[0]?.id;
-      if (toAlex && !askAssigneeId) throw new Error(`Linear has no user ${config.askAssignee}`);
-      const { issueUpdate } = await gql<{ issueUpdate: { success: boolean } }>('mutation Update($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }', { id, input: { assigneeId: toAlex ? askAssigneeId : null } });
-      if (!issueUpdate.success) throw new Error(`Linear did not ${toAlex ? 'assign' : 'unassign'} ${id}`);
+    /** Clears the assignee, such as the PR author Linear's GitHub link assigns when a PR links. */
+    async unassign(id: string) {
+      const { issueUpdate } = await gql<{ issueUpdate: { success: boolean } }>('mutation Update($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }', { id, input: { assigneeId: null } });
+      if (!issueUpdate.success) throw new Error(`Linear did not unassign ${id}`);
     },
-    async comment(issueId: string, body: string, parentId?: string) {
-      await gql('mutation Comment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }', { input: { issueId, body, ...(parentId ? { parentId } : {}) } });
+    comment,
+    /** Posts an ask ending with Alex's profile link, which Linear turns into a mention in his Inbox. A failed lookup posts nothing. */
+    async ask(issueId: string, body: string) {
+      alexUrl ??= (await gql<{ users: { nodes: { url: string }[] } }>('query User($name: String!) { users(filter: { name: { eq: $name } }) { nodes { url } } }', { name: config.askAssignee })).users.nodes[0]?.url;
+      if (!alexUrl) throw new Error(`Linear has no user ${config.askAssignee}`);
+      await comment(issueId, `${body.trimEnd()}\n\n${alexUrl}`);
     },
     /** Puts the runner's 👀 on a comment. */
     async react(commentId: string) {
@@ -451,8 +454,8 @@ export function newEvents(ticket: Ticket, attempted: string | null): Event[] {
 }
 
 /**
- * The runner's move for a ticket whose lead is not running. Any event since the lead's last start starts it, even one
- * assigned to Alex: the lead judges whether it answers its ask. With none, one assigned to Alex waits; any other gets an ask.
+ * The runner's move for a ticket whose lead is not running. Any event since the lead's last start starts it, even with
+ * an ask open: the lead judges whether it answers its ask. With none, an open ask waits; otherwise the runner asks.
  * A Todo ticket does not start while an issue it is blocked by is not Done, or before the time on its `Start at:` line, by `now`.
  * A Canceled blocker gets one ask, judged from the runner's own comments, and waits while an ask is open; Alex's answer starts the lead.
  */
@@ -807,10 +810,9 @@ function startFailure(w: Work): { why: string; stderr: string } | null {
   return { why: `lead.sh stopped before Pi started: ${step}. Its stderr is in ${rf(w, START_FAILED)}`, stderr: tail(stderr.join('\n'), 20).trim() };
 }
 
-/** The runner's ask when the lead stopped or could not start. Assigned first: a failed assign posts nothing, and an assigned ticket waits. */
+/** The runner's ask when the lead stopped or could not start: one comment that mentions Alex, so the next pass waits on it. */
 async function ask(ctx: Ctx, w: Work, why: string, detail = '') {
-  await ctx.linear.assign(w.id, true);
-  await ctx.linear.comment(w.id, [`**Needs Alex:** ${why}. The ticket is still open and delegated to the runner.`,
+  await ctx.linear.ask(w.id, [`**Needs Alex:** ${why}. The ticket is still open and delegated to the runner.`,
     ...(detail ? [`\`\`\`text\n${detail}\n\`\`\``] : []),
     `Read the ticket and its PRs. Comment what it should do; your comment starts the lead again.`,
     `To stop the work instead, mark ${w.key} Done or Canceled, or clear its delegate.`,
@@ -899,11 +901,11 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
     const quiet = ctx.quiet.get(w.key), fresh = at > since && quiet?.mark !== mark;
     const seen = fresh ? await linear.events(issue, since) : { events: [], mine: quiet?.mark === mark ? quiet.mine : [] };
     if (fresh && seen && !seen.events.length) ctx.quiet.set(w.key, { mark, mine: seen.mine });
-    // Who must act is read from the comments each pass: an open ask means Alex, a live lead with none means not Alex.
-    // So any other assign, such as the GitHub link's when a PR links, is undone.
+    // An ask is read from the comments each pass. The runner never assigns Alex: Linear's GitHub link assigns him,
+    // the PR author, when a lead's PR links, so the runner undoes that while a lead runs.
     const asking = (issue.asked.nodes[0]?.createdAt ?? '') > (issue.answered.nodes[0]?.createdAt ?? '');
-    if (!dryRun && (asking || isLive) && asking !== (issue.assignee?.name === config.askAssignee)) { await linear.assign(issue.id, asking); issue.assignee = asking ? { name: config.askAssignee } : null; }
-    const ticket = seen && { state: issue.state.type, priority: issue.priority, assignee: issue.assignee?.name ?? null, asking, description: w.description, createdAt: issue.createdAt, children: issue.children.nodes, blockers: blockersOf(issue), ...seen };
+    if (!dryRun && isLive && issue.assignee?.name === config.askAssignee) await linear.unassign(issue.id);
+    const ticket = seen && { state: issue.state.type, priority: issue.priority, asking, description: w.description, createdAt: issue.createdAt, children: issue.children.nodes, blockers: blockersOf(issue), ...seen };
     if (isLive) tickets.push({ w, live: true, ticket: ticket && ticket.events.length ? ticket : null });
     else if (ticket) tickets.push({ w, live: false, lost, ticket });
   }
@@ -951,10 +953,7 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
       }
       // The move is the runner's own, so it is not an event. A crash before the start is recorded starts the lead
       // once more on the same events; after it, nothing new means an ask (model/Ticket.tla, NoSpin).
-      // The lead owns the ticket while it runs, so the runner unassigns Alex in the same write that starts it.
-      const unassign = ticket.assignee === config.askAssignee && !ticket.asking;
-      if (ticket.state === 'unstarted') await linear.setState(w.id, 'In Progress', unassign);
-      else if (unassign) await linear.assign(w.id, false);
+      if (ticket.state === 'unstarted') await linear.setState(w.id, 'In Progress');
       try {
         await launch(ctx, w, move.events, running.map((r) => r.w));
       } catch (error) {

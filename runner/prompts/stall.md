@@ -6,4 +6,4 @@ The runner started you because a lead and its subagents stopped making progress,
 2. Do not kill, steer or change the lead or its subagents. Do not type into their panes, edit the worktree, or push.
 3. Post your findings as one Linear comment on the ticket: what the lead waits on, why it is stuck, and what would unstick it. Use `LINEAR_TOKEN` with the Linear GraphQL API.
 4. If unsticking the lead needs Alex to pick between options, follow `judge.md` in the prompts folder your task names before you ask.
-5. Only if Alex must act, assign him the ticket, then post your ask as a comment that starts with `**Needs Alex:**`. Then exit.
+5. Only if Alex must act, post your ask with `<prompts>/../ticket.ts ask <file>`, starting it with `**Needs Alex:**`; it mentions him. Then exit.
