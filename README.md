@@ -276,7 +276,7 @@ Pi-owned files live in `additions/`, apart from the 551 upstream paths, and ship
 | `additions/skills/deeper/SKILL.md` | Turns a task into a deeper prompt. It predates upstream `sharpen`, which the manifest omits in its favor. |
 | `additions/skills/show-me/` | Adapts the MIT-licensed `show-me` skill from [humanlayer/skills](https://github.com/humanlayer/skills) with bug views and set nodes. Ships the license notice in `references/humanlayer-license.md`. |
 | `additions/skills/intake/SKILL.md` | Tells any session that files a ticket for an agent to check the ask against the project's decisions in a fresh session, write Goal, Reference and Not doing, then delegate it. The [job runner](runner/README.md) leads read those headings. |
-| `additions/skills/proof-video/` | Films a UI proof on a fake monitor (`CGVirtualDisplay`) with Mac Chrome or any Mac app, and draws chapters, click rings and typed text onto the video. The agent writes only the steps. |
+| `additions/skills/proof-video/` | Films a UI proof in a Tart VM or on a fake monitor (`CGVirtualDisplay`) with Mac Chrome or any Mac app, and draws chapters, click rings and typed text onto the video. The agent writes only the steps. |
 | `additions/skills/list-writing/SKILL.md` | Turns the checklist in [Agent text at scale](https://fsdatalab.github.io/blog/agent-text-at-scale/) into rules for lists and breakdowns. |
 
 Cursor distribution metadata, guides, branding assets, Cloud Automations, unbundled playbooks, and unsupported scripts remain omitted.

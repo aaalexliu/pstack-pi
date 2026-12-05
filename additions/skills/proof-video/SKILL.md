@@ -1,17 +1,25 @@
 ---
 name: proof-video
-description: Film a UI proof video on a Mac without the screen a person uses. Adds a fake monitor, opens Mac Chrome (Playwright) or any Mac app (agent-desktop) on it, films only that monitor, and draws a chapter bar, click rings and typed text onto the MP4. Use when a change needs a video or keyframes of a real browser window or Mac app as proof.
+description: Film a UI proof video on a Mac without the screen a person uses, on a fake monitor or in a Tart VM. Drives Mac Chrome (Playwright) or any Mac app (agent-desktop), films only that screen, and draws a chapter bar, click rings and typed text onto the MP4. Use when a change needs a video or keyframes of a real browser window or Mac app as proof.
 ---
 
 # Proof video
 
-`scripts/proof_video.py` films a proof on a fake monitor that macOS treats as a real one, made with its private `CGVirtualDisplay` API (the one DeskPad and BetterDisplay use). Apps on it are real Mac apps with their real windows, address bar included, and ffmpeg films only that monitor. You write only the steps.
+`scripts/proof_video.py` films a proof in real Mac apps with their real windows, address bar included. You write only the steps, and the same steps run in either place:
+
+| Where | Pick it when | Run |
+| --- | --- | --- |
+| A Tart VM | The proof needs nothing from this Mac: a public site, a local server the VM can reach, a fresh app install. Prefer it; it touches nothing on the Mac and works while the Mac is locked. | `TART_VM=<running vm> sh scripts/tart.sh steps.py out` |
+| A fake monitor on this Mac | The proof needs this Mac's state: a signed-in profile, an installed app, local files. | `uv run` the steps here (below) |
+
+The fake monitor is a display that macOS treats as real, made with its private `CGVirtualDisplay` API (the one DeskPad and BetterDisplay use). The recorder films only it, never the screen a person uses.
 
 ## Before you start
 
-- macOS with `clang`, `ffmpeg`, `uv` and Google Chrome. agent-desktop only if a step drives a Mac app other than Chrome.
-- The process that runs the script needs Screen Recording, and agent-desktop needs Accessibility. A Mac at the lock screen cannot film; check `ioreg -n Root -d1 | grep CGSSessionScreenIsLocked` first.
-- If your harness makes screen work take turns, run the script inside it: agent-desktop clicks and keys still go to the one Mac.
+- macOS with `clang`, `uv` and Google Chrome; the ffmpeg comes from the `imageio-ffmpeg` wheel. agent-desktop only if a step drives a Mac app other than Chrome.
+- The process that runs the script needs Screen Recording, and agent-desktop needs Accessibility. A Mac at the lock screen cannot film the fake monitor; check `ioreg -n Root -d1 | grep CGSSessionScreenIsLocked` first.
+- If your harness makes screen work take turns, run the fake-monitor script inside it: agent-desktop clicks and keys still go to the one Mac.
+- For Tart, the VM needs Chrome and agent-desktop installed, Screen Recording and Accessibility granted to `tart-guest-agent`, and the internet. `tart.sh` copies the scripts and the steps in, runs them with `tart exec`, copies the film back and draws the video here.
 
 ## Write the steps
 
@@ -19,7 +27,7 @@ description: Film a UI proof video on a Mac without the screen a person uses. Ad
 import subprocess
 from proof_video import Recorder
 
-with Recorder("out") as r:                     # adds a 1440x900 fake monitor and starts filming it
+with Recorder("out") as r:                     # adds a 1440x900 fake monitor, or in a VM takes its screen, and films it
     r.chapter("Search the docs")               # a new block in the chapter bar
     page = r.chrome()                          # Mac Chrome on the fake monitor, a Playwright page
     page.goto("https://en.wikipedia.org/wiki/Main_Page")
@@ -35,23 +43,23 @@ with Recorder("out") as r:                     # adds a 1440x900 fake monitor an
     r.click(seven, "7")                        # an agent-desktop ref clicks through accessibility
 ```
 
-Run it with the skill's `scripts` folder on the import path. `PYTHONDONTWRITEBYTECODE` keeps Python from writing into the installed skill:
+Give `Recorder` a relative folder, so `tart.sh` finds it. On the fake monitor, run it with the skill's `scripts` folder on the import path. `PYTHONDONTWRITEBYTECODE` keeps Python from writing into the installed skill:
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=<this skill>/scripts uv run --with playwright --with pillow python steps.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=<this skill>/scripts uv run --with playwright --with pillow --with imageio-ffmpeg python steps.py
 ```
 
 - `r.click(target, label)` takes a Playwright locator or an agent-desktop ref. It rings the target 0.6 s before it clicks, so the viewer sees where the click lands.
 - `r.type(text, target=None)` types into a locator, an agent-desktop ref, or the page's focus.
-- `r.chrome(profile=None)` opens Chrome with a new empty profile, removed afterwards. Pass a folder to keep a recording-only profile that a person signed in once. Chrome opens in the background and never takes the keyboard from the person at the Mac.
+- `r.chrome(profile=None)` opens Chrome with a new empty profile, removed afterwards. Pass a folder to keep a recording-only profile that a person signed in once. On the fake monitor Chrome opens in the background and never takes the keyboard from the person at the Mac.
 - `r.desktop(*args)` runs one agent-desktop command and returns its `data`. Check what it did with a `find` or `get`, not its `ok`.
-- `r.place(app)` moves the app's first window onto the fake monitor. Use an app window of your own, not one the person is working in.
+- `r.place(app)` moves the app's first window onto the filmed screen. Use an app window of your own, not one the person is working in.
 
-When the `with` block ends, even on an error, the recorder closes its Chrome, removes the fake monitor and writes:
+When the `with` block ends, even on an error, the recorder closes its Chrome, removes the fake monitor and writes the files below. In a VM, `tart.sh` copies them back and draws the video here.
 
 | File | Holds |
 | --- | --- |
-| `out/proof.mp4` | The video: chapter bar on top, the macOS menu bar cropped, click rings and typing labels |
+| `out/proof.mp4` | The video: chapter bar on top, the macOS menu bar cropped, click rings and typing labels. Each event lands on the frame filmed at its wall time, within 0.1 s. |
 | `out/contact.png` | A still from each chapter start, click, typing and the last frame |
 | `out/raw.mkv`, `out/events.json` | The plain film and the timed events; `python proof_video.py compose out` draws the video again from them |
 
@@ -61,6 +69,7 @@ Read `contact.png` first. Each ring must sit on the thing clicked, and the last 
 
 ## Limits
 
+- A Tart VM starts with an empty Chrome, so macOS shows its notification prompt in the top right of the film.
 - The fake monitor needs an unlocked Mac session. It sits beside the real screen, so a mouse moved off that edge reaches it.
 - A step that uses agent-desktop's `--headed` mode moves the real pointer and needs focus. Keep to accessibility actions and Playwright.
 - `CGVirtualDisplay` is private Apple API. A macOS update can break it; `scripts/vdisplay.m` then fails with "macOS refused to add the fake monitor".

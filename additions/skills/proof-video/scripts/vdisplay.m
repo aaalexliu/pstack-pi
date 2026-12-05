@@ -1,7 +1,8 @@
 // vdisplay WIDTH HEIGHT: adds a fake monitor with macOS's private CGVirtualDisplay API, the one DeskPad and
 // BetterDisplay use, and keeps it until this process ends. Once the monitor is up it prints one JSON line:
-// its id, its bounds in global points, `screen`, the N in ffmpeg's avfoundation input "Capture screen N", and
-// `menubar`, the height of the macOS menu bar drawn at its top.
+// its id, its bounds in global points, `screen`, its index among the active displays (screencapture -D takes
+// screen + 1), and `menubar`, the height of the macOS menu bar drawn at its top.
+// vdisplay main: prints the same line for the main display and exits, for a VM whose whole screen is the proof's.
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 
@@ -40,8 +41,27 @@ static int menubar_height(CGRect display) {
   return height;
 }
 
+static void print_display(CGDirectDisplayID id) {
+  CGDirectDisplayID ids[32];
+  uint32_t count = 0, screen = 0;
+  CGGetActiveDisplayList(32, ids, &count);
+  while (screen < count && ids[screen] != id) screen++;
+  if (screen == count) {
+    fprintf(stderr, "vdisplay: display %u is not among the active displays\n", id);
+    exit(1);
+  }
+  CGRect b = CGDisplayBounds(id);
+  printf("{\"id\": %u, \"x\": %d, \"y\": %d, \"w\": %d, \"h\": %d, \"screen\": %u, \"menubar\": %d}\n", id,
+         (int)b.origin.x, (int)b.origin.y, (int)b.size.width, (int)b.size.height, screen, menubar_height(b));
+  fflush(stdout);
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool {
+    if (argc > 1 && strcmp(argv[1], "main") == 0) {
+      print_display(CGMainDisplayID());
+      return 0;
+    }
     unsigned width = argc > 1 ? atoi(argv[1]) : 1440, height = argc > 2 ? atoi(argv[2]) : 900;
     CGVirtualDisplayDescriptor *descriptor = [CGVirtualDisplayDescriptor new];
     descriptor.queue = dispatch_get_main_queue();
@@ -63,19 +83,7 @@ int main(int argc, char **argv) {
     }
     // macOS adds the monitor and its menu bar a moment after applySettings returns.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-      CGDirectDisplayID ids[32];
-      uint32_t count = 0, screen = 0;
-      CGGetActiveDisplayList(32, ids, &count);
-      while (screen < count && ids[screen] != display.displayID) screen++;
-      if (screen == count) {
-        fprintf(stderr, "vdisplay: the fake monitor is not among the active displays\n");
-        exit(1);
-      }
-      CGRect b = CGDisplayBounds(display.displayID);
-      printf("{\"id\": %u, \"x\": %d, \"y\": %d, \"w\": %d, \"h\": %d, \"screen\": %u, \"menubar\": %d}\n",
-             display.displayID, (int)b.origin.x, (int)b.origin.y, (int)b.size.width, (int)b.size.height, screen,
-             menubar_height(b));
-      fflush(stdout);
+      print_display(display.displayID);
     });
     dispatch_main();
   }

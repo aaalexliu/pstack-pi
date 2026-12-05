@@ -108,6 +108,7 @@
     "additions/skills/list-writing/SKILL.md",
     "additions/skills/proof-video/SKILL.md",
     "additions/skills/proof-video/scripts/proof_video.py",
+    "additions/skills/proof-video/scripts/tart.sh",
     "additions/skills/proof-video/scripts/vdisplay.m",
     "additions/skills/show-me/SKILL.md",
     "additions/skills/show-me/references/humanlayer-license.md",
