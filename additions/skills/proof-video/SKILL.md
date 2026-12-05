@@ -1,6 +1,6 @@
 ---
 name: proof-video
-description: Film a UI proof video on a Mac without the screen a person uses, on a fake monitor or in a Tart VM. Drives Mac Chrome (Playwright) or any Mac app (agent-desktop), films only that screen, and draws a chapter bar, click rings and typed text onto the MP4. Use when a change needs a video or keyframes of a real browser window or Mac app as proof.
+description: Film a UI proof video on a Mac without the screen a person uses, on a fake monitor or in a Tart VM. Drives Mac Chrome (Playwright) or any Mac app (agent-desktop), films only that screen, and draws a chapter bar, a zoom to each click and typing target, a cursor and typed text onto the MP4. Use when a change needs a video or keyframes of a real browser window or Mac app as proof.
 ---
 
 # Proof video
@@ -49,23 +49,40 @@ Give `Recorder` a relative folder, so `tart.sh` finds it. On the fake monitor, r
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=<this skill>/scripts uv run --with playwright --with pillow --with imageio-ffmpeg python steps.py
 ```
 
-- `r.click(target, label)` takes a Playwright locator or an agent-desktop ref. It rings the target 0.6 s before it clicks, so the viewer sees where the click lands.
-- `r.type(text, target=None)` types into a locator, an agent-desktop ref, or the page's focus.
+- `r.click(target, label)` takes a Playwright locator or an agent-desktop ref. The drawn cursor reaches the target 0.6 s before it clicks, so the viewer sees where the click lands.
+- `r.type(text, target=None)` types into a locator, an agent-desktop ref, or the page's focus, and the view zooms to where it types.
 - `r.chrome(profile=None)` opens Chrome with a new empty profile, removed afterwards. Pass a folder to keep a recording-only profile that a person signed in once. On the fake monitor Chrome opens in the background and never takes the keyboard from the person at the Mac.
 - `r.desktop(*args)` runs one agent-desktop command and returns its `data`. Check what it did with a `find` or `get`, not its `ok`.
 - `r.place(app)` moves the app's first window onto the filmed screen. Use an app window of your own, not one the person is working in.
+
+## Set the look
+
+The recorder draws everything after filming, from the times and places it logged, so it never moves the real pointer. Set each option as a `Recorder` argument, or redraw a film with it as a `compose` flag:
+
+| Option | Default | Does |
+| --- | --- | --- |
+| `zoom` | `1.8` | Eases the view in to each click and typing target, pans between targets close in time, and eases back out 1.2 s after; motion blur while it moves. `1` turns it off. |
+| `cursor` | `True` | Draws a cursor that glides to each click, dips as it presses and hides while typing. Each click leaves a ripple. `False` rings the target before the click instead. |
+
+```python
+with Recorder("out", zoom=1.5) as r:
+```
+
+```sh
+uv run --with pillow --with imageio-ffmpeg python <this skill>/scripts/proof_video.py compose out --zoom 1 --cursor false
+```
 
 When the `with` block ends, even on an error, the recorder closes its Chrome, removes the fake monitor and writes the files below. In a VM, `tart.sh` copies them back and draws the video here.
 
 | File | Holds |
 | --- | --- |
-| `out/proof.mp4` | The video: chapter bar on top, the macOS menu bar cropped, click rings and typing labels. Each event is drawn on the frame ffmpeg captured at the event's wall time. |
+| `out/proof.mp4` | The video: chapter bar on top, the macOS menu bar cropped, the zoom, cursor, click ripples and typing labels. Each event is drawn on the frame ffmpeg captured at the event's wall time. |
 | `out/contact.png` | A still from each chapter start, click, typing and the last frame |
-| `out/raw.mkv`, `out/events.json` | The plain film and the timed events; `python proof_video.py compose out` draws the video again from them |
+| `out/raw.mkv`, `out/events.json` | The plain film and the timed events; `python proof_video.py compose out [flags]` draws the video again from them |
 
 ## Check it before you show it
 
-Read `contact.png` first. Each ring must sit on the thing clicked, and the last frame must show the result the proof claims. Then cite `proof.mp4` and `contact.png` where the person will see them.
+Read `contact.png` first. Each cursor must sit on the thing clicked, and the last frame must show the result the proof claims. Then cite `proof.mp4` and `contact.png` where the person will see them.
 
 ## Limits
 

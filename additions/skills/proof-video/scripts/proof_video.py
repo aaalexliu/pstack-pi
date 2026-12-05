@@ -6,8 +6,9 @@
         page.goto("https://example.com")
         r.click(page.get_by_role("link"), "More information")
 
-`out/proof.mp4` gets a chapter bar, a red ring on each click and a label for typed text. `out/contact.png` holds a
-frame from each chapter and click. Run `python proof_video.py compose out` to draw them again from `out/raw.mkv`.
+`out/proof.mp4` gets a chapter bar, a zoom to each click and typing target, a drawn cursor with a ripple on each
+click, and a label for typed text. `out/contact.png` holds a frame from each chapter and click. Run
+`python proof_video.py compose out [--zoom 1] [--cursor false]` to draw them again from `out/raw.mkv`.
 With PROOF_VIDEO_SCREEN=main, as tart.sh sets inside a VM, it films the main display instead and leaves the drawing
 to the host.
 """
@@ -24,10 +25,17 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FPS = 30
-LEAD = 0.6  # a click's ring shows this long before the click lands
+LEAD = 0.6  # the cursor reaches a click's target this long before the click lands
 PULSE = 0.7  # then grows and fades for this long
 TYPE_DELAY = 0.08  # seconds between typed keys
 BAR = 56  # height of the chapter bar above the frame
+HOLD = 1.2  # the zoom stays on a target this long after its click or typing ends
+GLIDE = 0.5  # the drawn cursor takes this long to move to the next click
+# How compose draws the film. Recorder(...) and `compose --name value` set them.
+LOOK = {
+    "zoom": 1.8,  # how far the view zooms in on each click and typing target; 1 turns it off
+    "cursor": True,  # draw a cursor that glides between clicks and hides while typing
+}
 
 
 def _ffmpeg():
@@ -53,9 +61,13 @@ def _helper():
 class Recorder:
     """Adds a fake monitor, films only it, and logs chapters, clicks and typing with their times and places."""
 
-    def __init__(self, out, width=1440, height=900):
+    def __init__(self, out, width=1440, height=900, **look):
+        unknown = set(look) - set(LOOK)
+        if unknown:
+            raise TypeError(f"Recorder has no option {', '.join(sorted(unknown))}; it takes {', '.join(LOOK)}")
         self.out = Path(out)
         self.size = (width, height)
+        self.look = look
         self.events = []
         self.page = None
         self._chrome = None
@@ -94,7 +106,7 @@ class Recorder:
             self._monitor.terminate()
             self._monitor.wait()
             (self.out / "events.json").write_text(json.dumps(
-                {"display": self.display, "stop": stop, "events": self.events}, indent=1))
+                {"display": self.display, "stop": stop, "look": self.look, "events": self.events}, indent=1))
         if not self.main:
             compose(self.out)
         return False
@@ -106,16 +118,8 @@ class Recorder:
         self._log("chapter", name=name)
 
     def click(self, target, label):
-        """Rings the target, then clicks it. `target` is a Playwright locator or an agent-desktop ref."""
-        if isinstance(target, str):
-            b = self.desktop("get", target, "--property", "bounds")["value"]
-            x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
-        else:
-            target.scroll_into_view_if_needed()
-            b = target.bounding_box()
-            left, top = target.page.evaluate("[screenX, screenY + outerHeight - innerHeight]")
-            x, y = left + b["x"] + b["width"] / 2, top + b["y"] + b["height"] / 2
-        self._log("click", label=label, x=x, y=y)
+        """Moves the cursor to the target, then clicks it. `target` is a Playwright locator or an agent-desktop ref."""
+        self._log("click", label=label, **self._centre(target))
         time.sleep(LEAD)
         if isinstance(target, str):
             self.desktop("click", target)
@@ -125,7 +129,7 @@ class Recorder:
 
     def type(self, text, target=None):
         """Types text into a Playwright locator, an agent-desktop ref, or, with no target, the page's focus."""
-        event = self._log("type", text=text)
+        event = self._log("type", text=text, **self._centre(target))
         if isinstance(target, str):
             self.desktop("type", target, text)
         elif target is not None:
@@ -133,6 +137,24 @@ class Recorder:
         else:
             self.page.keyboard.type(text, delay=TYPE_DELAY * 1000)
         event["end"] = time.time()
+
+    def _centre(self, target):
+        """The screen point at the centre of a locator, an agent-desktop ref, or the page's focused element."""
+        if isinstance(target, str):
+            b = self.desktop("get", target, "--property", "bounds")["value"]
+            return {"x": b["x"] + b["width"] / 2, "y": b["y"] + b["height"] / 2}
+        if target is not None:
+            target.scroll_into_view_if_needed()
+            page, b = target.page, target.bounding_box()
+        else:
+            page = self.page
+            b = page and page.evaluate("""(() => { const e = document.activeElement;
+                if (!e || e === document.body) return null;
+                const r = e.getBoundingClientRect(); return {x: r.x, y: r.y, width: r.width, height: r.height}; })()""")
+            if not b:
+                return {}  # nothing focused that the zoom could follow
+        left, top = page.evaluate("[screenX, screenY + outerHeight - innerHeight]")
+        return {"x": left + b["x"] + b["width"] / 2, "y": top + b["y"] + b["height"] / 2}
 
     # Apps on the fake monitor
 
@@ -219,22 +241,100 @@ class Recorder:
         return event
 
 
-def compose(out):
-    """Draws the chapter bar, click rings and typing labels onto out/raw.mkv as out/proof.mp4."""
+class Camera:
+    """Where the view looks at time t: eases toward each click or typing target, zoomed in, and back out after it.
+
+    A critically damped spring follows the target, so each move starts and ends gently, and a new target
+    during a zoom pans to it instead of zooming out and in again.
+    """
+
+    AHEAD = 0.5  # the view starts moving this long before the event, so it has arrived when the click lands
+    STIFF = 5.0  # the spring's rate; it settles in about 0.9 s
+
+    def __init__(self, focus, w, h, zoom):
+        self.focus, self.w, self.h, self.zoom = focus, w, h, zoom
+        self.state = [w / 2, h / 2, 1.0]
+        self.speed = [0.0, 0.0, 0.0]
+        self.last = (w / 2, h / 2)
+
+    def step(self, t, dt):
+        """Moves the spring on to time t and returns the view as (left, top, zoom) in film points."""
+        target = [*self.last, 1.0]
+        for start, stop, x, y in self.focus:
+            if start - self.AHEAD <= t < stop:
+                self.last = (x, y)
+                target = [x, y, self.zoom]
+        for i in range(3):
+            self.speed[i] += (self.STIFF ** 2 * (target[i] - self.state[i]) - 2 * self.STIFF * self.speed[i]) * dt
+            self.state[i] += self.speed[i] * dt
+        x, y, z = self.state
+        z = max(z, 1.0)
+        vw, vh = self.w / z, self.h / z
+        return min(max(x - vw / 2, 0), self.w - vw), min(max(y - vh / 2, 0), self.h - vh), z
+
+
+class Cursor:
+    """A drawn cursor that rests on the last click, glides to the next one and dips as it presses."""
+
+    def __init__(self, clicks, w, h):
+        self.stops = [(c["t"] + LEAD - 0.1, c["x"], c["y"]) for c in clicks]
+        self.home = (w / 2, h / 2)
+
+    def at(self, t):
+        x0, y0 = self.home
+        left = 0.0
+        for arrive, x, y in self.stops:
+            go = max(left, arrive - GLIDE)
+            if t < go:
+                return x0, y0
+            if t < arrive:
+                k = (t - go) / (arrive - go)
+                k = k * k * (3 - 2 * k)
+                return x0 + (x - x0) * k, y0 + (y - y0) * k
+            x0, y0, left = x, y, arrive + PULSE
+        return x0, y0
+
+
+ARROW = [(0, 0), (0, 17), (4.2, 13.2), (7, 19.6), (10, 18.4), (7.3, 12.2), (12.6, 12.2)]
+
+
+USAGE = f"usage: proof_video.py compose OUT_DIR [--{' VALUE] [--'.join(LOOK)} VALUE]"
+
+
+def _parse_flags(args):
+    """Turns `--zoom 1.5 --cursor false` into {"zoom": 1.5, "cursor": False}."""
+    if len(args) % 2 or any(not a.startswith("--") or a[2:] not in LOOK for a in args[::2]):
+        sys.exit(USAGE)
+    return {a[2:]: json.loads(v) for a, v in zip(args[::2], args[1::2])}
+
+
+def compose(out, **flags):
+    """Draws the chapter bar, zoom, cursor, click ripples and typing labels onto out/raw.mkv as out/proof.mp4.
+
+    Each LOOK option comes from `flags`, else from the Recorder, else LOOK.
+    """
     from PIL import Image, ImageDraw, ImageFont
 
     out = Path(out)
     log = json.loads((out / "events.json").read_text())
+    look = {**LOOK, **log.get("look", {}), **flags}
     d = log["display"]
     w, h, crop = d["w"], d["h"], d["menubar"]
+    hc = h - crop  # the film below the macOS menu bar
     probe = subprocess.run([_ffmpeg(), "-hide_banner", "-i", str(out / "raw.mkv")], capture_output=True, text=True).stderr
     first = float(re.search(r"start: ([\d.]+)", probe)[1])  # wall time of the first frame
-    events = [{**e, "t": e["t"] - first, "end": e.get("end", e["t"]) - first} for e in log["events"]]
+    # Times count from the first frame; places count from the top left of the film below the menu bar.
+    events = [{**e, "t": e["t"] - first, "end": e.get("end", e["t"]) - first,
+               **({"x": e["x"] - d["x"], "y": e["y"] - d["y"] - crop} if "x" in e else {})} for e in log["events"]]
     end = log["stop"] - first
     chapters = [e for e in events if e["kind"] == "chapter"]
     spans = [(c["name"], c["t"], chapters[i + 1]["t"] if i + 1 < len(chapters) else end) for i, c in enumerate(chapters)]
-    clicks = [{**e, "x": e["x"] - d["x"], "y": e["y"] - d["y"] - crop + BAR} for e in events if e["kind"] == "click"]
+    clicks = [e for e in events if e["kind"] == "click"]
     typing = [e for e in events if e["kind"] == "type"]
+    focus = sorted([(c["t"], c["t"] + LEAD + PULSE + HOLD, c["x"], c["y"]) for c in clicks]
+                   + [(e["t"], e["end"] + HOLD, e["x"], e["y"]) for e in typing if "x" in e])
+    camera = Camera(focus, w, hc, look["zoom"])
+    cursor = Cursor(clicks, w, hc) if look["cursor"] else None
 
     def font(size):
         try:
@@ -243,7 +343,7 @@ def compose(out):
             return ImageFont.load_default(size)
 
     big, small = font(20), font(17)
-    out_h = BAR + h - crop
+    out_h = BAR + hc
     # fps= turns the film's wall-clock frame times into a steady rate from its first frame, and scale= brings a
     # Retina film down to the points the event positions use.
     decode = subprocess.Popen([_ffmpeg(), "-v", "error", "-i", str(out / "raw.mkv"), "-vf", f"fps={FPS},scale={w}:{h}",
@@ -256,11 +356,30 @@ def compose(out):
                     + [e["end"] + 0.3 for e in typing] + [end - 2 / FPS])
     kept = []
     n = 0
+    view = None
     while len(buf := decode.stdout.read(w * h * 3)) == w * h * 3:
         t = n / FPS
         n += 1
+        film = Image.frombytes("RGB", (w, h), buf).crop((0, crop, w, h))
+        before, view = view, camera.step(t, 1 / FPS)
+        before = before or view
+        # Motion blur: while the view moves, average the film seen from points along the second half of the move
+        # since the last frame, as a film camera's half-open shutter would.
+        moved = max(abs(view[0] - before[0]), abs(view[1] - before[1])) * view[2] + abs(view[2] - before[2]) * w / 2
+        samples = min(8, 1 + int(moved / 4))
+        shot = None
+        for i in range(samples):
+            k = 1 - i / samples / 2
+            x0, y0, z = (b + (v - b) * k for b, v in zip(before, view))
+            part = film if z <= 1.001 else film.resize((w, hc), Image.BICUBIC, box=(x0, y0, x0 + w / z, y0 + hc / z))
+            shot = part if shot is None else Image.blend(shot, part, 1 / (i + 1))
+        x0, y0, z = view
+
+        def place(x, y):
+            return (x - x0) * z, BAR + (y - y0) * z
+
         frame = Image.new("RGB", (w, out_h), (18, 18, 22))
-        frame.paste(Image.frombytes("RGB", (w, h), buf).crop((0, crop, w, h)), (0, BAR))
+        frame.paste(shot, (0, BAR))
         g = ImageDraw.Draw(frame, "RGBA")
 
         x, gap = 12, 8
@@ -279,14 +398,23 @@ def compose(out):
             x += width + gap
 
         for c in clicks:
-            cx, cy = c["x"], c["y"]
-            if c["t"] <= t < c["t"] + LEAD:
+            cx, cy = place(c["x"], c["y"])
+            press = c["t"] + LEAD
+            if not cursor and c["t"] <= t < press:
                 g.ellipse((cx - 18, cy - 18, cx + 18, cy + 18), outline=(235, 50, 50, 230), width=4)
-            elif c["t"] + LEAD <= t < c["t"] + LEAD + PULSE:
-                k = (t - c["t"] - LEAD) / PULSE
-                r = 18 + 30 * k
+            elif press <= t < press + PULSE:
+                k = (t - press) / PULSE
+                r = 14 + 34 * k
                 g.ellipse((cx - r, cy - r, cx + r, cy + r), outline=(235, 50, 50, int(230 * (1 - k))), width=5)
-                g.ellipse((cx - 9, cy - 9, cx + 9, cy + 9), fill=(235, 50, 50, int(200 * (1 - k))))
+                g.ellipse((cx - 10, cy - 10, cx + 10, cy + 10), fill=(235, 50, 50, int(160 * (1 - k))))
+
+        if cursor and not any(e["t"] <= t < e["end"] + 0.3 for e in typing):
+            px, py = place(*cursor.at(t))
+            dip = max([1 - abs(t - c["t"] - LEAD) / 0.15 for c in clicks] + [0])  # 1 at the press, 0 by 0.15 s off
+            size = 1.6 * z ** 0.5 * (1 - 0.25 * dip)
+            shape = [(px + ax * size, py + ay * size) for ax, ay in ARROW]
+            g.polygon([(sx + 1, sy + 2) for sx, sy in shape], fill=(0, 0, 0, 70))
+            g.polygon(shape, fill=(0, 0, 0), outline=(255, 255, 255), width=2)
 
         for e in typing:
             if e["t"] <= t < e["end"] + 2:
@@ -315,6 +443,6 @@ def compose(out):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] != "compose":
-        sys.exit("usage: proof_video.py compose OUT_DIR")
-    compose(sys.argv[2])
+    if len(sys.argv) < 3 or sys.argv[1] != "compose":
+        sys.exit(USAGE)
+    compose(sys.argv[2], **_parse_flags(sys.argv[3:]))
