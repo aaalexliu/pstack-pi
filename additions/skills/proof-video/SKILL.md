@@ -59,7 +59,7 @@ When the `with` block ends, even on an error, the recorder closes its Chrome, re
 
 | File | Holds |
 | --- | --- |
-| `out/proof.mp4` | The video: chapter bar on top, the macOS menu bar cropped, click rings and typing labels. Each event lands on the frame filmed at its wall time, within 0.1 s. |
+| `out/proof.mp4` | The video: chapter bar on top, the macOS menu bar cropped, click rings and typing labels. Each event is drawn on the frame ffmpeg captured at the event's wall time. |
 | `out/contact.png` | A still from each chapter start, click, typing and the last frame |
 | `out/raw.mkv`, `out/events.json` | The plain film and the timed events; `python proof_video.py compose out` draws the video again from them |
 
