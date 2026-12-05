@@ -8,9 +8,13 @@
 
 `out/proof.mp4` gets a chapter bar, a red ring on each click and a label for typed text. `out/contact.png` holds a
 frame from each chapter and click. Run `python proof_video.py compose out` to draw them again from `out/raw.mkv`.
+With PROOF_VIDEO_SCREEN=main, as tart.sh sets inside a VM, it films the main display instead and leaves the drawing
+to the host.
 """
 import hashlib
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,6 +28,13 @@ LEAD = 0.6  # a click's ring shows this long before the click lands
 PULSE = 0.7  # then grows and fades for this long
 TYPE_DELAY = 0.08  # seconds between typed keys
 BAR = 56  # height of the chapter bar above the frame
+
+
+def _ffmpeg():
+    """The ffmpeg that the imageio-ffmpeg wheel ships, linked only to macOS frameworks, so a fresh VM can run it."""
+    import imageio_ffmpeg
+
+    return imageio_ffmpeg.get_ffmpeg_exe()
 
 
 def _helper():
@@ -48,29 +59,34 @@ class Recorder:
         self.events = []
         self.page = None
         self._chrome = None
+        # Inside a VM the whole screen is the proof's own, so no fake monitor is needed.
+        self.main = os.environ.get("PROOF_VIDEO_SCREEN") == "main"
 
     def __enter__(self):
         self.out.mkdir(parents=True, exist_ok=True)
-        self._monitor = subprocess.Popen([_helper(), *map(str, self.size)], stdout=subprocess.PIPE, text=True)
+        args = ["main"] if self.main else map(str, self.size)
+        self._monitor = subprocess.Popen([_helper(), *args], stdout=subprocess.PIPE, text=True)
         line = self._monitor.stdout.readline()
         if not line:
-            raise RuntimeError("vdisplay could not add the fake monitor")
+            raise RuntimeError("vdisplay could not find or add the display to film")
         self.display = json.loads(line)
-        self._ffmpeg = subprocess.Popen(
-            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "avfoundation", "-capture_cursor", "0",
-             "-framerate", str(FPS), "-pixel_format", "nv12", "-i", f"Capture screen {self.display['screen']}",
-             "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+        # Each frame keeps the wall time it was captured, so compose can place every event on the film exactly.
+        self._film = subprocess.Popen(
+            [_ffmpeg(), "-hide_banner", "-loglevel", "error", "-f", "avfoundation", "-capture_cursor", "0",
+             "-framerate", str(FPS), "-pixel_format", "nv12", "-use_wallclock_as_timestamps", "1",
+             "-i", f"Capture screen {self.display['screen']}", "-copyts", "-fps_mode", "passthrough",
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
              "-y", str(self.out / "raw.mkv")], stdin=subprocess.PIPE)
         time.sleep(2)
-        if self._ffmpeg.poll() is not None:
+        if self._film.poll() is not None:
             self._monitor.terminate()
-            raise RuntimeError("ffmpeg could not film the fake monitor; does this process have Screen Recording?")
+            raise RuntimeError("ffmpeg could not film the display; does this process have Screen Recording?")
         return self
 
     def __exit__(self, *exc):
         time.sleep(1)
         stop = time.time()
-        self._ffmpeg.communicate(b"q", timeout=60)
+        self._film.communicate(b"q", timeout=60)
         try:
             if self._chrome:
                 self._close_chrome()
@@ -79,7 +95,8 @@ class Recorder:
             self._monitor.wait()
             (self.out / "events.json").write_text(json.dumps(
                 {"display": self.display, "stop": stop, "events": self.events}, indent=1))
-        compose(self.out)
+        if not self.main:
+            compose(self.out)
         return False
 
     # Steps
@@ -132,8 +149,9 @@ class Recorder:
         port_file.unlink(missing_ok=True)
         d = self.display
         # Chrome makes itself the front app when it opens a window at launch, and the person at the Mac would type
-        # into it. So it starts with no window, and the window opens through DevTools in the background.
-        subprocess.run(["open", "-g", "-n", "-a", "Google Chrome", "--args", f"--user-data-dir={self._chrome_dir}",
+        # into it. So it starts with no window, and the window opens through DevTools in the background. In a VM
+        # nobody else types, and the window comes to the front so the film shows it.
+        subprocess.run(["open", *([] if self.main else ["-g"]), "-n", "-a", "Google Chrome", "--args", f"--user-data-dir={self._chrome_dir}",
                         "--remote-debugging-port=0", f"--window-position={d['x']},{d['y'] + d['menubar']}",
                         f"--window-size={d['w']},{d['h'] - d['menubar']}", "--no-first-run",
                         "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic",
@@ -143,13 +161,13 @@ class Recorder:
                 break
             time.sleep(0.1)
         else:
-            raise RuntimeError("Chrome did not open its DevTools port within 30 s")
+            raise RuntimeError("Chrome did not open its DevTools port within 30 s; a Gatekeeper or first-run prompt may hold it")
         port = port_file.read_text().split()[0]
         self._playwright = sync_playwright().start()
         url = f"http://127.0.0.1:{port}"
         self._chrome = self._playwright.chromium.connect_over_cdp(url)
         self._chrome.new_browser_cdp_session().send(
-            "Target.createTarget", {"url": "about:blank", "newWindow": True, "background": True})
+            "Target.createTarget", {"url": "about:blank", "newWindow": True, "background": not self.main})
         # Playwright does not pick up a page made through a raw DevTools session, but it finds it on a new connection.
         self._chrome.close()
         self._chrome = self._playwright.chromium.connect_over_cdp(url)
@@ -192,6 +210,7 @@ class Recorder:
             raise RuntimeError(f"{app} has no window to place")
         self.desktop("move-window", "--window-id", windows[0]["id"], f"--x={d['x'] + 40}",
                      f"--y={d['y'] + d['menubar'] + 40}")
+        time.sleep(0.5)  # the screen shows the move a moment after agent-desktop confirms it
         return windows[0]["id"]
 
     def _log(self, kind, **fields):
@@ -208,11 +227,10 @@ def compose(out):
     log = json.loads((out / "events.json").read_text())
     d = log["display"]
     w, h, crop = d["w"], d["h"], d["menubar"]
-    duration = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                                              "-of", "csv=p=0", str(out / "raw.mkv")]))
-    first = log["stop"] - duration  # wall time of the first frame
+    probe = subprocess.run([_ffmpeg(), "-hide_banner", "-i", str(out / "raw.mkv")], capture_output=True, text=True).stderr
+    first = float(re.search(r"start: ([\d.]+)", probe)[1])  # wall time of the first frame
     events = [{**e, "t": e["t"] - first, "end": e.get("end", e["t"]) - first} for e in log["events"]]
-    end = duration
+    end = log["stop"] - first
     chapters = [e for e in events if e["kind"] == "chapter"]
     spans = [(c["name"], c["t"], chapters[i + 1]["t"] if i + 1 < len(chapters) else end) for i, c in enumerate(chapters)]
     clicks = [{**e, "x": e["x"] - d["x"], "y": e["y"] - d["y"] - crop + BAR} for e in events if e["kind"] == "click"]
@@ -226,9 +244,11 @@ def compose(out):
 
     big, small = font(20), font(17)
     out_h = BAR + h - crop
-    decode = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(out / "raw.mkv"), "-f", "rawvideo",
-                               "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
-    encode = subprocess.Popen(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{out_h}",
+    # fps= turns the film's wall-clock frame times into a steady rate from its first frame, and scale= brings a
+    # Retina film down to the points the event positions use.
+    decode = subprocess.Popen([_ffmpeg(), "-v", "error", "-i", str(out / "raw.mkv"), "-vf", f"fps={FPS},scale={w}:{h}",
+                               "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
+    encode = subprocess.Popen([_ffmpeg(), "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{out_h}",
                                "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-crf", "22", "-pix_fmt", "yuv420p",
                                "-movflags", "+faststart", "-y", str(out / "proof.mp4")], stdin=subprocess.PIPE)
     # A still from each chapter's start, each click's landing, the end of each typing, and the last frame.

@@ -15,7 +15,7 @@ test('production contains exactly the reviewed copied and adapted workflow set',
   const inventory = await checkContent({ root, manifest, lock });
   assert.equal(lock.commit, '2f87c854fe3e2fcda44ca86b46ede35aad3c46b7');
   assert.equal(inventory.bySource.size, 551);
-  assert.equal(inventory.byDestination.size, 116);
+  assert.equal(inventory.byDestination.size, 117);
   assert.equal(inventory.byAgentName.size, 5);
   assert.deepEqual(inventory.byAgentName.get('comment-sicko')?.tools, ['read', 'grep', 'find', 'ls']);
   assert.deepEqual(inventory.byAgentName.get('general-purpose')?.tools, ['read', 'grep', 'find', 'ls']);
@@ -32,6 +32,7 @@ test('production contains exactly the reviewed copied and adapted workflow set',
     'additions/skills/list-writing/SKILL.md',
     'additions/skills/proof-video/SKILL.md',
     'additions/skills/proof-video/scripts/proof_video.py',
+    'additions/skills/proof-video/scripts/tart.sh',
     'additions/skills/proof-video/scripts/vdisplay.m',
     'additions/skills/show-me/SKILL.md',
     'additions/skills/show-me/references/humanlayer-license.md',
