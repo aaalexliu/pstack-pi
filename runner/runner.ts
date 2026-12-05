@@ -31,6 +31,7 @@ export type Config = {
   webhookPort: number;
   maxLeads: number;
   maxSwapInsPerMinute: number;
+  vmLocalFallbackSlots?: number;
   stallMinutes: number;
   toolQuietMinutes: number;
   host: string;

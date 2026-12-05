@@ -29,7 +29,7 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 Run each as one command; it waits its turn and holds until the command and anything it left running end.
 
 - Driving, recording or focusing the screen: `<prompts>/../screen-lock run KEY -- <command>`. It keeps the display awake.
-- Needing a Tart VM: `<prompts>/../vm-slot run KEY [tart set flags] -- <command>`. It boots a `bao-vm` clone on alex-m5, named in `$TART_VM`. Never run `tart run` yourself.
+- Needing a Tart VM: `<prompts>/../vm-slot run KEY [tart set flags] -- <command>`. It boots a `bao-vm` clone named in `$TART_VM`. Never run `tart run` yourself.
 - Heavy (full suites, stress loops, CPU burners): `<prompts>/../heavy-slot run KEY -- <command>`. Prefer CI's full suite (Bao's `full-suite` label). Start burners only inside it, at most `sysctl -n hw.ncpu`.
 - When a tool the ticket needs is broken on this Mac, file the host fix with `ticket.ts follow-up`, prove the check that needs the tool inside `vm-slot` (copy in what it needs, such as a CLI login, and delete it after), and carry on.
 
