@@ -16,6 +16,7 @@
   "webhookPort": 8787,
   "maxLeads": 2,
   "maxSwapInsPerMinute": 150000,
+  "vmLocalFallbackSlots": 1,
   "stallMinutes": 5,
   "toolQuietMinutes": 60,
   "host": "build-mac",
