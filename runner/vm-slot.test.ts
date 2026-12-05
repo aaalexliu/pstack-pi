@@ -393,6 +393,30 @@ test('two runs while the VM host is away: the second waits, naming who holds thi
   assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-local-1', 'ALE-2 start vm-slot-1', 'ALE-2 end', 'ALE-1 end']);
 });
 
+test('a run that finds both slots for the VM host held boots on this Mac once the host goes away, and the next run waits for it', opts, async () => {
+  const t = setup();
+  const hold = (key: string) => t.step(key, `until [ -e ${key} ]; do sleep 0.05; done`);
+  const first = hold('ALE-1');
+  const second = hold('ALE-2');
+  // Either may take either slot.
+  await until(() => t.lines().length === 2);
+  writeFileSync(path.join(t.dir, 'down'), '');
+  const third = hold('ALE-3');
+  await until(() => t.lines().includes('ALE-3 start vm-slot-local-1'));
+  assert.match(third.stderr(), /^vm-slot: ALE-3 waits for a VM slot, held by ALE-[12] since .+ and ALE-[12] since .+\nvm-slot: ALE-3 boots vm-slot-local-1 on this Mac, .+, since alex-m5-agent is unreachable over ssh: .+\n$/);
+  const fourth = hold('ALE-4');
+  await until(() => fourth.stderr().includes('waits'));
+  await setTimeout(3000);
+  assert.equal(t.calls('local-calls').match(/^tart run /gm)?.length, 1, 'a second VM booted on this Mac');
+  t.release('ALE-3');
+  await until(() => t.lines().includes('ALE-4 start vm-slot-local-1'));
+  rmSync(path.join(t.dir, 'down'));
+  for (const key of ['ALE-1', 'ALE-2', 'ALE-4']) t.release(key);
+  const results = await Promise.all([first.done, second.done, third.done, fourth.done]);
+  assert.deepEqual(results.map((r) => r.code), [0, 0, 0, 0]);
+  await until(() => t.list().length === 1 && t.list(t.localTart).length === 1);
+});
+
 test('a VM started on this Mac outside vm-slot makes a run that falls back wait, so no more VMs run here than vmLocalFallbackSlots', opts, async () => {
   const t = setup();
   t.startOutside('alex-vm', t.localTart);

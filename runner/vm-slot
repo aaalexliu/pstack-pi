@@ -44,12 +44,6 @@ take() {
   done
   return 1
 }
-if ! take; then
-  echo "vm-slot: $key waits for a VM slot, held by $(cat "$dir/vm-slot-1.lock") and $(cat "$dir/vm-slot-2.lock")" >&2
-  # macOS lockf busy-loops on flock when it waits on an fd, burning a core, so poll once a second instead.
-  until take; do sleep 1; done
-fi
-echo "$key since $(date "+%-I:%M %p %Z")" > "$dir/vm-slot-$slot.lock"
 
 # Takes a free slot on this Mac on fd 7, or fails.
 take_here() {
@@ -63,12 +57,14 @@ take_here() {
   return 1
 }
 
-# Why the VM host, or this Mac when $1 is empty, cannot boot a VM now, or nothing. vm_stat's last line counts the
-# swap-ins of its 10 s, as the runner reads them. ConnectTimeout bounds only the connection and the host's banner, so
+# Why the VM host, or this Mac when $1 is empty, cannot boot a VM now, or nothing; with a second argument, only whether
+# the host is away, skipping the swap check. vm_stat's last line counts the swap-ins of its 10 s, as the runner reads
+# them. ConnectTimeout bounds only the connection and the host's banner, so
 # the ServerAlive flags end a check whose host goes silent after that, as alex-m5 did once for 1 h 39 min, in about
 # 15 s.
 busy() {
-  probe='pmset -g batt | head -n 1; vm_stat -c 2 10'
+  probe='pmset -g batt | head -n 1'
+  [ -n "$2" ] || probe="$probe; vm_stat -c 2 10"
   if [ -n "$1" ]; then
     name=$1
     out=$(ssh -n -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "$1" "$probe" 2>&1) || {
@@ -94,10 +90,31 @@ say() {
   fi
 }
 
-# Pick the host. A VM host that does not answer or runs on battery may stay away for hours, so the run trades its
-# slot for one on this Mac when one is free and this Mac does not swap; a host that only swaps is soon free again.
+# Pick the host. A VM host that does not answer or runs on battery may stay away for hours, so the run takes a slot
+# on this Mac when one is free and this Mac does not swap; a host that only swaps is soon free again.
 where=$host
-while why=$(busy "$host") && [ -n "$why" ]; do
+# While both slots for the VM host are held, their holders may be waiting for a host that is away, so every 10th try
+# checks whether it is, with pmset alone.
+tries=0
+fallback() {
+  tries=$((tries + 1))
+  [ $((tries % 10)) -eq 1 ] && take_here || return 1
+  why=$(busy "$host" away-only)
+  case $why in *unreachable* | *battery*)
+    local_why=$(busy)
+    if [ -z "$local_why" ]; then where=; return 0; fi ;;
+  esac
+  exec 7>&-
+  return 1
+}
+if ! take; then
+  echo "vm-slot: $key waits for a VM slot, held by $(cat "$dir/vm-slot-1.lock") and $(cat "$dir/vm-slot-2.lock")" >&2
+  # macOS lockf busy-loops on flock when it waits on an fd, burning a core, so poll once a second instead.
+  until take || fallback; do sleep 1; done
+fi
+# With a slot for the VM host, the run waits for the host while it swaps, or while it is away and no slot here is free.
+[ -z "$where" ] || echo "$key since $(date "+%-I:%M %p %Z")" > "$dir/vm-slot-$slot.lock"
+while [ -n "$where" ] && why=$(busy "$host") && [ -n "$why" ]; do
   case $why in
   *unreachable* | *battery*)
     if take_here; then
@@ -119,7 +136,7 @@ if [ -n "$where" ]; then
   limit=2
   echo "vm-slot: $key boots vm-slot-$slot on $where, the VM host" >&2
 else
-  # The slot on this Mac goes on fd 9, which frees the one for the VM host.
+  # The slot on this Mac goes on fd 9, which frees any slot for the VM host.
   exec 9>&7 7>&-
   slot=local-$here
   limit=$spare
