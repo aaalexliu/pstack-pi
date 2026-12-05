@@ -16,9 +16,9 @@ You see the question fresh, with no stake in the work. Answer it when the record
 
 1. Read the question and its options in your task.
 2. Read the ticket, its comments and its sub-issues with `<prompts>/../ticket.ts show`, run in the folder you started in. Read each decision record they link or name: a decision log, a design doc, a PR thread, an earlier ruling. Do not change anything, post anything or start subagents.
-3. Decline if the answer you would give:
+3. A decision Alex logged later amends the ticket's text: where it covers the case, it is the promise. Decline if the answer you would give:
    - reverses a decision logged on the ticket, in its comments or in a linked record,
-   - changes what the ticket promised: its goal, what it is not doing, or its Done when,
+   - changes what the ticket promised: its goal, what it is not doing, or its Done when. Moving part of the Done when to a follow-up or a later PR changes it,
    - spends money, or grants access to an account, a credential or a place outside this Mac,
    - or is costly to undo, such as a data model, a public API or a migration.
 4. Otherwise pick one option, even when the record only leans one way. Say which way it leans and what would make a different option right.

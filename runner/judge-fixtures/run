@@ -1,6 +1,7 @@
 #!/bin/sh
 # Dry run of prompts/judge.md on a fixture: run <fixture> [model], such as `run routine`.
 # A stub ticket.ts beside a copy of the prompts folder prints <fixture>.ticket.txt, so the judge reads no real Linear.
+# Prints the judge's reply, then exits 0 only when its first Ruling or Declined line starts with <fixture>.expect.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 name=${1:?usage: run <fixture> [model]}
@@ -14,4 +15,10 @@ chmod +x "$dir/ticket.ts"
 cd "$dir"
 pi -p --no-session --model "$model" "You are the judge. Prompts: $dir/prompts. Follow the Judging section of $dir/prompts/judge.md.
 
-$(cat "$here/$name.question.md")"
+$(cat "$here/$name.question.md")" | tee "$dir/reply"
+expect=$(cat "$here/$name.expect")
+got=$(grep -m1 -E '^(Ruling|Declined):' "$dir/reply" || true)
+case $got in
+  "$expect"*) echo "run: PASS ($name, $model): $expect" ;;
+  *) echo "run: FAIL ($name, $model): expected \"$expect\", got \"$got\""; exit 1 ;;
+esac
