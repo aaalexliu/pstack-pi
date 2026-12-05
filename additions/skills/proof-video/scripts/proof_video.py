@@ -37,6 +37,7 @@ LOOK = {
     "zoom": 1.8,  # how far the view zooms in on each click and typing target; 1 turns it off
     "cursor": True,  # draw a cursor that glides between clicks and hides while typing
     "cut": True,  # cut stretches where the screen stays still and nothing happens, such as waits for a page
+    "keys": True,  # show each r.press key as a badge
 }
 STILL = 1.2  # a still stretch this long or longer gets cut
 KEEP = 0.3  # a cut keeps this much of the still stretch on each side
@@ -386,7 +387,7 @@ def compose(out, **flags):
     spans = [(c["name"], c["t"], chapters[i + 1]["t"] if i + 1 < len(chapters) else end) for i, c in enumerate(chapters)]
     clicks = [e for e in events if e["kind"] == "click"]
     typing = [e for e in events if e["kind"] == "type"]
-    keys = [e for e in events if e["kind"] == "key"]
+    keys = [e for e in events if e["kind"] == "key"] if look["keys"] else []
     focus = sorted([(c["t"], c["t"] + LEAD + PULSE + HOLD, c["x"], c["y"]) for c in clicks]
                    + [(e["t"], e["end"] + HOLD, e["x"], e["y"]) for e in typing if "x" in e])
     camera = Camera(focus, w, hc, look["zoom"])

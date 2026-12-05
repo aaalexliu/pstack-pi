@@ -65,6 +65,7 @@ The recorder draws everything after filming, from the times and places it logged
 | `zoom` | `1.8` | Eases the view in to each click and typing target, pans between targets close in time, and eases back out 1.2 s after; motion blur while it moves. `1` turns it off. |
 | `cursor` | `True` | Draws a cursor that glides to each click, dips as it presses and hides while typing. Each click leaves a ripple. `False` rings the target before the click instead. |
 | `cut` | `True` | Cuts each stretch of 1.2 s or more where the screen stays still and no step runs, such as a wait for a page, keeping 0.3 s of each side. `compose` prints each cut. |
+| `keys` | `True` | Shows each `r.press` key as a badge at the bottom centre for 1.2 s. |
 
 ```python
 with Recorder("out", zoom=1.5) as r:
