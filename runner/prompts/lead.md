@@ -23,10 +23,13 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 - Read `<prompts>/../../skills/principle-fix-root-causes/SKILL.md` before you fix a bug, and `<prompts>/../../skills/principle-attack-the-premise/SKILL.md` when two fixes built on the same premise fail.
 - Read `<prompts>/../../skills/principle-prove-it-works/SKILL.md` before you call a sub-issue done. Prove behavior on the running thing, and paste each command and what it printed in the PR body; the reviewer reruns it.
 
-## The screen and Tart VMs
+## The screen, heavy runs and Tart VMs
 
-- Run each step that drives the screen, records it, or needs focus as one command: `<prompts>/../screen-lock run KEY -- <command>`. It waits its turn, keeps the display awake, and frees the screen when the command and anything it left running end.
-- Run each step that needs a Tart VM as one command: `<prompts>/../vm-slot run KEY [tart set flags] -- <command>`. It waits for one of the two VMs on alex-m5, boots a clone of `bao-vm` named in `$TART_VM`, and deletes it when the command and anything it left running end. Never run `tart run` yourself.
+Run each as one command; it waits its turn and holds until the command and anything it left running end.
+
+- Driving, recording or focusing the screen: `<prompts>/../screen-lock run KEY -- <command>`. It keeps the display awake.
+- Needing a Tart VM: `<prompts>/../vm-slot run KEY [tart set flags] -- <command>`. It boots a `bao-vm` clone on alex-m5, named in `$TART_VM`. Never run `tart run` yourself.
+- Heavy (full suites, stress loops, CPU burners): `<prompts>/../heavy-slot run KEY -- <command>`. Prefer CI's full suite (Bao's `full-suite` label). Start burners only inside it, at most `sysctl -n hw.ncpu`.
 
 ## PRs
 

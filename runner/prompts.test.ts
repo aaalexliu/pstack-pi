@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import { read } from './ledger.ts';
 
@@ -21,4 +24,16 @@ test('the lead prompt files work outside the ticket with a ticket.ts command tha
   const named = read('./prompts/lead.md').match(/`(follow-up [^`]*)`/)?.[1];
   assert.ok(named, 'runner/prompts/lead.md names `follow-up <arguments>`');
   assert.ok(read('./ticket.ts').includes(`ticket ${named}\n`), `ticket.ts has no usage line "ticket ${named}"`);
+});
+
+test('the lead and review prompts name a heavy-slot command that runs as written (ALE-727)', { skip: !existsSync('/usr/bin/lockf') && 'heavy-slot needs the macOS lockf' }, () => {
+  const lock = path.join(mkdtempSync(path.join(os.tmpdir(), 'prompts-heavy-slot-')), 'heavy-slot.lock');
+  for (const prompt of ['./prompts/lead.md', './prompts/review.md']) {
+    const named = read(prompt).match(/`((?:<prompts>\/\.\.\/)?heavy-slot run KEY -- <command>)`/)?.[1];
+    assert.ok(named, `runner/${prompt.slice(2)} names \`heavy-slot run KEY -- <command>\``);
+    const command = named.replace('<prompts>/../', '').replace('KEY', 'ALE-1').replace('<command>', `sh -c 'echo $HEAVY_SLOT'`);
+    const r = spawnSync('sh', ['-c', command], { encoding: 'utf8', env: { ...process.env, PATH: `${import.meta.dirname}:${process.env.PATH}`, HEAVY_SLOT_LOCK: lock } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, 'ALE-1\n');
+  }
 });
