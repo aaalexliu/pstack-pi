@@ -15,14 +15,14 @@ test('production contains exactly the reviewed copied and adapted workflow set',
   const inventory = await checkContent({ root, manifest, lock });
   assert.equal(lock.commit, '2f87c854fe3e2fcda44ca86b46ede35aad3c46b7');
   assert.equal(inventory.bySource.size, 551);
-  assert.equal(inventory.byDestination.size, 113);
+  assert.equal(inventory.byDestination.size, 116);
   assert.equal(inventory.byAgentName.size, 5);
   assert.deepEqual(inventory.byAgentName.get('comment-sicko')?.tools, ['read', 'grep', 'find', 'ls']);
   assert.deepEqual(inventory.byAgentName.get('general-purpose')?.tools, ['read', 'grep', 'find', 'ls']);
   assert.deepEqual(inventory.byAgentName.get('pr-reviewer')?.tools, ['read', 'grep', 'find', 'ls', 'bash']);
   assert.deepEqual(inventory.byAgentName.get('sub-lead')?.tools, ['read', 'bash', 'edit', 'write']);
   assert.deepEqual(inventory.byAgentName.get('poteto-agent')?.tools, ['read', 'grep', 'find', 'ls', 'bash', 'edit', 'write']);
-  assert.equal(inventory.bySkillName.size, 58);
+  assert.equal(inventory.bySkillName.size, 59);
   assert.deepEqual([...inventory.byDestination].filter(([, record]) => record.disposition.kind === 'addition').map(([destination]) => destination).sort(), [
     'additions/agents/general-purpose.md',
     'additions/agents/pr-reviewer.md',
@@ -30,10 +30,13 @@ test('production contains exactly the reviewed copied and adapted workflow set',
     'additions/skills/deeper/SKILL.md',
     'additions/skills/intake/SKILL.md',
     'additions/skills/list-writing/SKILL.md',
+    'additions/skills/proof-video/SKILL.md',
+    'additions/skills/proof-video/scripts/proof_video.py',
+    'additions/skills/proof-video/scripts/vdisplay.m',
     'additions/skills/show-me/SKILL.md',
     'additions/skills/show-me/references/humanlayer-license.md',
   ]);
-  for (const name of ['deeper', 'intake', 'list-writing', 'show-me']) assert.equal(inventory.bySkillName.get(name)?.destination, `additions/skills/${name}/SKILL.md`);
+  for (const name of ['deeper', 'intake', 'list-writing', 'proof-video', 'show-me']) assert.equal(inventory.bySkillName.get(name)?.destination, `additions/skills/${name}/SKILL.md`);
   const upstreamEntrypoints = manifest.files.filter((file) => /^skills\/[^/]+\/SKILL\.md$/u.test(file.source));
   assert.equal(upstreamEntrypoints.length, 58);
   const omittedSkills = ['skills/ketchup-video/SKILL.md', 'skills/poteto-help/SKILL.md', 'skills/recall/SKILL.md', 'skills/sharpen/SKILL.md'];
@@ -83,5 +86,5 @@ test('production contains exactly the reviewed copied and adapted workflow set',
   }
   const principles = (await readdir(path.join(root, 'skills'))).filter((name) => name.startsWith('principle-')).sort();
   assert.equal(principles.length, 24);
-  assert.deepEqual([...inventory.bySkillName.values()].filter((skill) => !skill.disabled).map((skill) => skill.name).sort(), ['intake', 'list-writing', ...principles, 'show-me']);
+  assert.deepEqual([...inventory.bySkillName.values()].filter((skill) => !skill.disabled).map((skill) => skill.name).sort(), ['intake', 'list-writing', ...principles, 'proof-video', 'show-me']);
 });

@@ -19,12 +19,12 @@ const productionSkills = [
   'principle-migrate-callers-then-delete-legacy-apis', 'principle-minimize-reader-load', 'principle-model-the-domain', 'principle-never-block-on-the-human',
   'principle-outcome-oriented-execution', 'principle-prove-it-works', 'principle-redesign-from-first-principles', 'principle-separate-before-serializing-shared-state',
   'principle-sequence-verifiable-units', 'principle-subtract-before-you-add', 'principle-test-behavior-not-implementation', 'principle-type-system-discipline',
-  'reflect', 'setup-pstack', 'show-me', 'show-me-your-work', 'statechart',
+  'proof-video', 'reflect', 'setup-pstack', 'show-me', 'show-me-your-work', 'statechart',
   'swarm', 'tdd', 'teach', 'technical-writing',
   'typescript-best-practices', 'unslop', 'why',
 ];
 const exactExpansionSkills = ['bro', 'poteto-mode', 'principle-model-the-domain'];
-const modelInvocableSkills = ['intake', 'list-writing', 'show-me', ...productionSkills.filter((name) => name.startsWith('principle-'))];
+const modelInvocableSkills = ['intake', 'list-writing', 'proof-video', 'show-me', ...productionSkills.filter((name) => name.startsWith('principle-'))];
 
 /** Pi escapes each skill description this way in the system prompt. @param {string} text */
 const escapeXml = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
@@ -68,7 +68,7 @@ test("real Pi loads the packed package and settles with fixture text and usage",
   assertClean(run);
   assert.deepEqual(run.cleanup.signals, []);
   assert.deepEqual(run.pack.files, expectedPackFiles(await productionInventory()));
-  assert.equal(run.pack.files.length, 170);
+  assert.equal(run.pack.files.length, 173);
   assertOnlyDeclaredTools(run);
   context.diagnostic(JSON.stringify({
     pi: run.process.version, revision: run.process.revision, pid: run.process.pid,
