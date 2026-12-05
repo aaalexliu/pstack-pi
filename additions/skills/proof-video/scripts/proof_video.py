@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,17 @@ def _ffmpeg():
     import imageio_ffmpeg
 
     return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+def _ended(pid, seconds):
+    """Waits up to `seconds` for the process to end, and says whether it did."""
+    for _ in range(int(seconds * 10)):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.1)
+    return False
 
 
 def _helper():
@@ -163,6 +175,8 @@ class Recorder:
         else:
             raise RuntimeError("Chrome did not open its DevTools port within 30 s; a Gatekeeper or first-run prompt may hold it")
         port = port_file.read_text().split()[0]
+        # The profile's lock names Chrome's process as "<host>-<pid>".
+        self._chrome_pid = int(os.readlink(self._chrome_dir / "SingletonLock").rsplit("-", 1)[1])
         self._playwright = sync_playwright().start()
         url = f"http://127.0.0.1:{port}"
         self._chrome = self._playwright.chromium.connect_over_cdp(url)
@@ -182,13 +196,12 @@ class Recorder:
         self._playwright.stop()
         if not self._temp_profile:
             return
-        # Chrome still writes the profile as it shuts down, which can make a removal fail, so retry.
-        for _ in range(50):
-            try:
-                shutil.rmtree(self._chrome_dir)
-                return
-            except OSError:
-                time.sleep(0.2)
+        # Chrome writes the profile until its process ends, even after it removes the lock, so remove it after that.
+        if not _ended(self._chrome_pid, 10):
+            os.kill(self._chrome_pid, signal.SIGKILL)
+            if not _ended(self._chrome_pid, 5):
+                raise RuntimeError(f"Chrome {self._chrome_pid} outlived SIGKILL, so its profile stays at {self._chrome_dir}")
+        shutil.rmtree(self._chrome_dir)
 
     def desktop(self, *args):
         """Runs one agent-desktop command and returns its `data`, or raises with its error."""
