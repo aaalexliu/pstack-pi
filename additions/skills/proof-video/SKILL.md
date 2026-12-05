@@ -31,9 +31,9 @@ with Recorder("out") as r:                     # adds a 1440x900 fake monitor, o
     r.chapter("Search the docs")               # a new block in the chapter bar
     page = r.chrome()                          # Mac Chrome on the fake monitor, a Playwright page
     page.goto("https://en.wikipedia.org/wiki/Main_Page")
-    r.click(page.locator("#searchInput"), "Search")   # red ring, then the click
+    r.click(page.locator("#searchInput"), "Search")   # the cursor glides there, then clicks
     r.type("Virtual display")                  # typed into the page, shown as a label
-    page.keyboard.press("Enter")
+    r.press("Enter")                           # shown as a ⏎ badge
     page.wait_for_url("**search=Virtual*")
 
     r.chapter("Check the sum")
@@ -51,6 +51,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=<this skill>/scripts uv run --with playwrig
 
 - `r.click(target, label)` takes a Playwright locator or an agent-desktop ref. The drawn cursor reaches the target 0.6 s before it clicks, so the viewer sees where the click lands.
 - `r.type(text, target=None)` types into a locator, an agent-desktop ref, or the page's focus, and the view zooms to where it types.
+- `r.press(key, app=None)` presses a key or combo and shows it as a badge such as ⏎ or ⌘K: a Playwright key (`"Enter"`, `"Meta+K"`) on the page, or with `app` an agent-desktop combo (`"return"`, `"cmd+c"`) sent to that app.
 - `r.chrome(profile=None)` opens Chrome with a new empty profile, removed afterwards. Pass a folder to keep a recording-only profile that a person signed in once. On the fake monitor Chrome opens in the background and never takes the keyboard from the person at the Mac.
 - `r.desktop(*args)` runs one agent-desktop command and returns its `data`. Check what it did with a `find` or `get`, not its `ok`.
 - `r.place(app)` moves the app's first window onto the filmed screen. Use an app window of your own, not one the person is working in.
@@ -63,13 +64,14 @@ The recorder draws everything after filming, from the times and places it logged
 | --- | --- | --- |
 | `zoom` | `1.8` | Eases the view in to each click and typing target, pans between targets close in time, and eases back out 1.2 s after; motion blur while it moves. `1` turns it off. |
 | `cursor` | `True` | Draws a cursor that glides to each click, dips as it presses and hides while typing. Each click leaves a ripple. `False` rings the target before the click instead. |
+| `cut` | `True` | Cuts each stretch of 1.2 s or more where the screen stays still and no step runs, such as a wait for a page, keeping 0.3 s of each side. `compose` prints each cut. |
 
 ```python
 with Recorder("out", zoom=1.5) as r:
 ```
 
 ```sh
-uv run --with pillow --with imageio-ffmpeg python <this skill>/scripts/proof_video.py compose out --zoom 1 --cursor false
+uv run --with pillow --with imageio-ffmpeg python <this skill>/scripts/proof_video.py compose out --zoom 1 --cursor false --cut false
 ```
 
 When the `with` block ends, even on an error, the recorder closes its Chrome, removes the fake monitor and writes the files below. In a VM, `tart.sh` copies them back and draws the video here.
