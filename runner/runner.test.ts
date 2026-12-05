@@ -1712,6 +1712,37 @@ test('once the no-repo lead adds the repo label and exits, the next poll starts 
   assert.equal(t.leads()[2]?.cwd, realpathSync(t.dirOf(1)), 'later starts stay in the repo worktree');
 });
 
+test('a comment posted while the runner makes the repo checkout after a no-repo lead added the label gets one 👀 and reaches the repo lead', async (c) => {
+  const job = issue(1, { labels: [] });
+  const t = setup([job]);
+  await t.run('--once');
+  assert.equal(await t.ticket(path.join(t.config.worktreeRoot, 'job-ale-1'), 'label', 'pstack-pi'), 'Labeled ALE-1 pstack-pi.');
+  // The copy waits for the test, as a slow checkout does, so Alex comments after the runner read Linear and before the lead starts.
+  const [bin, copying, go] = ['bin', 'copying', 'go'].map((name) => path.join(t.root, name));
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, 'cp'), `#!/bin/sh\ntouch ${JSON.stringify(copying)}\nwhile [ ! -f ${JSON.stringify(go)} ]; do sleep 0.01; done\nexec /bin/cp "$@"\n`, { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}:${before}`;
+  c.after(() => { process.env.PATH = before; });
+  writeFileSync(path.join(t.root, 'live-on-start'), '');
+  const srv = await t.serve();
+  try {
+    const started = srv.heartbeat();
+    while (!existsSync(copying)) await new Promise((r) => setTimeout(r, 5));
+    job.comments.push({ id: 'c1', body: 'Do it in pstack-pi.', createdAt: later(), user: { name: ALEX } });
+    const delivered = srv.post({ type: 'Comment', data: { id: 'c1', issueId: 'id-1' } });
+    writeFileSync(go, '');
+    await started;
+    assert.equal(await delivered, 200);
+    await srv.audit();
+    const lead = t.leads()[1];
+    assert.equal(lead?.cwd, realpathSync(t.dirOf(1)), 'the repo lead started');
+    const typed = t.tmux().filter((a) => a[0] === 'send-keys').map((a) => a.at(-1));
+    assert.equal([lead.input, ...typed].join('\n').match(/Alex Example commented: Do it in pstack-pi\./g)?.length, 1, 'the repo lead gets the comment once');
+    assert.deepEqual(job.comments.find((x) => x.id === 'c1')!.reactions, [{ emoji: 'eyes', user: { name: RUNNER } }]);
+  } finally { await srv.close(); }
+});
+
 test('a no-repo lead follows the same ask rules: its stop gets one ask, mentioning Alex', async () => {
   const job = issue(1, { labels: [] });
   const t = setup([job]);
