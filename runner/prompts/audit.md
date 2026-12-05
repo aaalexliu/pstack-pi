@@ -71,4 +71,4 @@ In `reviews`, a record is a review whose `body` starts with the line `runner-rev
 
 Comment on this ticket: the count checked and flagged at the top, any coverage note, then one line per PR (`ok` or `FLAG`, the url, the ticket key), each flag under its PR with its evidence. With no flags, move this ticket to Done.
 
-If anything is flagged, leave the ticket open and ask Alex instead: assign the ticket to the Alex named in the start message, then comment, starting with `**Needs Alex:**`, which PRs broke which check, and your recommendation (for repeated flags, enforcement in GitHub, such as required checks or a required review from a bot identity, not in the runner).
+If anything is flagged, leave the ticket open and ask Alex instead with `<prompts>/../ticket.ts ask <file>`, starting with `**Needs Alex:**`: which PRs broke which check, and your recommendation (for repeated flags, enforcement in GitHub, such as required checks or a required review from a bot identity, not in the runner).

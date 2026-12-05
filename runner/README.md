@@ -1,13 +1,13 @@
 # Job runner
 
-The job runner starts a Pi lead for each Linear issue delegated to its app user that is in `Todo` or a started state, and wakes it on any event that is not its own. The lead does the rest: it builds, opens small PRs, gets each one reviewed by a separate Pi session, merges after CI (or, in a repo with `merge: false`, asks you to merge), asks you on the ticket, and closes the ticket. A ticket assigned to you is one you must act on. The runner is one TypeScript file with no dependencies, plus two commands for leads: `screen-lock` and `ticket.ts`. It is not part of the Pi package, and `npm pack` leaves it out.
+The job runner starts a Pi lead for each Linear issue delegated to its app user that is in `Todo` or a started state, and wakes it on any event that is not its own. The lead does the rest: it builds, opens small PRs, gets each one reviewed by a separate Pi session, merges after CI (or, in a repo with `merge: false`, asks you to merge), asks you on the ticket, and closes the ticket. An ask mentions you, so it lands in your Linear Inbox. The runner is one TypeScript file with no dependencies, plus two commands for leads: `screen-lock` and `ticket.ts`. It is not part of the Pi package, and `npm pack` leaves it out.
 
 ## What the runner does
 
 The runner keeps process only where a stopped or absent model cannot act for itself. Two moves decide a ticket:
 
 1. **Start or resume the lead** on any event since its last start.
-2. **Ask you** when the lead stopped with nothing handed in and the ticket is not assigned to you: assign you, then comment.
+2. **Ask you** when the lead stopped with nothing handed in and no ask is open: one comment that mentions you.
 
 Around those two moves the runner makes 25 kinds of write and process start, across Linear, tmux and the disk. The [mechanism ledger](#mechanism-ledger) lists each one, the PR that added it, and how often it has fired.
 
@@ -57,7 +57,7 @@ It names where the event happened (the ticket or a sub-issue), who did what, and
 each pass, per open ticket delegated to runnerUser (Todo, or a started state such as In Progress or In Review):
   lead live in tmux            -> leave it; nudge it, then start an investigator, if it went quiet
   Todo, any event, a Canceled "blocked by" issue
-                               -> assign Alex, then comment: "blocker <link> was canceled", once; wait while an ask is open;
+                               -> comment, mentioning Alex: "blocker <link> was canceled", once; wait while an ask is open;
                                   his answer starts the lead
   Todo, any event, a "blocked by" issue not Done
                                -> wait; reply "Seen. Waiting to start: blocked by <link>" once
@@ -65,8 +65,8 @@ each pass, per open ticket delegated to runnerUser (Todo, or a started state suc
                                -> wait; reply "Seen. Waiting to start: scheduled to start at <time>" once
   any event since its start    -> start the lead; its start message lists the events, and it judges what they mean
                                   if a limit blocks the start: reply "Seen. Waiting to start: <reason>" once
-  no event, open ask           -> wait (Alex assigned)
-  no event, no open ask        -> assign Alex, then comment: "the lead stopped with nothing handed in"
+  no event, open ask           -> wait
+  no event, no open ask        -> comment, mentioning Alex: "the lead stopped with nothing handed in"
 order: the highest Linear priority first, then the ticket whose oldest unseen event is oldest
 ```
 
@@ -74,7 +74,7 @@ The start rule reads one fact per ticket: `seen`, the time up to which the lead 
 
 A corrupt state file, or a missing one where a lead has run (the worktree has `.runner/session-id`), means the runner cannot tell which events the lead saw. It writes a fresh state whose `seen` is now, so it never starts a lead on its own. With nothing new, the next move asks you, "the runner lost its state (<file> is corrupt), so it counts only events from now", and your reply is a new event that starts the lead: the ticket is not stranded. A crash between the reset and the ask still ends in an ask, the usual "the lead stopped with nothing handed in". A live lead keeps running; if it exits with nothing new, that usual ask follows. A runner from before the state file kept the start in `<worktree>/.runner/started`; with no state file, the runner reads `seen` from it, and the next lead start deletes it along with the older `.runner/passed` and `.runner/stall.json`. It does not read `passed`, `stall.json` or `<worktreeRoot>/.attempts/KEY`: at the switch, an event an older runner passed to a live lead may start that lead once more after it exits, a quiet lead may get one more nudge, and a refused start is tried once more. On 2026-11-17 alex-m1 had no `passed` or `.attempts` file and one `stall.json`.
 
-The runner moves a `Todo` ticket to `In Progress`, and unassigns you unless an ask is open, in one write before it records the start; a started ticket is only unassigned. That move is the runner's own, so it is no event: a crash before the start is recorded starts the lead once more on the same events, never in a loop. On a ticket's first start, the session id is written a moment before the state, so a crash in between gets the missing-state ask instead.
+The runner moves a `Todo` ticket to `In Progress` in one write before it records the start. That move is the runner's own, so it is no event: a crash before the start is recorded starts the lead once more on the same events, never in a loop. On a ticket's first start, the session id is written a moment before the state, so a crash in between gets the missing-state ask instead.
 
 ### Reading Linear
 
@@ -105,9 +105,9 @@ A ticket marked Done or Canceled, or with its delegate cleared, is no longer the
 
 ### Asks
 
-The ticket's assignee is who must act next, so "assigned to me" in Linear is the list of tickets waiting on you. An ask is a comment by the runner's user that starts with `**Needs Alex:**`. It is open while no comment by `askAssignee` comes after it. The list query reads the newest of each, so each pass knows without reading history, which Linear writes late and merges.
+An ask is a comment by the runner's user that starts with `**Needs Alex:**` and ends with your Linear profile link, which Linear turns into a mention, so the ask lands in your Inbox. It is open while no comment by `askAssignee` comes after it. The list query reads the newest of each, so each pass knows without reading history, which Linear writes late and merges.
 
-Each pass sets the assignee from that: an open ask means you; no open ask with a live lead means nobody; no open ask, no lead and nothing new means the runner asks. So the runner undoes any other assign, such as Linear's GitHub link assigning the PR author when a PR links to an unassigned ticket (its docs name no setting to turn that off), and a ticket you filed assigned to yourself does not park it. The runner and `ticket.ts ask` assign first and then comment: a failed assign posts nothing, and an open ask waits instead of getting a second.
+The runner and `ticket.ts ask` post an ask as that one comment, after looking up your profile link by `askAssignee`: a failed lookup or write posts nothing, and an open ask waits instead of getting a second. No one assigns you, and an assignee parks nothing. Why: until 2026-12-05 the runner assigned you while an ask was open, so "assigned to me" was your waiting-on-me list; you now want asks in your Inbox. The runner still undoes one assign: while a lead runs, it unassigns you, since Linear's GitHub link assigns the PR author when a PR links to an unassigned ticket (its docs name no setting to turn that off).
 
 A routine call never reaches you. Before a lead or the stall investigator asks you to pick between options, it starts a `judgment` subagent with fresh context on [prompts/judge.md](prompts/judge.md). The judge reads the ticket, its comments and the decision records they link, and picks an option with quoted evidence, unless its answer would reverse a logged decision, change what the ticket promised, spend money or access, or be costly to undo. A ruling goes on the ticket as a plain comment headed `**Judge's ruling:**`, and the lead goes on. Only a declined ruling becomes an ask, and the ask quotes why. Why: on 2026-12-05 a lead asked you to pick from three options after 3 review rounds, and its own pick followed a decision already logged on the ticket. An ask for something only you can do, such as a merge or a yes to text posted outside this Mac, skips the judge. `judge-fixtures/run routine` replays that question on a stub ticket and passes when the judge rules option 1. `judge-fixtures/run reverses` asks it with a Done when that names the missed lines, so every option breaks the decision or the Done when, and passes when the judge declines.
 
@@ -142,13 +142,13 @@ ticket.ts follow-up <title> <file> [urgent|high|medium|low] [repo label]
                             project. A ticket with that title already open prints its key and files none
 ticket.ts done [KEY]        move the ticket, or one of its sub-issues, to Done and unassign it
 ticket.ts cancel <KEY> <file>  comment the reason on one of the ticket's sub-issues, then move it to Canceled and unassign it
-ticket.ts ask <file>        assign the ticket to askAssignee, then post the ask as a comment
+ticket.ts ask <file>        post the ask as a comment that ends with askAssignee's profile link, a mention
 ticket.ts checkout <KEY>    make a sub-lead's checkout at <lead's checkout>-<KEY> on branch <lead's branch>-<key>:
                             a copy-on-write copy of the lead's, or a linked worktree while copies are off or
                             when the lead's checkout is itself a linked worktree
 ```
 
-It finds its ticket in `.runner/work.json`, which the launch writes, in the folder it runs in or the nearest one above. A sub-lead's checkout is the lead's path plus `-<sub-issue key>`, so each folder also tries the folders its name extends. It reads the runner's config and calls Linear through the runner's own client, so it shares the token command, the 429 wait and `assign`. A `<file>` of `-` reads standard input. It checks its arguments and file before it calls Linear, and a usage error exits 64. The fake-Linear tests in `runner.test.ts` cover each command.
+It finds its ticket in `.runner/work.json`, which the launch writes, in the folder it runs in or the nearest one above. A sub-lead's checkout is the lead's path plus `-<sub-issue key>`, so each folder also tries the folders its name extends. It reads the runner's config and calls Linear through the runner's own client, so it shares the token command, the 429 wait and `ask`. A `<file>` of `-` reads standard input. It checks its arguments and file before it calls Linear, and a usage error exits 64. The fake-Linear tests in `runner.test.ts` cover each command.
 
 ### The merge gate lives in the lead prompt
 
@@ -183,13 +183,13 @@ A routine can file this audit as a ticket on a schedule; see `routines` below.
 
 ## The model
 
-[model/Ticket.tla](model/Ticket.tla) is a TLC model of one ticket under the runner. `nextMove()` in `runner.ts` is its `StartsLead` and `AskStarts` guards: start on an event, else wait on an open ask, else ask Alex.
+[model/Ticket.tla](model/Ticket.tla) is a TLC model of one ticket under the runner. `nextMove()` in `runner.ts` is its `StartsLead` and `Ask` guards: start on an event, else wait on an open ask, else ask Alex.
 
 | Config | Result |
 | --- | --- |
-| [model/Ticket.cfg](model/Ticket.cfg) | `NoSpin`, `OneAskPerWait` and no deadlock hold. 12 states. |
+| [model/Ticket.cfg](model/Ticket.cfg) | `NoSpin`, `OneAskPerWait` and no deadlock hold. 15 states. |
 | [model/TicketSpin.cfg](model/TicketSpin.cfg) | Without the event check, `NoSpin` breaks in 3 steps: the runner restarts a lead with nothing new. |
-| [model/TicketCommentFirst.cfg](model/TicketCommentFirst.cfg) | Commenting the ask before assigning Alex, then failing to assign, breaks `OneAskPerWait` in 5 steps: the next pass comments again. |
+| [model/TicketAskTwice.cfg](model/TicketAskTwice.cfg) | Without the open-ask check, `OneAskPerWait` breaks in 4 steps: the runner asks again while its ask is open, as in [#109](https://github.com/aaalexliu/pstack-pi/pull/109). |
 
 Draw the charts with the statechart skill:
 
@@ -204,7 +204,7 @@ The model leaves out:
 - PRs, review, CI and merge, which the runner no longer touches; the audit prompt covers them;
 - a ticket you close or take back while the lead runs;
 - the launch failing, which asks Alex like a stopped lead;
-- other assigns, such as the GitHub link's, which the next pass corrects.
+- the assignee, which no step reads; the runner only clears the GitHub link's assign while a lead runs.
 
 ## Shared resources
 
@@ -301,7 +301,7 @@ The runner does not log a Linear write, a webhook delivery or a pass, so those r
 
 | Mechanism | Where | Paid for by | Fired |
 | --- | --- | --- | --- |
-| Linear: set the assignee from the open ask each pass, assign you before an ask, unassign you at a start (`issueUpdate`) | `ask`, `assign`, `setState`, `poll` | [#71](https://github.com/aaalexliu/pstack-pi/pull/71) and [#109](https://github.com/aaalexliu/pstack-pi/pull/109) for the ask it replaced: one write, at most one open, after 62 asks on one ticket in 26 minutes. Now assign first, then comment | New, no history |
+| Linear: unassign you while a lead runs, undoing the GitHub link's assign (`issueUpdate`) | `unassign`, `poll` | [#71](https://github.com/aaalexliu/pstack-pi/pull/71). It also assigned you to ask until [ALE-734](https://linear.app/aaalexliu/issue/ALE-734) moved asks to a mention | New, no history |
 | Linear: move a Todo ticket to In Progress (`issueUpdate`) | `poll`, `setState` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61). None found | Log does not show it. At most once per ticket; 12 tickets started |
 | Linear: the status comment, posted once (`commentCreate`) then edited (`commentUpdate`) | `status`, `renderStatus`, `commands` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68): the lead moved into tmux, so a person needs the commands to reach it. None found | Log does not show it. At least one write per lead start (15), nudge (1) and ask. Passed events: new, no history |
 | Linear: "Seen. Waiting to start" reply (`commentCreate`) | `ack` | [#100](https://github.com/aaalexliu/pstack-pi/pull/100): a comment on a blocked ticket got no answer for hours | Log does not show it. The log has 57 "Not starting" lines, all on the screen limit that [#108](https://github.com/aaalexliu/pstack-pi/pull/108) removed, and 0 on slots or memory |
@@ -359,7 +359,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | Memory: `queue`, one pass at a time | `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) | Log does not show it |
 | Memory: `said`, lines already logged | `main`, `serve` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) | 57 lines got through |
 | Memory: `repoLocks`, one checkout setup per repo at a time, since starts share the seed | `checkout` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68): two starts fought over `.git/config.lock` | Log does not show it |
-| Memory: `askAssigneeId`, your Linear user id | `assign` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) | Log does not show it |
+| Memory: `alexUrl`, your Linear profile link | `ask` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) | Log does not show it |
 
 ### Config fields
 
@@ -371,7 +371,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | `ghTokenCommand` | `envScript` | [#74](https://github.com/aaalexliu/pstack-pi/pull/74) | Set |
 | `team` | `linearClient`, `startMessage`, `createDueRoutines` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Set |
 | `runnerUser` | `linearClient`, `createDueRoutines` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Set |
-| `askAssignee` | `poll`, `assign`, `startMessage` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) | Set |
+| `askAssignee` | `poll`, `ask`, `startMessage` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) | Set |
 | `repos`, each with optional `worktreeRoot` and `merge` | `workFor`, `launch`, `startMessage`, `loadConfig`, `alexMerges` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61). [#164](https://github.com/aaalexliu/pstack-pi/pull/164) (`worktreeRoot`, `merge`): one runner serves repos that need their own folder and repos you merge | 6 labels for 4 clones. `worktreeRoot` and `merge`: new, no history |
 | `models` | `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Set |
 | `thinking` | `launch`, `investigate` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | `high`, the default |
@@ -435,7 +435,7 @@ The runner reads `~/.config/job-runner/config.json`, or the file named by `JOB_R
 | `ghTokenCommand` | Optional. A shell command that prints a GitHub token; the lead and its subagents get it as `GH_TOKEN` |
 | `team` | The Linear team key, such as `ENG` |
 | `runnerUser` | The app user's name as Linear shows it on the delegate field |
-| `askAssignee` | Your name in Linear. A ticket assigned to you waits for you; the runner and leads assign you to ask |
+| `askAssignee` | Your name in Linear. Asks mention you, and only your comment answers one |
 | `repos` | Linear label name to `{path, base, worktreeRoot, merge}`. `path` is a local clone with an `origin` remote. `worktreeRoot`, optional, is the folder for that repo's ticket worktrees, for a Mac where git picks the SSH key or Pi picks its login by folder; default the top-level `worktreeRoot`. `merge`, default true: with false, the repo's leads never merge and ask you to, as the merge gate section says |
 | `models` | `lead` and `review`, each a `pi --model` value. The lead passes `review` to its reviewer. Pick `review` from a different model family than `lead`, such as OpenAI against Anthropic, so the reviewer does not share its author's blind spots |
 | `thinking` | The lead's `pi --thinking` level. Default `high` |
