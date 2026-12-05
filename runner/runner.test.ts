@@ -26,7 +26,10 @@ const RUNNER = 'runner test';
 const TYPES: Record<string, string> = { Todo: 'unstarted', 'In Progress': 'started', 'In Review': 'started', Done: 'completed', Canceled: 'canceled', Backlog: 'backlog' };
 const ALEX = 'Alex Example';
 /** Alex's Linear profile link. Linear turns it into a mention in a comment. */
-const ALEX_URL = 'https://linear.app/x/profiles/alex';
+/** Alex's Linear handle. `@alex` in a comment body is a mention. */
+const HANDLE = 'alex';
+/** Linear's filter for an ask: the runner's comment that opens with either lead-in. */
+const isAsk = (body: string) => body.startsWith('**Needs Alex:**') || body.startsWith('**Needs @');
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 const lines = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean) : []);
 const wireComment = (c: FakeComment) => ({ parentId: null, botActor: null, reactions: [], ...c });
@@ -138,7 +141,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     ...x, assignee: x.assignee ? { name: x.assignee } : null,
     updatedAt: [x.createdAt, ...x.history.map((h) => h.createdAt)].sort().at(-1),
     comments: { nodes: x.comments.map((c) => ({ createdAt: c.createdAt })).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 1) },
-    asked: newestBy(x, (c) => c.user?.name === RUNNER && c.body.startsWith('**Needs Alex:**')),
+    asked: newestBy(x, (c) => c.user?.name === RUNNER && isAsk(c.body)),
     answered: newestBy(x, (c) => c.user?.name === ALEX),
   });
   const fakeFetch = async (_url: string | URL | Request, init?: RequestInit) => {
@@ -181,7 +184,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       return data({ issues: { nodes: found.map(wire) } });
     }
     if (op === 'State') return data({ workflowStates: { nodes: missingStates.has(v.name) ? [] : [{ id: `state-${v.name}` }] } });
-    if (op === 'User') return data({ users: { nodes: v.name === ALEX ? [{ url: ALEX_URL }] : [] } });
+    if (op === 'User') return data({ users: { nodes: v.name === ALEX ? [{ displayName: HANDLE }] : [] } });
     if (op === 'Ticket') {
       const i = find(v.id);
       const newest = [...i.comments].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -314,8 +317,8 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     ticket: (cwd: string, ...argv: string[]) => ticketCommand(argv, { cwd, config, fetchFn: fakeFetch as typeof fetch, stdin: () => 'From standard input.\n' }),
     leads: () => lines(file('pi.log')).map((line) => JSON.parse(line)),
     tmux: () => lines(file('tmux.log')).map((line) => JSON.parse(line) as string[]),
-    /** The asks on a ticket: comments that start with `**Needs Alex:**`. */
-    asks: (id = 'id-1') => issues.find((i) => i.id === id)!.comments.filter((c) => c.body.startsWith('**Needs Alex:**')),
+    /** The asks on a ticket. */
+    asks: (id = 'id-1') => issues.find((i) => i.id === id)!.comments.filter((c) => isAsk(c.body)),
     addIssue: (x: FakeIssue) => { issues.push(x); },
     issue: (key: string) => issues.find((i) => i.identifier === key),
     setLive: (...keys: string[]) => writeFileSync(file('live.json'), JSON.stringify(keys)),
@@ -366,8 +369,7 @@ test('NoSpin: a lead that exits with nothing new is not started again; the runne
   await t.run('--once');
   assert.equal(t.leads().length, 1);
   assert.equal(t.asks().length, 1, 'one wait, one ask');
-  assert.match(t.asks()[0].body, /^\*\*Needs Alex:\*\* the lead stopped with nothing handed in\. /);
-  assert.ok(t.asks()[0].body.endsWith(`\n\n${ALEX_URL}`), 'the ask ends with his profile link, which Linear makes a mention');
+  assert.match(t.asks()[0].body, /^\*\*Needs @alex:\*\* the lead stopped with nothing handed in\. /, 'the ask opens with a mention of Alex');
   assert.equal(job.assignee, null);
   assert.ok(job.history.every((h) => !h.toAssignee && !h.fromAssignee), 'no assignee write');
 });
@@ -395,7 +397,7 @@ exit 4; # the token helper`;
   const failed = path.join(t.dirOf(1), '.runner', 'start-failed');
   const [ask] = t.asks();
   assert.equal(t.asks().length, 1);
-  assert.equal(ask.body.split('\n\n')[0], `**Needs Alex:** lead.sh stopped before Pi started: the GH_TOKEN command \`${t.config.ghTokenCommand.replace(/\s*\n\s*/g, ' ')}\` exited 4. Its stderr is in ${failed}. The ticket is still open and delegated to the runner.`);
+  assert.equal(ask.body.split('\n\n')[0], `**Needs @alex:** lead.sh stopped before Pi started: the GH_TOKEN command \`${t.config.ghTokenCommand.replace(/\s*\n\s*/g, ' ')}\` exited 4. Its stderr is in ${failed}. The ticket is still open and delegated to the runner.`);
   assert.equal(ask.body.split('\n\n')[1], '```text\nno oauth token found for github.com account aaalexliu\ndebug: ghp_[redacted] [redacted] in session 4d13c704-8618-4c91-9987-b20e28fdcf6c )\n```');
   assert.ok(readFileSync(failed, 'utf8').includes('no oauth token found'), 'the stderr stays readable after the pane is gone');
   assert.ok(t.printed.errors.some((e) => e.startsWith('ALE-1: lead.sh stopped before Pi started') && e.includes('no oauth token found')), 'the runner log has it too');
@@ -410,7 +412,7 @@ exit 4; # the token helper`;
   assert.equal(t.leads()[0].ghToken, 'gh-secret');
   assert.ok(!existsSync(failed), 'a start clears the old failure');
   await t.run('--once');
-  assert.match(t.asks().at(-1)!.body, /^\*\*Needs Alex:\*\* the lead stopped with nothing handed in\. /, 'a lead that ran gets the usual ask');
+  assert.match(t.asks().at(-1)!.body, /^\*\*Needs @alex:\*\* the lead stopped with nothing handed in\. /, 'a lead that ran gets the usual ask');
 });
 
 test('a launch moves a Todo ticket to In Progress and changes no assignee', async () => {
@@ -435,7 +437,7 @@ test('ticket ask posts one comment that mentions Alex and assigns no one; the ru
   assert.equal(await t.ticket(t.dirOf(1), 'ask', ask), `Posted the ask on ALE-1, mentioning ${ALEX}.`);
   assert.deepEqual(t.ops.slice(before).filter((op) => op === 'Update' || op === 'Comment'), ['Comment'], 'no assign');
   assert.equal(job.assignee, null);
-  assert.deepEqual(t.asks().map((c) => [c.body, c.user?.name]), [[`**Needs Alex:** Plan A or B?\n\nI recommend A. Pick this if ...\n\n${ALEX_URL}`, RUNNER]]);
+  assert.deepEqual(t.asks().map((c) => [c.body, c.user?.name]), [[`**Needs @alex:** Plan A or B?\n\nI recommend A. Pick this if ...`, RUNNER]], 'his handle replaces the lead-in');
   await t.run('--once');
   await t.run('--once');
   assert.equal(t.leads().length, 1, 'the lead\'s own ask is no event');
@@ -785,7 +787,7 @@ test('a GitHub-link assign of Alex is undone while a lead runs, open ask or not,
   await t.run('--once');
   assert.equal(job.assignee, null, 'a live lead: the link\'s assign is undone');
   assert.equal(t.leads().length, 1, 'and is no event');
-  job.comments.push({ id: 'r1', body: '**Needs Alex:** A or B?', createdAt: later(), user: { name: RUNNER } });
+  job.comments.push({ id: 'r1', body: '**Needs @alex:** A or B?', createdAt: later(), user: { name: RUNNER } });
   job.assignee = ALEX;
   await t.run('--once');
   assert.equal(job.assignee, null, 'an open ask does not keep Alex assigned');
@@ -1180,8 +1182,7 @@ test('a Canceled blocker gets one ask naming it and no lead; Alex\'s answer star
   await t.run('--once');
   assert.equal(t.leads().length, 0);
   assert.equal(t.asks().length, 1);
-  assert.match(t.asks()[0].body, /^\*\*Needs Alex:\*\* blocker \[ALE-2\]\(https:\/\/linear\.app\/x\/issue\/ALE-2\) was canceled, so this work may no longer make sense\./);
-  assert.ok(t.asks()[0].body.endsWith(`\n\n${ALEX_URL}`), 'it mentions Alex');
+  assert.match(t.asks()[0].body, /^\*\*Needs @alex:\*\* blocker \[ALE-2\]\(https:\/\/linear\.app\/x\/issue\/ALE-2\) was canceled, so this work may no longer make sense\./);
   assert.equal(job.assignee, null);
   assert.equal(job.state, 'Todo');
   job.comments.push({ id: 'a1', body: 'Still do it.', createdAt: later(), user: { name: ALEX } });
@@ -1580,7 +1581,7 @@ for (const bad of ['{"seen": "2026-', '{"seen":"1"}', '{"seen":1}']) test(`a cor
   for (let i = 0; i < 3; i++) await t.run('--once');
   assert.equal(t.leads().length, 1, 'no start while the runner cannot tell which events the lead saw');
   assert.equal(t.asks().length, 1);
-  assert.match(t.asks()[0].body, /^\*\*Needs Alex:\*\* the runner lost its state \(\S+ALE-1\.json is corrupt\), so it counts only events from now\./);
+  assert.match(t.asks()[0].body, /^\*\*Needs @alex:\*\* the runner lost its state \(\S+ALE-1\.json is corrupt\), so it counts only events from now\./);
   assert.match(job.comments.find((c) => c.body.startsWith('**Runner:**'))!.body, /^\*\*Runner:\*\* Waiting on Alex/);
   assert.ok(readStateOf(t.config, 1).seen, 'a fresh state replaced it');
   job.comments.push({ id: 'c-2', body: 'Go on.', createdAt: later(), user: { name: ALEX } });
@@ -1720,7 +1721,7 @@ test('a no-repo lead follows the same ask rules: its stop gets one ask, mentioni
   await t.run('--once');
   await t.run('--once');
   assert.equal(t.asks().length, 1);
-  assert.ok(t.asks()[0].body.endsWith(`\n\n${ALEX_URL}`));
+  assert.match(t.asks()[0].body, /^\*\*Needs @alex:\*\* /, 'it mentions Alex');
   assert.equal(job.assignee, null);
 });
 

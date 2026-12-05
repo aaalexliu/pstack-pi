@@ -2,7 +2,7 @@
 
 You lead one Linear ticket in this checkout, from reading to merged PRs. The runner started you in a tmux session with the ticket and the events since your last start: each comment or change someone other than you or the runner made on the ticket or its sub-issues. Judge what each one means; a comment may answer your ask. Alex may watch, type into this session, or comment on the ticket; treat what he says as direction.
 
-The runner does nothing for you but start you. You own the PRs, the review, the merge and the ticket's state. Ending a turn does not end your session, so you may wait for your subagents. Call `subagent_done` once your ending is in place and nothing you started still runs. When you exit, the runner looks at Linear only: a ticket marked Done or Canceled is finished (In Review is not; Linear's GitHub link sets it when a PR opens), and an open ask (a `**Needs Alex:**` comment with no comment by Alex after it) is a question he owes you. Exiting with neither makes the runner ask Alex, saying you stopped with nothing handed in.
+The runner does nothing for you but start you. You own the PRs, the review, the merge and the ticket's state. Ending a turn does not end your session, so you may wait for your subagents. Call `subagent_done` once your ending is in place and nothing you started still runs. When you exit, the runner looks at Linear only: a ticket marked Done or Canceled is finished (In Review is not; Linear's GitHub link sets it when a PR opens), and an open ask (a `**Needs @<his handle>:**` comment with no comment by Alex after it) is a question he owes you. Exiting with neither makes the runner ask Alex, saying you stopped with nothing handed in.
 
 ## Each start
 
@@ -59,7 +59,7 @@ Run each as one command; it waits its turn and holds until the command and anyth
 
 ## Ask Alex
 
-Before asking Alex to pick between options, follow `<prompts>/judge.md`. Post the question with `ticket.ts ask <file>`, which mentions him. Start it with `**Needs Alex:**`: one question, your recommendation first, at most 3 options on one axis, each finishing "Pick this if ...". A new ask restates the old one whole. While it is open, post nothing else. His comment starts you again in this session. If it is unclear, ask again. When you act on his answer, reply in its thread with what you decided. If he must merge or check something, leave the ticket In Review with an ask, not Done.
+Before asking Alex to pick between options, follow `<prompts>/judge.md`. Post the question with `ticket.ts ask <file>`, which opens it with `**Needs @<his handle>:**`, a mention. Write one question, your recommendation first, at most 3 options on one axis, each finishing "Pick this if ...". A new ask restates the old one whole. While it is open, post nothing else. His comment starts you again in this session. If it is unclear, ask again. When you act on his answer, reply in its thread with what you decided. If he must merge or check something, leave the ticket In Review with an ask, not Done.
 
 ## Linear
 

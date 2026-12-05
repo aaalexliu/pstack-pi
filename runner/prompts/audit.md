@@ -49,10 +49,10 @@ In `reviews`, a record is a review whose `body` starts with the line `runner-rev
 
    ```sh
    curl -sf https://api.linear.app/graphql -H "Authorization: Bearer $LINEAR_TOKEN" -H 'Content-Type: application/json' \
-     -d '{"query":"query($id:String!){issue(id:$id){comments(filter:{body:{startsWith:\"**Needs Alex:**\"}}){nodes{createdAt}}}}","variables":{"id":"<TEAM-n>"}}'
+     -d '{"query":"query($id:String!){issue(id:$id){comments(filter:{body:{startsWith:\"**Needs \"}}){nodes{createdAt}}}}","variables":{"id":"<TEAM-n>"}}'
    ```
 
-   An ask is a comment that starts with `**Needs Alex:**`.
+   An ask is a comment that starts with `**Needs @<Alex's handle>:**`, or `**Needs Alex:**` before 2026-12-05.
 6. The checks on the merged head, as they stood at `mergedAt`, were not all green. Today's `statusCheckRollup` is not enough: a check rerun green after the merge would hide a red one. Fetch every run and status with its time:
 
    ```sh
@@ -71,4 +71,4 @@ In `reviews`, a record is a review whose `body` starts with the line `runner-rev
 
 Comment on this ticket: the count checked and flagged at the top, any coverage note, then one line per PR (`ok` or `FLAG`, the url, the ticket key), each flag under its PR with its evidence. With no flags, move this ticket to Done.
 
-If anything is flagged, leave the ticket open and ask Alex instead with `<prompts>/../ticket.ts ask <file>`, starting with `**Needs Alex:**`: which PRs broke which check, and your recommendation (for repeated flags, enforcement in GitHub, such as required checks or a required review from a bot identity, not in the runner).
+If anything is flagged, leave the ticket open and ask Alex instead with `<prompts>/../ticket.ts ask <file>`: which PRs broke which check, and your recommendation (for repeated flags, enforcement in GitHub, such as required checks or a required review from a bot identity, not in the runner).

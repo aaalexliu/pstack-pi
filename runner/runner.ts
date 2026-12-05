@@ -65,7 +65,7 @@ export type Child = { id: string; identifier: string; title: string; url: string
 export type Event = { at: string; what: string; issue?: string; comment?: { id: string; issueId: string; thread: string; reacted: boolean; url?: string } };
 /**
  * What Linear says about a ticket this poll. `state` is the state type: `unstarted` for Todo, `started` for In Progress or In Review. `priority` is 1 for Urgent down to 4 for Low, and 0 for none.
- * `asking` says an ask is open: the newest `**Needs Alex:**` comment has no comment by Alex after it. `events` and `mine`, the runner's comments, cover the ticket and its sub-issues back to the lead's last start.
+ * `asking` says an ask is open: the newest comment opening with `**Needs @<Alex's handle>:**`, or `**Needs Alex:**` before [ALE-769](https://linear.app/aaalexliu/issue/ALE-769), has no comment by Alex after it. `events` and `mine`, the runner's comments, cover the ticket and its sub-issues back to the lead's last start.
  */
 export type Ticket = { state: string; priority: number; asking: boolean; description: string; createdAt: string; mine: Comment[]; children: Child[]; events: Event[]; blockers: Blocker[] | null };
 /** A ticket as the runner sees it this poll. With no repo label, `repo` and `branch` are empty and `dir` is a folder with no repo. */
@@ -96,7 +96,8 @@ const EYES = 'eyes';
 const PROMPTS = fileURLToPath(new URL('./prompts/', import.meta.url));
 const SUBAGENT_DONE = fileURLToPath(new URL('../extensions/interactive-subagents/pi-extension/subagents/subagent-done.ts', import.meta.url));
 const NEWEST = 'updatedAt comments(first: 1) { nodes { createdAt } }';
-const ISSUE_FIELDS = `assignee { name } asked: comments(first: 1, filter: { body: { startsWith: "**Needs Alex:**" }, user: { name: { eq: $user } } }) { nodes { createdAt } } answered: comments(first: 1, filter: { user: { name: { eq: $alex } } }) { nodes { createdAt } } id identifier title description url createdAt priority state { type } labels { nodes { name } } ${NEWEST} children(first: 100) { nodes { id identifier title url createdAt ${NEWEST} } pageInfo { hasNextPage } } inverseRelations(first: 50) { nodes { type issue { id identifier url state { type } } } pageInfo { hasNextPage } }`;
+const ASK_LEAD = /^\*\*Needs (Alex|@[^\s*]+):\*\*\s*/;
+const ISSUE_FIELDS = `assignee { name } asked: comments(first: 1, filter: { or: [{ body: { startsWith: "**Needs Alex:**" } }, { body: { startsWith: "**Needs @" } }], user: { name: { eq: $user } } }) { nodes { createdAt } } answered: comments(first: 1, filter: { user: { name: { eq: $alex } } }) { nodes { createdAt } } id identifier title description url createdAt priority state { type } labels { nodes { name } } ${NEWEST} children(first: 100) { nodes { id identifier title url createdAt ${NEWEST} } pageInfo { hasNextPage } } inverseRelations(first: 50) { nodes { type issue { id identifier url state { type } } } pageInfo { hasNextPage } }`;
 /** Variables a lead keeps from the runner's environment. Every other `PI_*` and `PSTACK_*` belongs to another session. */
 const KEEP_ENV = ['PI_AUTH_PROFILE', 'PI_CODING_AGENT_DIR', 'JOB_RUNNER_CONFIG'];
 /** The runner's config file. The lead's `ticket` command reads it too. */
@@ -157,7 +158,7 @@ const readOr = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8') 
 
 /** The runner's Linear calls. The lead's `ticket` command makes its calls through this client too. */
 export function linearClient(config: Config, fetchFn: typeof fetch) {
-  let alexUrl: string | undefined;
+  let alexHandle: string | undefined;
   /**
    * One GraphQL call. The runner and every lead share the app's hourly budgets of requests and complexity. On a
    * 429 the call waits as long as Linear's `Retry-After` says and tries again.
@@ -291,11 +292,11 @@ export function linearClient(config: Config, fetchFn: typeof fetch) {
       if (!issueUpdate.success) throw new Error(`Linear did not unassign ${id}`);
     },
     comment,
-    /** Posts an ask ending with Alex's profile link, which Linear turns into a mention in his Inbox. A failed lookup posts nothing. */
+    /** Posts an ask opening with `**Needs @<Alex's handle>:**` in place of any lead-in, which Linear makes a mention in his Inbox. A failed lookup posts nothing. */
     async ask(issueId: string, body: string) {
-      alexUrl ??= (await gql<{ users: { nodes: { url: string }[] } }>('query User($name: String!) { users(filter: { name: { eq: $name } }) { nodes { url } } }', { name: config.askAssignee })).users.nodes[0]?.url;
-      if (!alexUrl) throw new Error(`Linear has no user ${config.askAssignee}`);
-      await comment(issueId, `${body.trimEnd()}\n\n${alexUrl}`);
+      alexHandle ??= (await gql<{ users: { nodes: { displayName: string }[] } }>('query User($name: String!) { users(filter: { name: { eq: $name } }) { nodes { displayName } } }', { name: config.askAssignee })).users.nodes[0]?.displayName;
+      if (!alexHandle) throw new Error(`Linear has no user ${config.askAssignee}`);
+      await comment(issueId, `**Needs @${alexHandle}:** ${body.trim().replace(ASK_LEAD, '')}`);
     },
     /** Puts the runner's 👀 on a comment. */
     async react(commentId: string) {
@@ -468,7 +469,7 @@ export function nextMove(ticket: Ticket, attempted: string | null, now = new Dat
   const link = (b: Blocker) => `[${b.identifier}](${b.url})`;
   const canceled = ticket.blockers.filter((b) => b.state.type === 'canceled');
   if (canceled.length && ticket.asking) return { kind: 'wait' };
-  const unasked = canceled.filter((b) => !ticket.mine.some((c) => c.body.startsWith('**Needs Alex:**') && c.body.includes(link(b))));
+  const unasked = canceled.filter((b) => !ticket.mine.some((c) => ASK_LEAD.test(c.body) && c.body.includes(link(b))));
   if (unasked.length) {
     const many = unasked.length > 1;
     return { kind: 'ask', why: `${many ? 'blockers' : 'blocker'} ${unasked.map(link).join(', ')} ${many ? 'were' : 'was'} canceled, so this work may no longer make sense` };
@@ -813,7 +814,7 @@ function startFailure(w: Work): { why: string; stderr: string } | null {
 
 /** The runner's ask when the lead stopped or could not start: one comment that mentions Alex, so the next pass waits on it. */
 async function ask(ctx: Ctx, w: Work, why: string, detail = '') {
-  await ctx.linear.ask(w.id, [`**Needs Alex:** ${why}. The ticket is still open and delegated to the runner.`,
+  await ctx.linear.ask(w.id, [`${why}. The ticket is still open and delegated to the runner.`,
     ...(detail ? [`\`\`\`text\n${detail}\n\`\`\``] : []),
     `Read the ticket and its PRs. Comment what it should do; your comment starts the lead again.`,
     `To stop the work instead, mark ${w.key} Done or Canceled, or clear its delegate.`,
