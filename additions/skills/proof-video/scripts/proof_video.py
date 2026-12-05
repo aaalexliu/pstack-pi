@@ -126,7 +126,8 @@ class Recorder:
         """
         from playwright.sync_api import sync_playwright
 
-        self._chrome_dir = Path(profile) if profile else Path(tempfile.mkdtemp(prefix="proof-video-chrome-"))
+        self._temp_profile = profile is None
+        self._chrome_dir = Path(tempfile.mkdtemp(prefix="proof-video-chrome-")) if self._temp_profile else Path(profile)
         port_file = self._chrome_dir / "DevToolsActivePort"
         port_file.unlink(missing_ok=True)
         d = self.display
@@ -161,9 +162,9 @@ class Recorder:
         except Exception:
             pass  # Chrome ends the connection as it closes.
         self._playwright.stop()
-        if not str(self._chrome_dir.name).startswith("proof-video-chrome-"):
+        if not self._temp_profile:
             return
-        # Chrome writes its profile while it shuts down; remove the folder once it stops changing.
+        # Chrome still writes the profile as it shuts down, which can make a removal fail, so retry.
         for _ in range(50):
             try:
                 shutil.rmtree(self._chrome_dir)
