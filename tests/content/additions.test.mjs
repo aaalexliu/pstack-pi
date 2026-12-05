@@ -10,14 +10,16 @@ async function added(t) {
   const f = await contentFixture(t);
   const skill = 'additions/skills/owned/SKILL.md';
   const notes = 'additions/skills/owned/references/notes.md';
+  const script = 'additions/skills/owned/scripts/run.py';
   await f.put(skill, skillText('owned', 'OWNED_MARKER\nSee [notes](references/notes.md).'));
   await f.put(notes, 'Owned notes.\n');
-  f.pkg.files.push(skill, notes);
+  await f.put(script, 'print("/skill:missing is not a skill command in a script")\n');
+  f.pkg.files.push(skill, notes, script);
   f.pkg.files.sort();
   f.pkg.pi.skills.push(skill);
   f.pkg.pi.skills.sort();
   await f.put('package.json', JSON.stringify(f.pkg));
-  return { ...f, skill, notes };
+  return { ...f, skill, notes, script };
 }
 
 test('Pi-owned files ship from additions/ without manifest or lock entries', async (t) => {
@@ -28,6 +30,7 @@ test('Pi-owned files ship from additions/ without manifest or lock entries', asy
   assert.equal(inventory.byDestination.get(f.notes)?.disposition.kind, 'addition');
   assert.equal(inventory.bySkillName.get('owned')?.destination, f.skill);
   assert.ok(expectedPackFiles(inventory).includes(f.notes));
+  assert.equal(inventory.byDestination.get(f.script)?.disposition.kind, 'addition');
   await checkPackedContent(f.root, inventory);
   assert.throws(() => assertPackInventory(f.pkg.files.filter((name) => name !== f.notes), inventory), /membership/);
 });
@@ -40,7 +43,7 @@ test('an unlisted addition fails the package exposure check', async (t) => {
 
 for (const [mutation, error] of /** @type {const} */ ([
   ['loose file', /Unsupported addition path: additions\/notes\.md/],
-  ['script', /Unsupported addition path: additions\/skills\/owned\/scripts\/run/],
+  ['executable script', /Unexpected file mode: additions\/skills\/owned\/scripts\/run\.py/],
   ['mode', /Unexpected file mode: additions\/skills\/owned\/SKILL\.md/],
   ['symlink', /Symlink: additions\/skills\/owned\/references\/notes\.md/],
   ['upstream skill name', /Duplicate skill name: copied/],
@@ -50,7 +53,7 @@ for (const [mutation, error] of /** @type {const} */ ([
   test(`content rejects an addition with a ${mutation}`, async (t) => {
     const f = await added(t);
     if (mutation === 'loose file') await f.put('additions/notes.md', 'Loose.\n');
-    if (mutation === 'script') await f.put('additions/skills/owned/scripts/run', '#!/bin/sh\n');
+    if (mutation === 'executable script') await chmod(path.join(f.root, f.script), 0o755);
     if (mutation === 'mode') await chmod(path.join(f.root, f.skill), 0o755);
     if (mutation === 'symlink') {
       await rm(path.join(f.root, f.notes));
