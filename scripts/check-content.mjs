@@ -13,7 +13,7 @@ import { parseLock, parseManifest, sha256, transformDigest } from './sync-upstre
 /** @typedef {{bySource: Map<string, ContentRecord>, byDestination: Map<string, ContentRecord | AdditionRecord>, bySkillName: Map<string, Skill>, byAgentName: Map<string, import('../extensions/subagent/agents.ts').AgentDefinition>}} ContentInventory */
 
 /** Skill scripts are code: they may be executable, and the instruction-prose checks do not read them. @param {string} destination */
-const isScript = (destination) => /^skills\/[^/]+\/scripts\//u.test(destination);
+const isScript = (destination) => /^(?:additions\/)?skills\/[^/]+\/scripts\//u.test(destination);
 
 /** Pi-owned files ship from `additions/` as written, and sync never touches them. Strip that prefix so they follow the same rules as generated files. @param {string} destination */
 const withinRoot = (destination) => destination.replace(/^additions\//u, '');
@@ -92,7 +92,7 @@ export function contentInventory(rawManifest, rawLock) {
 async function addAdditions(root, inventory) {
   const files = await fileInventory(root, ['additions'], inventory);
   for (const [destination, bytes] of files) {
-    assert.ok(/^additions\/(?:agents\/[^/]+\.md|skills\/[^/]+\/(?:SKILL\.md|references\/[^/]+\.md))$/u.test(destination), `Unsupported addition path: ${destination}`);
+    assert.ok(/^additions\/(?:agents\/[^/]+\.md|skills\/[^/]+\/(?:SKILL\.md|references\/[^/]+\.md|scripts\/[^/]+))$/u.test(destination), `Unsupported addition path: ${destination}`);
     inventory.byDestination.set(destination, { disposition: { kind: 'addition' }, output: { sha256: sha256(bytes), mode: '100644' } });
   }
   return files;
