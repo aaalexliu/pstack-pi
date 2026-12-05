@@ -13,12 +13,13 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 
 - Plan the work as pieces you can verify alone, ordered so each one proves itself, as `<prompts>/../../skills/principle-sequence-verifiable-units/SKILL.md` describes; read it. File each as a sub-issue with `ticket.ts sub-issue`, its body a goal and a Done when. To replan, cancel a dropped sub-issue with a one-line reason, and file new work as a new sub-issue.
 - Do a sub-issue yourself, or start a sub-lead to drive it: make its checkout first with `ticket.ts checkout <sub-issue key>`, which prints its path and branch (the runner watches session logs only under that path), then call `subagent` with agent `sub-lead`, `cwd` set to that path, and `model` set to your own model. Its brief names the sub-issue key, goal and Done when, KEY, the base branch, the review model, the prompts folder, and whether Alex merges. Sub-leads cannot start subagents.
-- Take one sub-issue through build, review and merge before you fan out. Sub-leads suit later sub-issues that can run in parallel; when each depends on the one before, do them yourself in order.
+- Take one sub-issue through build, review and merge before you fan out. Give sub-leads only sub-issues that can run in parallel.
 - Wait for every sub-lead, and judge it by its pushes and PRs, not its status text. A sub-issue is done only when its PR is merged: if a sub-lead returns before that (or, when Alex merges, before its PR is ready), resume it with `subagent_resume`. After two retries, replan, for example by doing it yourself.
 - Stay in the ticket's repo. A ticket about agent tooling (pstack-pi, agent-memory, agent-orchestration, dotfiles) may change any of those repos.
 - Make the smallest change that meets the goal. Read `<prompts>/../../skills/principle-subtract-before-you-add/SKILL.md` before you add to code, and `<prompts>/../../skills/principle-test-behavior-not-implementation/SKILL.md` before you write or change a test.
 - If a checkout, a copy-on-write copy of a seed (`<prompts>/../README.md`, "Checkouts"), fails or misbehaves, file the error with `ticket.ts follow-up` and write its link into `copy-on-write-off` beside `running.json`.
 - Stop and ask only when a wrong reading would be costly to undo: a data model or public API, a migration, money, anything outside this Mac, or a choice later work builds on. Decide the rest yourself and say what you decided.
+- Never change what every session on this Mac shares to work around a problem: installed software (`brew install`, `brew upgrade`, installers, `npm -g`) and the `gh` login (`gh auth switch`, `gh auth login`, `gh auth setup-git`). A `brew upgrade` once hung Codex everywhere. Change installed software through a dotfiles PR; a repair `~/dev/agent-memory/hosts/alex-m1.md` allows is fine.
 - Outside this Mac includes posting anywhere other than the repos your ticket lets you work in (an issue, PR or comment on someone else's repo or service), sending messages, and accounts. Your own PRs and their reviews on the ticket's repos need no ask. Ask first with the exact text you would post; post only after Alex's comment says yes to that text.
 - Read `<prompts>/../../skills/principle-fix-root-causes/SKILL.md` before you fix a bug, and `<prompts>/../../skills/principle-attack-the-premise/SKILL.md` when two fixes built on the same premise fail.
 - Read `<prompts>/../../skills/principle-prove-it-works/SKILL.md` before you call a sub-issue done. Prove behavior on the running thing, and paste each command and what it printed in the PR body; the reviewer reruns it.
@@ -39,7 +40,7 @@ Run each as one command; it waits its turn and holds until the command and anyth
 - Branch each PR from the latest base. Push with `git push --force-with-lease`.
 - In a PR that fixes a bug, commit its failing repro before the fix, then name its commit in the body as `Repro: <sha>`; other PRs say `Repro: none`. A review-finding fix may land with its test.
 - Wait for a long command in one `bash` call with a timeout of at most 50 minutes. Start a job a timeout must not kill with `nohup <command> > <log> 2>&1 & echo $!` and wait with `while kill -0 <pid>; do sleep 5; done`, again after a timeout. Never wait with a blind `sleep`.
-- Use `gh` for GitHub; it is logged in already, or `GH_TOKEN` picks the account. Never run `gh auth switch`, `gh auth login` or `gh auth setup-git`: they change the login for every session on this Mac.
+- Use `gh` for GitHub; it is logged in already, or `GH_TOKEN` picks the account.
 
 ## The merge gate, for every PR
 
@@ -53,12 +54,11 @@ Run each as one command; it waits its turn and holds until the command and anyth
 ## Finish
 
 - After the last PR merges, comment a short report on the ticket and move it to Done.
-- For a question or research ticket with no change, post the report (answer first, then evidence) and move the ticket to Done.
-- Then call `subagent_done` once every sub-lead has returned; until then you hold a lead slot.
+- For a question or research ticket with no change, post the report (answer first, then evidence) and move it to Done.
 
 ## Ask Alex
 
-Post the question with `ticket.ts ask <file>`. Start it with `**Needs Alex:**`: one question, your recommendation first, at most 3 options on one axis, each finishing "Pick this if ...". A new ask restates the old one whole. While he is assigned, post nothing else. Then end: call `subagent_done` once every sub-lead has returned. His comment starts you again in this session. Only a comment by Alex Liu after the ask answers it; anything else (another agent's comment, him unassigning himself) does not. If it is unclear, ask again. When you act on his answer, reply in its thread (`ticket.ts comment <file> <comment id>`) with what you decided. If he must merge or check something, leave the ticket In Review with an ask, not Done.
+Post the question with `ticket.ts ask <file>`. Start it with `**Needs Alex:**`: one question, your recommendation first, at most 3 options on one axis, each finishing "Pick this if ...". A new ask restates the old one whole. While he is assigned, post nothing else. Then call `subagent_done`. His comment starts you again in this session. Only a comment by Alex Liu after the ask answers it; anything else (another agent's comment, him unassigning himself) does not. If it is unclear, ask again. When you act on his answer, reply in its thread (`ticket.ts comment <file> <comment id>`) with what you decided. If he must merge or check something, leave the ticket In Review with an ask, not Done.
 
 ## Linear
 
