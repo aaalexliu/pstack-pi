@@ -11,7 +11,7 @@ CONSTANTS EVENT_CHECK,    \* fix: start the lead only on an event since its last
 
 VARIABLES lead,     \* "live" | "idle": the tmux session
           event,    \* someone other than the runner acted in Linear since the lead's last start
-          asked,    \* an ask is open: a **Needs Alex:** comment with no comment by Alex after it
+          asked,    \* an ask is open: a **Needs @alex:** comment with no comment by Alex after it
           noted,    \* the runner's ask comment for this wait is posted
           dup,      \* history: a second runner ask comment for one wait
           spun,     \* history: the lead was started with nothing new
