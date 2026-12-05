@@ -1028,8 +1028,7 @@ export async function serve(config: Config, fetchFn: typeof fetch, secret: strin
     if (!(Math.abs(Date.now() - Number(payload.webhookTimestamp)) <= 60_000)) { res.writeHead(401).end(); return; }
     res.writeHead(200).end();
     const id = issueOf(payload);
-    if (id) ctx.delivered.set(id, new Date().toISOString());
-    if (id) enqueue(`webhook ${payload.type} ${id}`, () => poll(ctx, false, say, { only: [id] }));
+    if (id) { ctx.delivered.set(id, new Date().toISOString()); enqueue(`webhook ${payload.type} ${id}`, () => poll(ctx, false, say, { only: [id] })); }
   };
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
   return {
