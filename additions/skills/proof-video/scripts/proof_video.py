@@ -7,9 +7,9 @@
         r.click(page.get_by_role("link"), "More information")
 
 `out/proof.mp4` gets a chapter bar, a zoom to each click and typing target, a drawn cursor with a ripple on each
-click, a label for typed text and a badge for each key pressed, with still waits cut. `out/contact.png` holds a
-frame from each chapter and click. Run `python proof_video.py compose out [--zoom 1] [--cursor false] [--cut false]`
-to draw them again from `out/raw.mkv`.
+click, a label for typed text and a badge for each key pressed, with still waits cut, on a gradient background at
+60 fps. `out/contact.png` holds a frame from each chapter and click. Run `python proof_video.py compose out
+[--zoom 1] [--background none] ...` to draw them again from `out/raw.mkv` with other LOOK options.
 With PROOF_VIDEO_SCREEN=main, as tart.sh sets inside a VM, it films the main display instead and leaves the drawing
 to the host.
 """
@@ -39,7 +39,14 @@ LOOK = {
     "cursor": True,  # draw a cursor that glides between clicks and hides while typing
     "cut": True,  # cut stretches where the screen stays still and nothing happens, such as waits for a page
     "keys": True,  # show each r.press key as a badge
+    "background": "sea",  # behind the film: a name from BACKGROUNDS, a "#rrggbb" colour, or "none" for no frame
+    "padding": 0.04,  # the background's margin around the film, as a share of its width
+    "fps": 60,  # frames a second in proof.mp4; the zoom and cursor move at this rate
 }
+# Two-colour gradients, top left to bottom right.
+BACKGROUNDS = {"sea": ((22, 112, 150), (118, 200, 148)), "dusk": ((72, 60, 190), (236, 120, 150)),
+               "slate": ((36, 40, 50), (80, 88, 104))}
+RADIUS = 12  # the film's rounded corners on a background
 STILL = 1.2  # a still stretch this long or longer gets cut
 KEEP = 0.3  # a cut keeps this much of the still stretch on each side
 BUSY = (0.6, 1.0)  # no cut comes this close before or after an event
@@ -300,6 +307,26 @@ def _cuts(out, w, h, crop, events, end):
     return [(a + KEEP, b - KEEP) for a, b in cuts if b - a >= STILL]
 
 
+def _backdrop(name, size, window):
+    """The background image: a gradient or colour with the window's shadow on it."""
+    from PIL import Image, ImageDraw, ImageFilter
+
+    if name.startswith("#"):
+        image = Image.new("RGB", size, name)
+    elif name in BACKGROUNDS:
+        a, b = BACKGROUNDS[name]
+        ramp = Image.new("L", (2, 2))
+        ramp.putdata([0, 128, 128, 255])
+        image = Image.composite(Image.new("RGB", size, b), Image.new("RGB", size, a), ramp.resize(size, Image.BILINEAR))
+    else:
+        raise ValueError(f"background {name!r} is not none, a #rrggbb colour, or one of {', '.join(BACKGROUNDS)}")
+    shadow = Image.new("L", size, 0)
+    left, top, right, bottom = window
+    ImageDraw.Draw(shadow).rounded_rectangle((left, top + 12, right, bottom + 12), RADIUS, fill=120)
+    image.paste((0, 0, 0), (0, 0, *size), shadow.filter(ImageFilter.GaussianBlur(24)))
+    return image
+
+
 class Camera:
     """Where the view looks at time t: eases toward each click or typing target, zoomed in, and back out after it.
 
@@ -364,7 +391,13 @@ def _parse_flags(args):
     """Turns `--zoom 1.5 --cursor false` into {"zoom": 1.5, "cursor": False}."""
     if len(args) % 2 or any(not a.startswith("--") or a[2:] not in LOOK for a in args[::2]):
         sys.exit(USAGE)
-    return {a[2:]: json.loads(v) for a, v in zip(args[::2], args[1::2])}
+    flags = {}
+    for name, value in zip(args[::2], args[1::2]):
+        try:
+            flags[name[2:]] = json.loads(value)
+        except ValueError:
+            flags[name[2:]] = value  # a word such as a background name
+    return flags
 
 
 def compose(out, **flags):
@@ -413,29 +446,42 @@ def compose(out, **flags):
             return ImageFont.load_default(size)
 
     big, small, badge = font(20), font(17), font(34)
-    out_h = BAR + hc
+    rate = look["fps"]
+    # The film sits at (ox, oy) on a canvas of W x H, with the chapter bar in the band above it.
+    if look["background"] == "none":
+        ox, oy, W, H = 0, BAR, w, BAR + hc
+        backdrop, corners = Image.new("RGB", (W, H), (18, 18, 22)), None
+    else:
+        pad = round(w * look["padding"])
+        ox, oy = pad, max(pad, BAR)
+        W, H = w + 2 * pad, oy + hc + pad
+        backdrop = _backdrop(look["background"], (W, H), (ox, oy, ox + w, oy + hc))
+        corners = Image.new("L", (w, hc), 0)
+        ImageDraw.Draw(corners).rounded_rectangle((0, 0, w - 1, hc - 1), RADIUS, fill=255)
+    low = oy + hc  # the film's bottom edge on the canvas
+    top = (oy - BAR) / 2  # the chapter bar's top
     # fps= turns the film's wall-clock frame times into a steady rate from its first frame, and scale= brings a
     # Retina film down to the points the event positions use.
-    decode = subprocess.Popen([_ffmpeg(), "-v", "error", "-i", str(out / "raw.mkv"), "-vf", f"fps={FPS},scale={w}:{h}",
+    decode = subprocess.Popen([_ffmpeg(), "-v", "error", "-i", str(out / "raw.mkv"), "-vf", f"fps={rate},scale={w}:{h}",
                                "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
-    encode = subprocess.Popen([_ffmpeg(), "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{out_h}",
-                               "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-crf", "22", "-pix_fmt", "yuv420p",
+    encode = subprocess.Popen([_ffmpeg(), "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+                               "-r", str(rate), "-i", "-", "-c:v", "libx264", "-crf", "22", "-pix_fmt", "yuv420p",
                                "-movflags", "+faststart", "-y", str(out / "proof.mp4")], stdin=subprocess.PIPE)
     # A still from each chapter's start, each click's landing, the end of each typing, and the last frame.
     stills = sorted([c["t"] + 0.8 for c in chapters] + [c["t"] + LEAD + 0.1 for c in clicks]
-                    + [e["end"] + 0.3 for e in typing] + [e["t"] + 0.3 for e in keys] + [end - 2 / FPS])
+                    + [e["end"] + 0.3 for e in typing] + [e["t"] + 0.3 for e in keys] + [end - 2 / rate])
     kept = []
     n = 0
     view = None
     shot_at = 0  # the film's frame count
     while len(buf := decode.stdout.read(w * h * 3)) == w * h * 3:
         shot_at += 1
-        if any(a <= (shot_at - 1) / FPS < b for a, b in cuts):
+        if any(a <= (shot_at - 1) / rate < b for a, b in cuts):
             continue
-        t = n / FPS
+        t = n / rate
         n += 1
         film = Image.frombytes("RGB", (w, h), buf).crop((0, crop, w, h))
-        before, view = view, camera.step(t, 1 / FPS)
+        before, view = view, camera.step(t, 1 / rate)
         before = before or view
         # Motion blur: while the view moves, average the film seen from points along the second half of the move
         # since the last frame, as a film camera's half-open shutter would.
@@ -450,24 +496,25 @@ def compose(out, **flags):
         x0, y0, z = view
 
         def place(x, y):
-            return (x - x0) * z, BAR + (y - y0) * z
+            return ox + (x - x0) * z, oy + (y - y0) * z
 
-        frame = Image.new("RGB", (w, out_h), (18, 18, 22))
-        frame.paste(shot, (0, BAR))
+        frame = backdrop.copy()
+        frame.paste(shot, (ox, oy), corners)
         g = ImageDraw.Draw(frame, "RGBA")
 
-        x, gap = 12, 8
+        x, gap = ox + 12, 8
         usable = w - 24 - gap * max(len(spans) - 1, 0)
         total = (end - spans[0][1]) if spans else 1
         for i, (name, a, b) in enumerate(spans):
             width = usable * (b - a) / total
             now = a <= t < b
-            g.rounded_rectangle((x, 10, x + width, BAR - 10), 8, fill=(70, 45, 45) if now else (60, 60, 70))
+            box = (x, top + 10, x + width, top + BAR - 10)
+            g.rounded_rectangle(box, 8, fill=(70, 45, 45, 235) if now else (34, 34, 42, 190))
             if now:
-                g.rounded_rectangle((x, 10, x + width * (t - a) / (b - a), BAR - 10), 8, fill=(200, 60, 60))
+                g.rounded_rectangle((x, box[1], x + width * (t - a) / (b - a), box[3]), 8, fill=(200, 60, 60))
             elif t >= b:
-                g.rounded_rectangle((x, 10, x + width, BAR - 10), 8, fill=(95, 50, 50))
-            g.text((x + 12, BAR / 2), f"{i + 1}  {name}", font=big if now else small, anchor="lm",
+                g.rounded_rectangle(box, 8, fill=(95, 50, 50, 235))
+            g.text((x + 12, top + BAR / 2), f"{i + 1}  {name}", font=big if now else small, anchor="lm",
                    fill=(255, 255, 255) if now else (190, 190, 200))
             x += width + gap
 
@@ -494,22 +541,22 @@ def compose(out, **flags):
             if e["t"] <= t < e["end"] + 2:
                 part = 1 if e["end"] <= e["t"] else min(1, (t - e["t"]) / (e["end"] - e["t"]))
                 label = f"typing:  {e['text'][:round(len(e['text']) * part)]}"
-                right = 16 + 24 + g.textlength(f"typing:  {e['text']}", font=big) + 16
-                g.rounded_rectangle((16, out_h - 64, right, out_h - 20), 10, fill=(20, 20, 26, 220))
-                g.text((40, out_h - 42), label, font=big, anchor="lm", fill=(255, 255, 255))
+                right = ox + 16 + 24 + g.textlength(f"typing:  {e['text']}", font=big) + 16
+                g.rounded_rectangle((ox + 16, low - 64, right, low - 20), 10, fill=(20, 20, 26, 220))
+                g.text((ox + 40, low - 42), label, font=big, anchor="lm", fill=(255, 255, 255))
 
         for e in keys:
             if e["t"] <= t < e["t"] + 1.2:
                 fade = min(1, (t - e["t"]) / 0.1, (e["t"] + 1.2 - t) / 0.2)
                 label = "".join(KEYS.get(k.lower(), k.upper() if len(k) == 1 else k) for k in e["key"].split("+"))
                 half = max(36, g.textlength(label, font=badge) / 2 + 24)
-                g.rounded_rectangle((w / 2 - half, out_h - 108, w / 2 + half, out_h - 36), 16,
+                g.rounded_rectangle((ox + w / 2 - half, low - 108, ox + w / 2 + half, low - 36), 16,
                                     fill=(20, 20, 26, int(210 * fade)))
-                g.text((w / 2, out_h - 72), label, font=badge, anchor="mm", fill=(255, 255, 255, int(255 * fade)))
+                g.text((ox + w / 2, low - 72), label, font=badge, anchor="mm", fill=(255, 255, 255, int(255 * fade)))
 
         encode.stdin.write(frame.tobytes())
         if stills and t >= stills[0]:
-            kept.append(frame.resize((w // 2, out_h // 2)))
+            kept.append(frame.resize((W // 2, H // 2)))
             while stills and t >= stills[0]:
                 stills.pop(0)
     encode.stdin.close()
@@ -522,7 +569,7 @@ def compose(out, **flags):
         for i, still in enumerate(kept):
             sheet.paste(still, ((i % cols) * still.width, (i // cols) * still.height))
         sheet.save(out / "contact.png")
-    print(f"{out / 'proof.mp4'}: {n / FPS:.1f} s, {len(spans)} chapters, {len(clicks)} clicks")
+    print(f"{out / 'proof.mp4'}: {n / rate:.1f} s, {len(spans)} chapters, {len(clicks)} clicks")
 
 
 if __name__ == "__main__":
