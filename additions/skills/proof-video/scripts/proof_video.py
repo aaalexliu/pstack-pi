@@ -447,14 +447,16 @@ def compose(out, **flags):
 
     big, small, badge = font(20), font(17), font(34)
     rate = look["fps"]
-    # The film sits at (ox, oy) on a canvas of W x H, with the chapter bar in the band above it.
+    # The film sits at (ox, oy) on a canvas of W x H, with the chapter bar in the band above it. x264's yuv420p needs
+    # an even width and height, so an odd one gets one more pixel of margin.
     if look["background"] == "none":
-        ox, oy, W, H = 0, BAR, w, BAR + hc
+        ox, oy = 0, BAR
+        W, H = w + w % 2, oy + hc + (oy + hc) % 2
         backdrop, corners = Image.new("RGB", (W, H), (18, 18, 22)), None
     else:
         pad = round(w * look["padding"])
         ox, oy = pad, max(pad, BAR)
-        W, H = w + 2 * pad, oy + hc + pad
+        W, H = w + 2 * pad + w % 2, oy + hc + pad + (oy + hc + pad) % 2
         backdrop = _backdrop(look["background"], (W, H), (ox, oy, ox + w, oy + hc))
         corners = Image.new("L", (w, hc), 0)
         ImageDraw.Draw(corners).rounded_rectangle((0, 0, w - 1, hc - 1), RADIUS, fill=255)
