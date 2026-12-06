@@ -26,11 +26,11 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 
 ## The screen, heavy runs and Tart VMs
 
-Run each as one command; it waits its turn and holds until the command and anything it left running end.
+Run each as one command; it holds until the command and anything it left running end.
 
 - Driving, recording or focusing the screen: `<prompts>/../screen-lock run KEY -- <command>`, on the `proof-video` skill's fake monitor, not the real screen. It keeps the display awake. Proofs needing nothing from this Mac go in a Tart VM.
 - Needing a Tart VM: `<prompts>/../vm-slot run KEY [tart set flags] -- <command>`. It boots a `bao-vm` clone named in `$TART_VM`. Never run `tart run` yourself.
-- Heavy (full suites, stress loops, CPU burners): `<prompts>/../heavy-slot run KEY -- <command>`. Prefer CI's full suite (Bao's `full-suite` label). Start burners only inside it, at most `sysctl -n hw.ncpu`.
+- Heavy (full suites, stress loops, CPU burners): `<prompts>/../heavy-slot run KEY -- <command>`, burners at most `sysctl -n hw.ncpu`. Prefer CI's full suite (Bao's `full-suite` label); on a busy slot it exits 75: use CI, or add `--wait SECONDS` within your timeout.
 - When a tool the ticket needs is broken on this Mac, file the host fix with `ticket.ts follow-up`, prove the check that needs the tool inside `vm-slot` (copy in what it needs, such as a CLI login, and delete it after), and carry on.
 
 ## PRs
@@ -41,7 +41,6 @@ Run each as one command; it waits its turn and holds until the command and anyth
 - Branch each PR from the latest base. Push with `git push --force-with-lease`.
 - In a PR that fixes a bug, commit its failing repro before the fix, then name its commit in the body as `Repro: <sha>`; other PRs say `Repro: none`. A review-finding fix may land with its test.
 - Wait for a long command in one `bash` call with a timeout of at most 50 minutes. Start a job a timeout must not kill with `nohup <command> > <log> 2>&1 & echo $!` and wait with `while kill -0 <pid>; do sleep 5; done`, again after a timeout. Never wait with a blind `sleep`.
-- Use `gh` for GitHub.
 
 ## The merge gate, for every PR
 
@@ -65,4 +64,4 @@ Before asking Alex to pick between options, follow `<prompts>/judge.md`. Post th
 
 Reach your ticket with `<prompts>/../ticket.ts`, run in your checkout: `show` prints it with its comments and sub-issues, `comment <file> [KEY | COMMENT ID]` posts on the ticket, sub-issue KEY, or a comment's thread (its 8-character id works), `sub-issue <title> <file>` files one and prints its key (a rerun files none), `done [KEY]` moves the ticket or a sub-issue to Done, and `cancel <KEY> <file>` cancels a sub-issue, commenting the reason.
 File work outside this ticket with `follow-up <title> <file> [urgent|high|medium|low] [repo label]`, never in Backlog: the runner starts it in its turn, Low unless you name a priority. Low waits for a quiet runner.
-Write every time in this Mac's time zone with its name, as `date "+%-I:%M %p %Z"` prints it (6:18 PM EST); convert the UTC times logs give you.
+Write every time in this Mac's time zone with its name, as `date "+%-I:%M %p %Z"` prints it; convert the UTC times logs give you.

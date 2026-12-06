@@ -35,8 +35,15 @@ function setup() {
     });
     return { child, done, stderr: () => stderr };
   };
-  const step = (key: string, body: string) => run('run', key, '--', 'sh', '-c', `echo "${key} start" >> "$0"; ${body}; echo "${key} end" >> "$0"`, log);
+  /** Runs `body` as KEY's heavy step, logging its start and end; `opts` go between KEY and `--`, such as `--wait 5`. */
+  const step = (key: string, body: string, ...opts: string[]) => run('run', key, ...opts, '--', 'sh', '-c', `echo "${key} start" >> "$0"; ${body}; echo "${key} end" >> "$0"`, log);
   return { lines, run, step };
+}
+
+/** Kills a run's process group and waits for it to end. */
+async function stop(run: { child: { pid?: number }; done: Promise<unknown> }) {
+  process.kill(-run.child.pid!, 'SIGKILL');
+  await run.done;
 }
 
 async function until(check: () => boolean, ms = 5000) {
@@ -47,17 +54,44 @@ async function until(check: () => boolean, ms = 5000) {
   }
 }
 
-test('two heavy runs started together take turns: the second waits for the first and says who holds the slot', { skip }, async () => {
+test('a run that finds the slot busy exits 75 at once, naming the holder and how long it has held the slot (ALE-803)', { skip }, async () => {
+  const t = setup();
+  const holder = t.step('ALE-1', 'exec sleep 120');
+  await until(() => t.lines().includes('ALE-1 start'));
+  const started = Date.now();
+  const second = await t.step('ALE-2', 'true').done;
+  assert.ok(Date.now() - started < 3000, 'the busy answer took more than 3 s');
+  assert.equal(second.code, 75);
+  assert.match(second.stderr, /ALE-2 did not start.* held by ALE-1 since \d+:\d\d [AP]M \w+ \(0 min\)/);
+  assert.deepEqual(t.lines(), ['ALE-1 start'], 'the second run started while the first held the slot');
+  await stop(holder);
+});
+
+test('a run with --wait SECONDS waits at most that long for a busy slot, then exits 75 (ALE-803)', { skip }, async () => {
+  const t = setup();
+  const holder = t.step('ALE-1', 'exec sleep 120');
+  await until(() => t.lines().includes('ALE-1 start'));
+  const started = Date.now();
+  const second = await t.step('ALE-2', 'true', '--wait', '2').done;
+  const waited = Date.now() - started;
+  assert.ok(waited >= 2000 && waited < 5000, `waited ${waited} ms for a 2 s limit`);
+  assert.equal(second.code, 75);
+  assert.match(second.stderr, /ALE-2 did not start.* held by ALE-1 since /);
+  assert.deepEqual(t.lines(), ['ALE-1 start']);
+  await stop(holder);
+});
+
+test('two heavy runs started together take turns: the second, with --wait, waits for the first and says who holds the slot', { skip }, async () => {
   const t = setup();
   const first = t.step('ALE-1', 'sleep 2');
   await until(() => t.lines().includes('ALE-1 start'));
-  const second = t.step('ALE-2', 'true');
+  const second = t.step('ALE-2', 'true', '--wait', '10');
   await until(() => second.stderr() !== '');
   assert.deepEqual(t.lines(), ['ALE-1 start'], 'the second run started while the first held the slot');
   const [a, b] = await Promise.all([first.done, second.done]);
   assert.deepEqual([a.code, b.code], [0, 0]);
   assert.deepEqual(t.lines(), ['ALE-1 start', 'ALE-1 end', 'ALE-2 start', 'ALE-2 end']);
-  assert.match(b.stderr, /^heavy-slot: ALE-2 waits for the heavy slot, held by ALE-1 since \d+:\d\d [AP]M \w+; /);
+  assert.match(b.stderr, /^heavy-slot: ALE-2 waits up to 10 s for the heavy slot, held by ALE-1 since \d+:\d\d [AP]M \w+ \(0 min\); /);
   assert.equal(a.stderr, '', 'a free slot starts at once, with no message');
 });
 
@@ -66,9 +100,9 @@ test('a CPU burner the holder left running keeps the slot until it ends', { skip
   // The burner closes stderr, so the first run's `done` resolves when its shell ends, not when the burner does.
   const first = t.step('ALE-1', '(sleep 1; echo "ALE-1 burner end" >> "$0") 2>/dev/null & true');
   assert.equal((await first.done).code, 0);
-  const second = await t.step('ALE-2', 'true').done;
+  const second = await t.step('ALE-2', 'true', '--wait', '10').done;
   assert.equal(second.code, 0);
-  assert.match(second.stderr, /^heavy-slot: ALE-2 waits for the heavy slot, held by ALE-1 since /);
+  assert.match(second.stderr, /^heavy-slot: ALE-2 waits up to 10 s for the heavy slot, held by ALE-1 since /);
   assert.deepEqual(t.lines(), ['ALE-1 start', 'ALE-1 end', 'ALE-1 burner end', 'ALE-2 start', 'ALE-2 end']);
 });
 
@@ -95,7 +129,9 @@ test('the command sees HEAVY_SLOT set to its key', { skip }, async () => {
 test('the command exit code comes back, and a malformed call prints usage', { skip }, async () => {
   const t = setup();
   assert.equal((await t.run('run', 'ALE-1', '--', 'sh', '-c', 'exit 3').done).code, 3);
-  const bad = await t.run('ALE-1', 'true').done;
-  assert.equal(bad.code, 64);
-  assert.match(bad.stderr, /^usage: heavy-slot run KEY -- <command>/);
+  for (const args of [['ALE-1', 'true'], ['run', 'ALE-1', '--wait', 'soon', '--', 'true']]) {
+    const bad = await t.run(...args).done;
+    assert.equal(bad.code, 64, args.join(' '));
+    assert.match(bad.stderr, /^usage: heavy-slot run KEY \[--wait SECONDS\] -- <command>/);
+  }
 });
