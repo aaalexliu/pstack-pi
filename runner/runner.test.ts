@@ -119,9 +119,9 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     ...(options.ghTokenCommand ? { ghTokenCommand: options.ghTokenCommand } : {}),
     ...(options.pingUrl ? { pingUrl: options.pingUrl } : {}),
   };
-  /** Each request to a URL that is not Linear's, and how the fake ping check answers: a status, or a thrown error. */
+  /** Each request to a URL that is not Linear's, and how the fake ping check answers: a status, a refused connection, or never. */
   const pings: string[] = [];
-  const pingCheck: { status: number; fail?: string } = { status: 200 };
+  const pingCheck: { status: number; fail?: 'refused' | 'hang' } = { status: 200 };
   let nextId = 0;
   /** Ids Linear no longer finds by id, as for an issue deleted mid-poll. */
   const gone = new Set<string>();
@@ -151,8 +151,9 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
   const fakeFetch = async (url: string | URL | Request, init?: RequestInit) => {
     if (String(url) !== 'https://api.linear.app/graphql') {
       pings.push(String(url));
-      assert.ok(init?.signal instanceof AbortSignal, 'a ping has a timeout');
-      if (pingCheck.fail) throw new Error(pingCheck.fail);
+      // Like Node's fetch, a refused connection names the URL in its message, and a request with no answer ends only when its signal aborts.
+      if (pingCheck.fail === 'refused') throw new TypeError(`fetch failed ${String(url)}`, { cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }) });
+      if (pingCheck.fail === 'hang') return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)));
       return new Response('OK', { status: pingCheck.status });
     }
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-token');
@@ -1106,16 +1107,18 @@ test('with no pingUrl, the runner pings nothing', async () => {
   assert.equal(t.leads().length, 1);
 });
 
-test('a ping that gets a non-2xx answer or no answer logs one line, and the pass still does its work', async () => {
+test('a ping that gets a non-2xx answer, a refused connection or no answer in 10 s logs one line without the URL, and the runner carries on', { timeout: 60_000 }, async () => {
   const t = setup([issue(1), issue(2)], { pingUrl: PING });
   t.printed.expectErrors = true;
   t.pingCheck.status = 500;
   const srv = await t.serve();
   try { await srv.audit(); } finally { await srv.close(); }
-  t.pingCheck.fail = 'fetch failed';
+  t.pingCheck.fail = 'refused';
   await t.run('--once');
-  assert.deepEqual(t.pings, [PING, PING]);
-  assert.deepEqual(t.printed.errors, ['ping failed: HTTP 500', 'ping failed: fetch failed']);
+  t.pingCheck.fail = 'hang';
+  await t.run('--once');
+  assert.deepEqual(t.pings, [PING, PING, PING]);
+  assert.deepEqual(t.printed.errors, ['ping failed: HTTP 500', 'ping failed: TypeError ECONNREFUSED', 'ping failed: TimeoutError']);
   assert.deepEqual(t.leads().map((l) => l.input.split(':')[0]), ['Issue ALE-1', 'Issue ALE-2']);
 });
 

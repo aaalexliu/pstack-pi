@@ -983,8 +983,12 @@ async function ping(config: Config, fetchFn: typeof fetch) {
   if (!config.pingUrl) return;
   try {
     const res = await fetchFn(config.pingUrl, { signal: AbortSignal.timeout(10_000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  } catch (error) { console.error(`ping failed: ${message(error)}`); }
+    if (!res.ok) console.error(`ping failed: HTTP ${res.status}`);
+  } catch (error) {
+    // A fetch error's message can hold the URL, and its key is a secret, so the line names only the kind of error.
+    const e = error as Error & { cause?: { code?: string } };
+    console.error(`ping failed: ${e.name}${e.cause?.code ? ` ${e.cause.code}` : ''}`);
+  }
 }
 
 const newCtx = (config: Config, fetchFn: typeof fetch, webhook: boolean): Ctx => ({

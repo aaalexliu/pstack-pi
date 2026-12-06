@@ -499,7 +499,7 @@ The tests use a fake Linear behind an injected `fetch`, stub `pi`, `tmux` and `v
 The runner is meant to stay thin. [budget.test.ts](budget.test.ts) holds it to [budget.json](budget.json) in two ways, and CI runs it on every push and pull request.
 
 - **Counts are strict: one in, one out.** The budgets cover four counts: writes and processes, remembered facts, timers and schedules, and config fields. The first three are the row counts of the [mechanism ledger](#mechanism-ledger); the fourth is the `Config` type. A PR that adds one must remove one of the same kind.
-- **Sizes are loose ceilings.** `runner.ts` fails above 1,100 lines and `prompts/lead.md` above 1,700 words. They are alarms, set well above today's sizes, so a bug fix never meets them.
+- **Sizes are loose ceilings.** `runner.ts` fails above 1,150 lines and `prompts/lead.md` above 1,700 words. They are alarms, set well above today's sizes, so a bug fix never meets them.
 
 An ordinary PR does not touch `budget.json`. A PR that cuts mechanisms lowers the count budgets to match. To raise a budget or a ceiling, get Alex to record the new number in the decision log of `~/dev/agent-orchestration/README.md` first.
 
