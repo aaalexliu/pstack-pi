@@ -1,12 +1,12 @@
 {
   "counts": {
-    "writes": 25,
+    "writes": 26,
     "facts": 27,
-    "timers": 15,
-    "configFields": 19
+    "timers": 16,
+    "configFields": 20
   },
   "ceilings": {
-    "runnerLines": 1100,
+    "runnerLines": 1150,
     "leadPromptWords": 1700
   }
 }

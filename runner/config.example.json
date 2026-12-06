@@ -23,5 +23,6 @@
   "worktreeRoot": "/Users/you/dev/job-worktrees",
   "routines": [
     { "name": "runner-audit", "schedule": "daily 05:00", "repo": "dotfiles", "title": "Audit runner PRs", "prompt": "Follow runner/prompts/audit.md" }
-  ]
+  ],
+  "pingUrl": "https://hc-ping.com/<ping-key>/build-mac-job-runner"
 }
