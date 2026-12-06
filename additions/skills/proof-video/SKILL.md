@@ -66,20 +66,23 @@ The recorder draws everything after filming, from the times and places it logged
 | `cursor` | `True` | Draws a cursor that glides to each click, dips as it presses and hides while typing. Each click leaves a ripple. `False` rings the target before the click instead. |
 | `cut` | `True` | Cuts each stretch of 1.2 s or more where the screen stays still and no step runs, such as a wait for a page, keeping 0.3 s of each side. `compose` prints each cut. |
 | `keys` | `True` | Shows each `r.press` key as a badge at the bottom centre for 1.2 s. |
+| `background` | `"sea"` | Sets the film, with rounded corners and a shadow, on a gradient: `"sea"`, `"dusk"` or `"slate"`, or a `"#rrggbb"` colour. The chapter bar sits above the film. `"none"` gives the plain film under a dark chapter bar. |
+| `padding` | `0.04` | The background's margin around the film, as a share of the film's width. |
+| `fps` | `60` | Frames a second in `proof.mp4`. The screen is filmed at 30; the zoom and cursor move at this rate. |
 
 ```python
 with Recorder("out", zoom=1.5) as r:
 ```
 
 ```sh
-uv run --with pillow --with imageio-ffmpeg python <this skill>/scripts/proof_video.py compose out --zoom 1 --cursor false --cut false
+uv run --with pillow --with imageio-ffmpeg python <this skill>/scripts/proof_video.py compose out --zoom 1 --cursor false --cut false --background none --fps 30
 ```
 
 When the `with` block ends, even on an error, the recorder closes its Chrome, removes the fake monitor and writes the files below. In a VM, `tart.sh` copies them back and draws the video here.
 
 | File | Holds |
 | --- | --- |
-| `out/proof.mp4` | The video: chapter bar on top, the macOS menu bar cropped, the zoom, cursor, click ripples and typing labels. Each event is drawn on the frame ffmpeg captured at the event's wall time. |
+| `out/proof.mp4` | The video: chapter bar on top, the macOS menu bar cropped, the zoom, cursor, click ripples, typing labels, key badges and background. Each event is drawn on the frame ffmpeg captured at the event's wall time. |
 | `out/contact.png` | A still from each chapter start, click, typing and the last frame |
 | `out/raw.mkv`, `out/events.json` | The plain film and the timed events; `python proof_video.py compose out [flags]` draws the video again from them |
 
