@@ -7,8 +7,9 @@
         r.click(page.get_by_role("link"), "More information")
 
 `out/proof.mp4` gets a chapter bar, a zoom to each click and typing target, a drawn cursor with a ripple on each
-click, and a label for typed text. `out/contact.png` holds a frame from each chapter and click. Run
-`python proof_video.py compose out [--zoom 1] [--cursor false]` to draw them again from `out/raw.mkv`.
+click, a label for typed text and a badge for each key pressed, with still waits cut. `out/contact.png` holds a
+frame from each chapter and click. Run `python proof_video.py compose out [--zoom 1] [--cursor false] [--cut false]`
+to draw them again from `out/raw.mkv`.
 With PROOF_VIDEO_SCREEN=main, as tart.sh sets inside a VM, it films the main display instead and leaves the drawing
 to the host.
 """
@@ -36,7 +37,18 @@ GLIDE = 0.5  # the drawn cursor takes this long to move to the next click
 LOOK = {
     "zoom": 1.8,  # how far the view zooms in on each click and typing target; 1 turns it off
     "cursor": True,  # draw a cursor that glides between clicks and hides while typing
+    "cut": True,  # cut stretches where the screen stays still and nothing happens, such as waits for a page
+    "keys": True,  # show each r.press key as a badge
 }
+STILL = 1.2  # a still stretch this long or longer gets cut
+KEEP = 0.3  # a cut keeps this much of the still stretch on each side
+BUSY = (0.6, 1.0)  # no cut comes this close before or after an event
+LAST = 1.5  # nor this close to the end, so the last frame stays on screen
+# How a key badge shows each key name that Playwright or agent-desktop takes.
+KEYS = {"enter": "⏎", "return": "⏎", "tab": "⇥", "escape": "esc", "backspace": "⌫", "delete": "⌦",
+        "arrowup": "↑", "up": "↑", "arrowdown": "↓", "down": "↓", "arrowleft": "←", "left": "←",
+        "arrowright": "→", "right": "→", "meta": "⌘", "cmd": "⌘", "command": "⌘", "control": "⌃",
+        "ctrl": "⌃", "alt": "⌥", "option": "⌥", "shift": "⇧"}
 
 
 def _ffmpeg():
@@ -131,13 +143,27 @@ class Recorder:
 
     def click(self, target, label):
         """Moves the cursor to the target, then clicks it. `target` is a Playwright locator or an agent-desktop ref."""
-        self._log("click", label=label, **self._centre(target))
+        event = self._log("click", label=label, **self._centre(target))
         time.sleep(LEAD)
         if isinstance(target, str):
             self.desktop("click", target)
         else:
             target.click()
         time.sleep(PULSE)
+        event["end"] = time.time()
+
+    def press(self, key, app=None):
+        """Presses a key or combo and shows it as a badge.
+
+        Without `app` it goes to the page as a Playwright key, such as "Enter" or "Meta+K". With `app` agent-desktop
+        sends it to that app, as a combo such as "return" or "cmd+c".
+        """
+        event = self._log("key", key=key)
+        if app:
+            self.desktop("press", "--app", app, key)
+        else:
+            self.page.keyboard.press(key)
+        event["end"] = time.time()
 
     def type(self, text, target=None):
         """Types text into a Playwright locator, an agent-desktop ref, or, with no target, the page's focus."""
@@ -254,6 +280,26 @@ class Recorder:
         return event
 
 
+def _cuts(out, w, h, crop, events, end):
+    """The (start, end) spans of the film to cut: still stretches, outside any event, but for KEEP s at each side."""
+    # freezedetect finds stretches where the film below the menu bar barely changes; a blinking caret or a
+    # loading spinner stays under its threshold, and a toast or a changed word does not.
+    log = subprocess.run([_ffmpeg(), "-hide_banner", "-nostats", "-i", str(out / "raw.mkv"), "-vf",
+                          f"fps={FPS},scale={w}:{h},crop={w}:{h - crop}:0:{crop},freezedetect=n=0.0003:d={STILL}",
+                          "-an", "-f", "null", "-"], capture_output=True, text=True).stderr
+    starts = [float(s) for s in re.findall(r"freeze_start: ([\d.]+)", log)]
+    ends = [float(s) for s in re.findall(r"freeze_end: ([\d.]+)", log)] + [end]  # a still last stretch has no end
+    busy = sorted([(e["t"] - BUSY[0], e["end"] + BUSY[1]) for e in events] + [(end - LAST, end)])
+    cuts = []
+    for a, b in zip(starts, ends):
+        for x, y in busy:
+            if x < b and y > a:
+                cuts.append((a, x))
+                a = y
+        cuts.append((a, b))
+    return [(a + KEEP, b - KEEP) for a, b in cuts if b - a >= STILL]
+
+
 class Camera:
     """Where the view looks at time t: eases toward each click or typing target, zoomed in, and back out after it.
 
@@ -340,10 +386,21 @@ def compose(out, **flags):
     events = [{**e, "t": e["t"] - first, "end": e.get("end", e["t"]) - first,
                **({"x": e["x"] - d["x"], "y": e["y"] - d["y"] - crop} if "x" in e else {})} for e in log["events"]]
     end = log["stop"] - first
+    cuts = _cuts(out, w, h, crop, events, end) if look["cut"] else []
+    for a, b in cuts:
+        print(f"cut {a:.1f}-{b:.1f} s, still and with no step")
+
+    def shift(t):
+        """Where a time on the film lands in the video, once the cuts are out."""
+        return t - sum(min(max(t, a), b) - a for a, b in cuts)
+
+    events = [{**e, "t": shift(e["t"]), "end": shift(e["end"])} for e in events]
+    end = shift(end)
     chapters = [e for e in events if e["kind"] == "chapter"]
     spans = [(c["name"], c["t"], chapters[i + 1]["t"] if i + 1 < len(chapters) else end) for i, c in enumerate(chapters)]
     clicks = [e for e in events if e["kind"] == "click"]
     typing = [e for e in events if e["kind"] == "type"]
+    keys = [e for e in events if e["kind"] == "key"] if look["keys"] else []
     focus = sorted([(c["t"], c["t"] + LEAD + PULSE + HOLD, c["x"], c["y"]) for c in clicks]
                    + [(e["t"], e["end"] + HOLD, e["x"], e["y"]) for e in typing if "x" in e])
     camera = Camera(focus, w, hc, look["zoom"])
@@ -355,7 +412,7 @@ def compose(out, **flags):
         except OSError:
             return ImageFont.load_default(size)
 
-    big, small = font(20), font(17)
+    big, small, badge = font(20), font(17), font(34)
     out_h = BAR + hc
     # fps= turns the film's wall-clock frame times into a steady rate from its first frame, and scale= brings a
     # Retina film down to the points the event positions use.
@@ -366,11 +423,15 @@ def compose(out, **flags):
                                "-movflags", "+faststart", "-y", str(out / "proof.mp4")], stdin=subprocess.PIPE)
     # A still from each chapter's start, each click's landing, the end of each typing, and the last frame.
     stills = sorted([c["t"] + 0.8 for c in chapters] + [c["t"] + LEAD + 0.1 for c in clicks]
-                    + [e["end"] + 0.3 for e in typing] + [end - 2 / FPS])
+                    + [e["end"] + 0.3 for e in typing] + [e["t"] + 0.3 for e in keys] + [end - 2 / FPS])
     kept = []
     n = 0
     view = None
+    shot_at = 0  # the film's frame count
     while len(buf := decode.stdout.read(w * h * 3)) == w * h * 3:
+        shot_at += 1
+        if any(a <= (shot_at - 1) / FPS < b for a, b in cuts):
+            continue
         t = n / FPS
         n += 1
         film = Image.frombytes("RGB", (w, h), buf).crop((0, crop, w, h))
@@ -436,6 +497,15 @@ def compose(out, **flags):
                 right = 16 + 24 + g.textlength(f"typing:  {e['text']}", font=big) + 16
                 g.rounded_rectangle((16, out_h - 64, right, out_h - 20), 10, fill=(20, 20, 26, 220))
                 g.text((40, out_h - 42), label, font=big, anchor="lm", fill=(255, 255, 255))
+
+        for e in keys:
+            if e["t"] <= t < e["t"] + 1.2:
+                fade = min(1, (t - e["t"]) / 0.1, (e["t"] + 1.2 - t) / 0.2)
+                label = "".join(KEYS.get(k.lower(), k.upper() if len(k) == 1 else k) for k in e["key"].split("+"))
+                half = max(36, g.textlength(label, font=badge) / 2 + 24)
+                g.rounded_rectangle((w / 2 - half, out_h - 108, w / 2 + half, out_h - 36), 16,
+                                    fill=(20, 20, 26, int(210 * fade)))
+                g.text((w / 2, out_h - 72), label, font=badge, anchor="mm", fill=(255, 255, 255, int(255 * fade)))
 
         encode.stdin.write(frame.tobytes())
         if stills and t >= stills[0]:
