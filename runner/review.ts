@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // review.ts <pr> --round <n> --trigger first|fix|rebase
 // Runs one review round of the lead prompt's merge gate. It reads the PR head and base (and, for a rebase, the merge base
-// it sits on; for a later round, the head the last record reviewed), takes asked_by from $PI_SESSION_ID, gives the reviewer a new session id, runs it with `pi -p` and prompts/review.md,
+// it sits on; for a later round, the head the last record reviewed). When this checkout's origin is the PR's repo and it
+// holds the PR's branch, it first waits up to a minute for GitHub to show that branch's tip as the head. It takes asked_by from $PI_SESSION_ID, gives the reviewer a new session id, runs it with `pi -p` and prompts/review.md,
 // and waits. The reviewer runs in its own process session with its output in a log file, so a caller killed by a bash
 // timeout leaves it running. A file per PR head and round in the temp folder names that reviewer: a later call for the
 // same head and round waits on it, or reads its record if it already posted, and starts a new reviewer only when it
@@ -14,7 +15,7 @@
 // `ticket.ts` finds it, so it works in a sub-lead's worktree too. When a `Fixes` line in the PR body names a sub-issue
 // of the ticket, that sub-issue is the reviewer's goal, and the ticket and its other sub-issues are context only.
 // The reviewer runs with this folder first on PATH, so a PR's proof that calls `vm-slot`, `screen-lock` or `heavy-slot` by bare name
-// runs as written. JOB_RUNNER_PI replaces the pi binary, for tests.
+// runs as written. JOB_RUNNER_PI replaces the pi binary, and JOB_RUNNER_HEAD_WAIT_MS the minute, for tests.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -78,8 +79,22 @@ function records() {
   return reviews.map((r) => r.body).filter((body) => body.startsWith('runner-review v1'));
 }
 
-const head = JSON.parse(run('gh', ['pr', 'view', pr, '--json', 'url,number,headRefOid,baseRefOid,body,commits'])) as { url: string; number: number; headRefOid: string; baseRefOid: string; body: string; commits: { oid: string }[] };
+type Head = { url: string; number: number; headRefName: string; headRefOid: string; baseRefOid: string; body: string; commits: { oid: string }[] };
+const view = () => JSON.parse(run('gh', ['pr', 'view', pr, '--json', 'url,number,headRefName,headRefOid,baseRefOid,body,commits'])) as Head;
+let head = view();
 const repo = head.url.match(/github\.com\/([^/]+\/[^/]+)\/pull\//)?.[1] ?? fail(`not a GitHub PR url: ${head.url}`);
+
+// GitHub's PR shows a push seconds after `git push` returns, so a round asked for right after a push would review the old
+// head. A checkout of the PR's repo that holds its branch says which head the caller means.
+const git = (...args: string[]) => spawnSync('git', args, { encoding: 'utf8' }).stdout?.trim() ?? '';
+const origin = git('remote', 'get-url', 'origin').match(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/)?.[1];
+const tip = origin?.toLowerCase() === repo.toLowerCase() ? git('rev-parse', '--verify', '--quiet', `refs/heads/${head.headRefName}^{commit}`) : '';
+const wait = Number(process.env.JOB_RUNNER_HEAD_WAIT_MS || 60_000);
+if (tip && head.headRefOid !== tip) console.error(`review: GitHub shows ${head.headRefOid} as the head of ${head.url}; waiting for ${head.headRefName}'s tip ${tip}`);
+for (const deadline = Date.now() + wait; tip && head.headRefOid !== tip; head = view()) {
+  if (Date.now() >= deadline) fail(`GitHub still shows ${head.headRefOid} as the head of ${head.url} after ${wait / 1000} s, but ${head.headRefName} here is at ${tip}. Push the branch, or pull GitHub's head, then ask again.`);
+  await sleep(1000);
+}
 
 /** The body without its Markdown code fences, whose `Repro:` lines are examples, not the PR's own. */
 function unfenced(body: string) {
