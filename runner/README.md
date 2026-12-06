@@ -324,7 +324,7 @@ The runner does not log a Linear write, a webhook delivery or a pass, so those r
 | Process: the ticket's checkout. The seed: `git clone`, `git fetch`, `git checkout`, and `npm ci` when it has no `node_modules` or a lockfile changed. The copy: `cp -c`, `git fetch`, `git checkout -B`, `git clean`, and `npm ci` when the branch changed a lockfile. The fallback: `git fetch`, `git worktree prune`, `git worktree add` | `makeCheckout`, `refreshSeed`, `copyCheckout`, `checkout` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61), [#68](https://github.com/aaalexliu/pstack-pi/pull/68). [ALE-407](https://linear.app/aaalexliu/issue/ALE-407): linked worktrees share one stash, and two leads' pops swapped their changes | Worktrees: 12. Copies: new, no history |
 | Process: `git fetch origin main` and `git checkout --detach origin/main` in the runner's own checkout, then exit for launchd when runner code changed | `deploy`, `redeploy` | [ALE-406](https://linear.app/aaalexliu/issue/ALE-406), [#160](https://github.com/aaalexliu/pstack-pi/pull/160): the checkout sat 8 commits behind main, so two merged reviewer fixes never ran | New, no history |
 | Process: `vm_stat -c 2 10` | `swapInsPerMinute` | [ALE-402](https://linear.app/aaalexliu/issue/ALE-402): builds took 199 s while the Mac swapped, and the free-memory gate it replaced never held a start | New, no history |
-| HTTP: a GET to `pingUrl` after each pass that succeeded: the backup poll with a webhook, every poll without one | `ping`, `serve`, `main` | PR_LINK: a runner whose process stayed alive could stop doing work, and nothing said so | Not set. New, no history |
+| HTTP: a GET to `pingUrl` after each pass that succeeded: the backup poll with a webhook, every poll without one | `ping`, `serve`, `main` | [#220](https://github.com/aaalexliu/pstack-pi/pull/220): a runner whose process stayed alive could stop doing work, and nothing said so | Not set. New, no history |
 | Process: an HTTP server on `127.0.0.1:<webhookPort>` | `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) | Started once, 2026-11-17 09:56 EST. Deliveries: log does not show it |
 | File: the ticket's checkout folder and branch `job/<key>-<slug>`, under its repo's `worktreeRoot` or the top-level one, and the repo's seed `.seeds/<repo label>` beside it | `makeCheckout`, `refreshSeed`, `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61). [#164](https://github.com/aaalexliu/pstack-pi/pull/164): git picks the SSH key, and Pi its login, by folder | 12. A repo's own `worktreeRoot`: new, no history |
 | File: the folder with no repo, `<worktreeRoot>/job-<key>`, for a ticket with no repo label | `workFor`, `launch` | [ALE-212](https://linear.app/aaalexliu/issue/ALE-212): the runner dropped [ALE-108](https://linear.app/aaalexliu/issue/ALE-108), whose label Alex added 21 s after delegating it | New, no history |
@@ -388,7 +388,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | `toolQuietMinutes` | `checkStall` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105): a busy lead must not be nudged at 5 minutes | Not set; default 60. 0 fires |
 | `host` | `status`, `ask` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Set |
 | `worktreeRoot` | `workFor`, `writeRunning`, `stateFile` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Set |
-| `pingUrl` | `ping`, `serve`, `main` | PR_LINK: a runner whose process stayed alive could stop doing work, and nothing said so | Not set. New, no history |
+| `pingUrl` | `ping`, `serve`, `main` | [#220](https://github.com/aaalexliu/pstack-pi/pull/220): a runner whose process stayed alive could stop doing work, and nothing said so | Not set. New, no history |
 | `routines` | `loadConfig`, `createDueRoutines` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) | Not set. 0 routine tickets |
 
 ### Other inputs
@@ -425,7 +425,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | A state or assignee change within 2 s after an integration's link is the integration's | `eventsOf` | [#107](https://github.com/aaalexliu/pstack-pi/pull/107): an opened PR looked like a person's move | Log does not show it |
 | Routine Linear call and token command: 30 s limit | `createDueRoutines` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) | 0 |
 | Routine schedule: `daily HH:MM`, `weekly Mon HH:MM` | `parseSchedule`, `lastDue` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) | 0 |
-| Ping: 10 s limit, then one log line | `ping` | PR_LINK: a ping must never hold up the runner | New, no history |
+| Ping: 10 s limit, then one log line | `ping` | [#220](https://github.com/aaalexliu/pstack-pi/pull/220): a ping must never hold up the runner | New, no history |
 | A failed pass waits for the next pass | `poll`, `main` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | 0 "failed" lines |
 | A failed start waits for a new event | `poll`, `writeState` | [#109](https://github.com/aaalexliu/pstack-pi/pull/109): 62 asks in 26 minutes | 0 failed starts on disk |
 
