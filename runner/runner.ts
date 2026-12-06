@@ -37,6 +37,8 @@ export type Config = {
   host: string;
   worktreeRoot: string;
   routines?: Routine[];
+  /** Optional. A healthchecks.io ping URL. Each pass that succeeds fetches it, so the check emails when the runner stops working. */
+  pingUrl?: string;
 };
 type Comment = { id: string; body: string; url?: string; createdAt: string; parentId?: string | null; user: { name: string } | null; botActor?: { name: string } | null; reactions?: { emoji: string; user: { name: string } | null }[] };
 /** One entry of an issue's history. A `botActor` marks an integration; `attachment` is the link it added. */
@@ -976,6 +978,15 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
   if (!dryRun) writeRunning(config, running.map((r) => r.w));
 }
 
+/** Pings `pingUrl` after a pass that succeeded. A ping that fails or passes 10 s logs one line and never throws, so it cannot stop the runner's work. */
+async function ping(config: Config, fetchFn: typeof fetch) {
+  if (!config.pingUrl) return;
+  try {
+    const res = await fetchFn(config.pingUrl, { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  } catch (error) { console.error(`ping failed: ${message(error)}`); }
+}
+
 const newCtx = (config: Config, fetchFn: typeof fetch, webhook: boolean): Ctx => ({
   config, linear: linearClient(config, fetchFn), quiet: new Map(), reacted: new Set(), webhook, since: new Date().toISOString(), handled: new Set(), delivered: new Map(), typed: new Map(),
 });
@@ -1005,9 +1016,10 @@ export async function serve(config: Config, fetchFn: typeof fetch, secret: strin
   let said = new Set<string>();
   const say = (line: string) => { if (!said.has(line)) console.log(line); said.add(line); };
   let queue: Promise<unknown> = Promise.resolve();
+  /** Runs `work` after every pass before it, and resolves to whether it succeeded. A failure only logs. */
   const enqueue = (what: string, work: () => Promise<unknown>) => {
-    queue = queue.then(work).catch((error) => console.error(`${what} failed`, error));
-    return queue;
+    const done = queue.then(work).then(() => true, (error) => { console.error(`${what} failed`, error); return false; });
+    return (queue = done);
   };
   // The endpoint is public through Funnel, so no request, however broken, may throw out of the handler.
   const server = createServer((req, res) => {
@@ -1033,8 +1045,8 @@ export async function serve(config: Config, fetchFn: typeof fetch, secret: strin
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
   return {
     port: (server.address() as { port: number }).port,
-    /** The backup poll: every ticket, logging each event no webhook delivered. */
-    audit: () => { said = new Set(); return enqueue('backup poll', () => poll(ctx, false, say, { audit: true })); },
+    /** The backup poll: every ticket, logging each event no webhook delivered. A poll that succeeds pings `pingUrl`. */
+    audit: async () => { said = new Set(); if (await enqueue('backup poll', () => poll(ctx, false, say, { audit: true }))) await ping(config, fetchFn); },
     /** The heartbeat: nudges or investigates a quiet live lead, and rewrites running.json. It reads only tmux and session logs, unless it acts. */
     heartbeat: () => enqueue('heartbeat', async () => {
       // The live leads are the tmux sessions the runner tagged, each with the ticket its launch saved in the lead's folder.
@@ -1085,6 +1097,7 @@ export async function main(argv: string[], config: Config, fetchFn: typeof fetch
     try {
       if (!dryRun) await createDueRoutines(config, fetchFn);
       await poll(ctx, dryRun, say);
+      if (!dryRun) await ping(config, fetchFn);
     } catch (error) {
       console.error('poll failed', error);
     }

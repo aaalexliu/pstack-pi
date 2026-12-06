@@ -9,7 +9,7 @@ The runner keeps process only where a stopped or absent model cannot act for its
 1. **Start or resume the lead** on any event since its last start.
 2. **Ask you** when the lead stopped with nothing handed in and no ask is open: one comment that mentions you.
 
-Around those two moves the runner makes 25 kinds of write and process start, across Linear, tmux and the disk. The [mechanism ledger](#mechanism-ledger) lists each one, the PR that added it, and how often it has fired.
+Around those two moves the runner makes 26 kinds of write and process start, across Linear, tmux, the disk and an optional health check. The [mechanism ledger](#mechanism-ledger) lists each one, the PR that added it, and how often it has fired.
 
 Linear is an event log. An event is anything in Linear on the ticket or its sub-issues: a comment, a state, delegate, assignee, label, title or description change. Only events by someone other than `runnerUser` count, and not those of integrations such as GitHub or Slack. Leads post with the runner's token, so the runner's own moves and its leads' never wake anyone.
 
@@ -26,12 +26,12 @@ Linear webhook (Issue, Comment) -> POST 127.0.0.1:8787/linear
     its lead is running -> the per-ticket read below, for that ticket only: pass the event to the lead
     no lead is running  -> the event rule below for every ticket, in queue order, so a start goes to the head of the queue
 backup poll every 10 minutes: the same rule for every ticket, plus
-  "missed: KEY <time> <event>" for each event no webhook had delivered
+  "missed: KEY <time> <event>" for each event no webhook had delivered; a poll that succeeded then pings pingUrl, if set
 heartbeat every 30 s: the stall check on live leads and running.json; a lead gone from running.json starts the rule for every ticket,
   so a lead that stopped gets its ask, and the head of the queue its slot, within 30 s; no other Linear calls unless it nudges or investigates
 ```
 
-All passes run one at a time. Linear retries a failed delivery after 1 minute, 1 hour and 6 hours. A retry runs the pass again and changes nothing, since every pass is idempotent: it starts a lead only on events since the last start. Linear sends a label added to or removed from an issue as an Issue update; its IssueLabel events are about the label itself and carry no issue, so the runner ignores them. An event from before the runner started is never called missed.
+All passes run one at a time. With `pingUrl` set, a healthchecks.io check expects a ping every 10 minutes, after each backup poll that succeeds, or after each poll with no webhook. When the runner hangs, crashes or keeps failing, the pings stop and healthchecks.io emails you. A ping that fails or takes over 10 s logs one line, and the runner carries on. Linear retries a failed delivery after 1 minute, 1 hour and 6 hours. A retry runs the pass again and changes nothing, since every pass is idempotent: it starts a lead only on events since the last start. Linear sends a label added to or removed from an issue as an Issue update; its IssueLabel events are about the label itself and carry no issue, so the runner ignores them. An event from before the runner started is never called missed.
 
 With no `webhookSecretCommand`, the runner runs no server and polls every `pollSeconds`, stall check included, as before.
 
@@ -289,7 +289,7 @@ If any step fails, the runner removes the half-made copy and makes a linked work
 
 ## Mechanism ledger
 
-Every mechanism in `runner.ts`, `routines.ts` and `checkout.ts`: 25 writes and processes, 27 facts, 19 config fields, 12 other inputs and 15 timers. [ledger.test.ts](ledger.test.ts) fails when the ledger misses a config field, a state file, a Linear mutation or a tmux command the code has, or names a config field or function the code no longer has. It cannot check the timers, the "Paid for by" column or the "Fired" column; a person fills those in.
+Every mechanism in `runner.ts`, `routines.ts` and `checkout.ts`: 26 writes and processes, 27 facts, 20 config fields, 12 other inputs and 16 timers. [ledger.test.ts](ledger.test.ts) fails when the ledger misses a config field, a state file, a Linear mutation or a tmux command the code has, or names a config field or function the code no longer has. It cannot check the timers, the "Paid for by" column or the "Fired" column; a person fills those in.
 
 The last column counts fires on the one live host from 2026-11-14 to 2026-11-17 10:00 EST. It has three sources:
 
@@ -324,6 +324,7 @@ The runner does not log a Linear write, a webhook delivery or a pass, so those r
 | Process: the ticket's checkout. The seed: `git clone`, `git fetch`, `git checkout`, and `npm ci` when it has no `node_modules` or a lockfile changed. The copy: `cp -c`, `git fetch`, `git checkout -B`, `git clean`, and `npm ci` when the branch changed a lockfile. The fallback: `git fetch`, `git worktree prune`, `git worktree add` | `makeCheckout`, `refreshSeed`, `copyCheckout`, `checkout` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61), [#68](https://github.com/aaalexliu/pstack-pi/pull/68). [ALE-407](https://linear.app/aaalexliu/issue/ALE-407): linked worktrees share one stash, and two leads' pops swapped their changes | Worktrees: 12. Copies: new, no history |
 | Process: `git fetch origin main` and `git checkout --detach origin/main` in the runner's own checkout, then exit for launchd when runner code changed | `deploy`, `redeploy` | [ALE-406](https://linear.app/aaalexliu/issue/ALE-406), [#160](https://github.com/aaalexliu/pstack-pi/pull/160): the checkout sat 8 commits behind main, so two merged reviewer fixes never ran | New, no history |
 | Process: `vm_stat -c 2 10` | `swapInsPerMinute` | [ALE-402](https://linear.app/aaalexliu/issue/ALE-402): builds took 199 s while the Mac swapped, and the free-memory gate it replaced never held a start | New, no history |
+| HTTP: a GET to `pingUrl` after each pass that succeeded: the backup poll with a webhook, every poll without one | `ping`, `serve`, `main` | PR_LINK: a runner whose process stayed alive could stop doing work, and nothing said so | Not set. New, no history |
 | Process: an HTTP server on `127.0.0.1:<webhookPort>` | `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) | Started once, 2026-11-17 09:56 EST. Deliveries: log does not show it |
 | File: the ticket's checkout folder and branch `job/<key>-<slug>`, under its repo's `worktreeRoot` or the top-level one, and the repo's seed `.seeds/<repo label>` beside it | `makeCheckout`, `refreshSeed`, `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61). [#164](https://github.com/aaalexliu/pstack-pi/pull/164): git picks the SSH key, and Pi its login, by folder | 12. A repo's own `worktreeRoot`: new, no history |
 | File: the folder with no repo, `<worktreeRoot>/job-<key>`, for a ticket with no repo label | `workFor`, `launch` | [ALE-212](https://linear.app/aaalexliu/issue/ALE-212): the runner dropped [ALE-108](https://linear.app/aaalexliu/issue/ALE-108), whose label Alex added 21 s after delegating it | New, no history |
@@ -387,6 +388,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | `toolQuietMinutes` | `checkStall` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105): a busy lead must not be nudged at 5 minutes | Not set; default 60. 0 fires |
 | `host` | `status`, `ask` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Set |
 | `worktreeRoot` | `workFor`, `writeRunning`, `stateFile` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Set |
+| `pingUrl` | `ping`, `serve`, `main` | PR_LINK: a runner whose process stayed alive could stop doing work, and nothing said so | Not set. New, no history |
 | `routines` | `loadConfig`, `createDueRoutines` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) | Not set. 0 routine tickets |
 
 ### Other inputs
@@ -423,6 +425,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | A state or assignee change within 2 s after an integration's link is the integration's | `eventsOf` | [#107](https://github.com/aaalexliu/pstack-pi/pull/107): an opened PR looked like a person's move | Log does not show it |
 | Routine Linear call and token command: 30 s limit | `createDueRoutines` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) | 0 |
 | Routine schedule: `daily HH:MM`, `weekly Mon HH:MM` | `parseSchedule`, `lastDue` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) | 0 |
+| Ping: 10 s limit, then one log line | `ping` | PR_LINK: a ping must never hold up the runner | New, no history |
 | A failed pass waits for the next pass | `poll`, `main` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | 0 "failed" lines |
 | A failed start waits for a new event | `poll`, `writeState` | [#109](https://github.com/aaalexliu/pstack-pi/pull/109): 62 asks in 26 minutes | 0 failed starts on disk |
 
@@ -452,6 +455,7 @@ The runner reads `~/.config/job-runner/config.json`, or the file named by `JOB_R
 | `toolQuietMinutes` | The same limit while a tool or model call is in flight; the nudge first presses Escape to stop it. Default 60 |
 | `host` | The host name the status comment uses for `ssh`. Default: this Mac's name |
 | `worktreeRoot` | The directory for ticket worktrees, unless a repo names its own, and always for `.state/`, `running.json` and the folders with no repo |
+| `pingUrl` | Optional. A [healthchecks.io](https://healthchecks.io) ping URL, such as `https://hc-ping.com/<ping-key>/<host>-job-runner`. The runner fetches it after each pass that succeeds: each backup poll with a webhook, each poll without one. Give the check a period of 10 minutes with a webhook, or a few `pollSeconds` without, so it emails you when the pings stop |
 | `routines` | Optional recurring tickets: `{name, schedule, repo, title, prompt}`. See below. For a one-off, see [Scheduled tickets](#scheduled-tickets) |
 
 Every `pollSeconds`, [routines.ts](routines.ts) files the latest due run of each routine as a Todo issue delegated to the runner, labelled `repo`, titled `<title> (<date>)`, with `prompt` as its description. A `schedule` is `daily HH:MM` or `weekly Mon HH:MM`, in this Mac's local time; the runner refuses to start, `--dry-run` included, on any other. A routine that fails, or whose token command or Linear call passes 30 s, is logged and retried next poll, without holding up tickets. The description ends with the marker `runner-routine <name> <due time>`, and the runner skips a run whose marker already exists, so a restart never files twice. After downtime it files only the latest missed run. From then on it is an ordinary ticket.

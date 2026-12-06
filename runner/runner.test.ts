@@ -61,7 +61,7 @@ function issue(n: number, fields: Partial<FakeIssue> = {}): FakeIssue {
   };
 }
 
-function setup(issues: FakeIssue[], options: { maxLeads?: number; stallMinutes?: number; ghTokenCommand?: string } = {}) {
+function setup(issues: FakeIssue[], options: { maxLeads?: number; stallMinutes?: number; ghTokenCommand?: string; pingUrl?: string } = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'job-runner-test-'));
   const origin = path.join(root, 'origin.git');
   const repo = path.join(root, 'repo');
@@ -117,7 +117,11 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     models: { lead: 'lead-model', review: 'review-model' }, thinking: 'high', pollSeconds: 0.01, webhookPort: 0, maxLeads: options.maxLeads ?? 2,
     maxSwapInsPerMinute: 150_000, stallMinutes: options.stallMinutes ?? 30, toolQuietMinutes: 60, host: 'test-host', worktreeRoot: file('worktrees'),
     ...(options.ghTokenCommand ? { ghTokenCommand: options.ghTokenCommand } : {}),
+    ...(options.pingUrl ? { pingUrl: options.pingUrl } : {}),
   };
+  /** Each request to a URL that is not Linear's, and how the fake ping check answers: a status, or a thrown error. */
+  const pings: string[] = [];
+  const pingCheck: { status: number; fail?: string } = { status: 200 };
   let nextId = 0;
   /** Ids Linear no longer finds by id, as for an issue deleted mid-poll. */
   const gone = new Set<string>();
@@ -144,7 +148,13 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     asked: newestBy(x, (c) => c.user?.name === RUNNER && isAsk(c.body)),
     answered: newestBy(x, (c) => c.user?.name === ALEX),
   });
-  const fakeFetch = async (_url: string | URL | Request, init?: RequestInit) => {
+  const fakeFetch = async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url) !== 'https://api.linear.app/graphql') {
+      pings.push(String(url));
+      assert.ok(init?.signal instanceof AbortSignal, 'a ping has a timeout');
+      if (pingCheck.fail) throw new Error(pingCheck.fail);
+      return new Response('OK', { status: pingCheck.status });
+    }
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-token');
     const { query, variables: v } = JSON.parse(String(init?.body));
     const op = /^(?:query|mutation) (\w+)/.exec(query)?.[1] ?? '';
@@ -274,7 +284,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
   /** What the runner printed. A test that expects errors sets `expectErrors` and asserts on `errors`; otherwise any error fails the run. */
   const printed = { logs: [] as string[], errors: [] as string[], expectErrors: false };
   return {
-    config, ops, faults, root, repo, dirOf, gone, missingStates, printed,
+    config, ops, faults, root, repo, dirOf, gone, missingStates, printed, pings, pingCheck,
     /** The first line of each distinct error, without its stack. */
     errorLines: () => [...new Set(printed.errors.map((e) => e.split('\n')[0]))],
     run: async (...argv: string[]) => {
@@ -1054,6 +1064,59 @@ test('a page that says more follows but gives no cursor fails the poll, and noth
   await t.run('--once');
   assert.deepEqual(t.errorLines(), ['poll failed Error: Linear gave no cursor']);
   assert.ok(!existsSync(path.join(t.root, 'tags.json')));
+});
+
+const PING = 'https://hc-ping.com/test-key/test-host-job-runner';
+
+test('with a webhook, each backup poll that succeeds pings pingUrl once; a failed one does not', async () => {
+  const t = setup([issue(1)], { pingUrl: PING });
+  const srv = await t.serve();
+  try {
+    await srv.audit();
+    assert.deepEqual(t.pings, [PING]);
+    t.faults.push('NoCursor');
+    t.printed.expectErrors = true;
+    await srv.audit();
+    assert.deepEqual(t.errorLines(), ['backup poll failed Error: Linear gave no cursor']);
+    assert.deepEqual(t.pings, [PING]);
+    t.faults.splice(t.faults.indexOf('NoCursor'), 1);
+    await srv.audit();
+    assert.deepEqual(t.pings, [PING, PING]);
+  } finally { await srv.close(); }
+});
+
+test('with no webhook, each poll that succeeds pings pingUrl; a failed poll and --dry-run do not', async () => {
+  const t = setup([issue(1)], { pingUrl: PING });
+  await t.run('--once');
+  assert.deepEqual(t.pings, [PING]);
+  await t.run('--dry-run');
+  t.faults.push('NoCursor');
+  t.printed.expectErrors = true;
+  await t.run('--once');
+  assert.deepEqual(t.errorLines(), ['poll failed Error: Linear gave no cursor']);
+  assert.deepEqual(t.pings, [PING]);
+});
+
+test('with no pingUrl, the runner pings nothing', async () => {
+  const t = setup([issue(1)]);
+  await t.run('--once');
+  const srv = await t.serve();
+  try { await srv.audit(); } finally { await srv.close(); }
+  assert.deepEqual(t.pings, []);
+  assert.equal(t.leads().length, 1);
+});
+
+test('a ping that gets a non-2xx answer or no answer logs one line, and the pass still does its work', async () => {
+  const t = setup([issue(1), issue(2)], { pingUrl: PING });
+  t.printed.expectErrors = true;
+  t.pingCheck.status = 500;
+  const srv = await t.serve();
+  try { await srv.audit(); } finally { await srv.close(); }
+  t.pingCheck.fail = 'fetch failed';
+  await t.run('--once');
+  assert.deepEqual(t.pings, [PING, PING]);
+  assert.deepEqual(t.printed.errors, ['ping failed: HTTP 500', 'ping failed: fetch failed']);
+  assert.deepEqual(t.leads().map((l) => l.input.split(':')[0]), ['Issue ALE-1', 'Issue ALE-2']);
 });
 
 test('open tickets past the first page of 100 still start', async () => {
