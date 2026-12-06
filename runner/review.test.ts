@@ -25,12 +25,24 @@ const SUB_ISSUES = [
  * test writes the `go` file). Each start appends its session id to pi.log. Linear, reached through a
  * fetch the command loads with --import, serves ALE-9's sub-issues, or a 500 with `linear: 'down'`. `reviews` seeds the PR's earlier reviews.
  * `slowPs` makes each `ps` take 0.3 s, as on a loaded Mac.
+ * `git` makes the lead's worktree a git checkout with `origin` at that url, on the PR's branch, whose two commits are the PR's
+ * (`tips`, oldest first); GitHub shows the older one as the PR head for the first `lag` reads of the PR, as after a push.
  */
-function setup(stub = 'clean', o: { body?: string; linear?: 'down'; reviews?: string[]; slowPs?: boolean } = {}) {
+function setup(stub = 'clean', o: { body?: string; linear?: 'down'; reviews?: string[]; slowPs?: boolean; git?: { origin: string; lag: number } } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'review-'));
   const file = (name: string) => path.join(dir, name);
   for (const folder of ['bin', 'job-ale-9-thing/.runner', 'job-ale-9-thing-ALE-10/src']) mkdirSync(file(folder), { recursive: true });
-  writeFileSync(file('pr.json'), JSON.stringify({ ...PR, body: o.body ?? PR.body }));
+  let pr = { ...PR, body: o.body ?? PR.body, headRefName: 'job/ale-9-thing' };
+  let tips: string[] = [];
+  if (o.git) {
+    const git = (...args: string[]) => spawnSync('git', ['-C', file('job-ale-9-thing'), '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' }).stdout.trim();
+    git('init', '-q', '-b', pr.headRefName);
+    git('remote', 'add', 'origin', o.git.origin);
+    tips = ['before the push', 'the push'].map((message) => (git('commit', '-q', '--allow-empty', '-m', message), git('rev-parse', 'HEAD')));
+    pr = { ...pr, headRefOid: tips[1], commits: tips.map((oid) => ({ oid })) };
+  }
+  writeFileSync(file('pr.json'), JSON.stringify(pr));
+  writeFileSync(file('lag.json'), JSON.stringify({ left: o.git?.lag ?? 0, head: tips[0] }));
   writeFileSync(file('reviews.json'), JSON.stringify((o.reviews ?? []).map((body) => ({ body }))));
   writeFileSync(file('job-ale-9-thing/.runner/work.json'), JSON.stringify({ id: 'ale-9-id', key: 'ALE-9', title: 'Make the thing', url: 'https://linear.app/x/issue/ALE-9', description: 'The ticket body.', models: { lead: 'lead/model', review: 'review/model' } }));
   writeFileSync(file('config.json'), JSON.stringify({ linearTokenCommand: 'echo token', team: 'ALE', runnerUser: 'runner', askAssignee: 'Alex', repos: {}, models: { lead: 'lead/model', review: 'review/model' }, worktreeRoot: dir }));
@@ -45,7 +57,12 @@ globalThis.fetch = async (url, init) => {
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 if (args[0] === 'pr' && args.includes('reviews')) console.log(JSON.stringify({ reviews: JSON.parse(fs.readFileSync(${JSON.stringify(file('reviews.json'))}, 'utf8')) }));
-else if (args[0] === 'pr') console.log(fs.readFileSync(${JSON.stringify(file('pr.json'))}, 'utf8'));
+else if (args[0] === 'pr') {
+  const pr = JSON.parse(fs.readFileSync(${JSON.stringify(file('pr.json'))}, 'utf8'));
+  const lag = JSON.parse(fs.readFileSync(${JSON.stringify(file('lag.json'))}, 'utf8'));
+  fs.writeFileSync(${JSON.stringify(file('lag.json'))}, JSON.stringify({ ...lag, left: lag.left - 1 }));
+  console.log(JSON.stringify(lag.left > 0 ? { ...pr, headRefOid: lag.head, commits: pr.commits.slice(0, -1) } : pr));
+}
 else if (args[0] === 'api' && args[1] === 'repos/owner/repo/compare/${BASE_TIP}...${HEAD}') console.log('${MERGE_BASE}');
 else { console.error('fake gh: unexpected ' + args.join(' ')); process.exit(1); }
 `, { mode: 0o755 });
@@ -88,7 +105,7 @@ console.log(record.split('\\n').slice(0, 4).join('\\n'));
   const which = () => readFileSync(file('which.log'), 'utf8');
   const records = () => (JSON.parse(readFileSync(file('reviews.json'), 'utf8')) as { body: string }[]).map((r) => r.body);
   const linearReads = () => { try { return readFileSync(file('linear.log'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)); } catch { return []; } };
-  return { review, shell, starts, go, pi, records, linearReads, which };
+  return { review, shell, starts, go, pi, records, linearReads, which, tips };
 }
 
 const field = (body: string, name: string) => body.match(new RegExp(`^${name}: (.*)$`, 'm'))?.[1];
@@ -250,6 +267,30 @@ test("a sub-lead's worktree, the lead's path plus -<sub-issue key>, finds the le
   assert.equal(lost.code, 1);
   assert.match(lost.err, /^review: no \.runner\/work\.json in \S+\/bin or above it/);
   assert.equal(t.records().length, 1, 'no reviewer ran without a ticket');
+});
+
+test("a round asked for right after a push, while GitHub still shows the PR's old head, waits for GitHub to show the pushed branch tip and reviews it", () => {
+  for (const origin of ['git@github.com:owner/repo.git', 'https://github.com/Owner/repo']) {
+    const t = setup('clean', { git: { origin, lag: 2 } });
+    const r = t.review(['7', '--round', '2', '--trigger', 'fix']);
+    assert.equal(r.code, 0, r.err);
+    assert.equal(t.starts().length, 1, origin);
+    assert.match(t.pi().at(-1)!, new RegExp(`Head commit: ${t.tips[1]}\\.`), origin);
+    assert.equal(field(t.records()[0], 'head'), t.tips[1], origin);
+  }
+});
+
+test("a round whose branch tip GitHub never shows is refused, naming both commits, before any reviewer starts; a checkout of another repo is not compared", () => {
+  const t = setup('clean', { git: { origin: 'https://github.com/owner/repo.git', lag: 1000 } });
+  const r = t.review(['7', '--round', '2', '--trigger', 'fix'], { JOB_RUNNER_HEAD_WAIT_MS: '1500' });
+  assert.equal(r.code, 1);
+  assert.match(r.err, new RegExp(`^review: GitHub still shows ${t.tips[0]} as the head of https://github.com/owner/repo/pull/7 after 1.5 s, but job/ale-9-thing here is at ${t.tips[1]}\\. Push the branch, or pull GitHub's head, then ask again\\.$`, 'm'));
+  assert.deepEqual(t.starts(), []);
+
+  const other = setup('clean', { git: { origin: 'https://github.com/owner/other-repo.git', lag: 1000 } });
+  const o = other.review(['7', '--round', '1', '--trigger', 'first'], { JOB_RUNNER_HEAD_WAIT_MS: '1500' });
+  assert.equal(o.code, 0, o.err);
+  assert.equal(field(other.records()[0], 'head'), other.tips[0]);
 });
 
 test('a rebase round names the merge base it sits on', () => {
