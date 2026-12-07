@@ -66,6 +66,7 @@ import {
   type ActivityReadResult,
   type SubagentActivityState,
 } from "./activity.ts";
+import { EVIDENCE_INSTRUCTION, needsEvidenceTags, withEvidenceNotice } from "./evidence.ts";
 
 /** Absolute path to `pi-extension/subagents`. https://github.com/nodejs/node/issues/37845 */
 const SUBAGENTS_DIR = dirname(fileURLToPath(import.meta.url));
@@ -608,6 +609,8 @@ interface RunningSubagent {
   interactive: boolean;
   /** pstack-pi: the current quiet stretch of the child's session log. */
   quiet?: QuietState;
+  /** pstack-pi: the call's role, else the agent file's. A review or verify child's reply gets an evidence notice. */
+  role?: string;
 }
 
 /** All currently running subagents, keyed by id. */
@@ -1367,9 +1370,11 @@ async function launchSubagent(
   const systemPromptMode = agentDefs?.systemPromptMode ?? options?.systemPromptMode;
   const identityInSystemPrompt = systemPromptMode && identity;
   const roleBlock = identity && !identityInSystemPrompt ? `\n\n${identity}` : "";
+  const role = params.role ?? agentDefs?.role;
+  const evidenceBlock = needsEvidenceTags(role) ? `\n\n${EVIDENCE_INSTRUCTION}` : "";
   const fullTask = inheritsConversationContext
-    ? params.task
-    : `${roleBlock}\n\n${modeHint}\n\n${params.task}\n\n${summaryInstruction}`;
+    ? `${params.task}${evidenceBlock}`
+    : `${roleBlock}\n\n${modeHint}${evidenceBlock}\n\n${params.task}\n\n${summaryInstruction}`;
   // ── Claude Code CLI path ──
   if (agentDefs?.cli === "claude") {
     const sentinelFile = `/tmp/pi-claude-${id}-done`;
@@ -1399,7 +1404,7 @@ async function launchSubagent(
 
     // Always pass the task as the prompt — even for resumed sessions,
     // the caller's task is the follow-up instruction.
-    cmdParts.push(shellEscape(params.task));
+    cmdParts.push(shellEscape(`${params.task}${evidenceBlock}`));
 
     const cdPrefix = effectiveCwd ? `cd ${shellEscape(effectiveCwd)} && ` : "";
     const command = `${cdPrefix}${cmdParts.join(" ")}; echo '__SUBAGENT_DONE_'$?'__'`;
@@ -1433,6 +1438,7 @@ async function launchSubagent(
       cli: "claude",
       sentinelFile,
       interactive: effectiveInteractive,
+      role,
       statusState: createStatusState({
         source: "claude",
         startTimeMs: startTime,
@@ -1543,6 +1549,7 @@ async function launchSubagent(
     sessionFile: subagentSessionFile,
     activityFile,
     interactive: effectiveInteractive,
+    role,
     statusState: createStatusState({
       source: "pi",
       startTimeMs: startTime,
@@ -1697,7 +1704,7 @@ async function watchSubagent(
         try { unlinkSync(running.sentinelFile + ".transcript"); } catch {}
       }
 
-      return { name, task, summary, exitCode: result.exitCode, elapsed, ...(sessionId ? { claudeSessionId: sessionId } : {}) };
+      return { name, task, summary: withEvidenceNotice(summary, running.role), exitCode: result.exitCode, elapsed, ...(sessionId ? { claudeSessionId: sessionId } : {}) };
     }
 
     // Pi subagent result extraction
@@ -1722,7 +1729,7 @@ async function watchSubagent(
     return {
       name,
       task,
-      summary,
+      summary: withEvidenceNotice(summary, running.role),
       sessionFile,
       exitCode: result.exitCode,
       elapsed,
