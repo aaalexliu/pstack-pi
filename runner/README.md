@@ -127,9 +127,9 @@ The lead reaches Linear only through [ticket.ts](ticket.ts), run in its worktree
 
 ```text
 ticket.ts show              the ticket, its assignee, its sub-issues, and its comments oldest first, in local time
-ticket.ts show <KEY>        the same for one of the ticket's sub-issues, so a sub-lead can read its own
+ticket.ts show <KEY>        the same for a tied ticket (below), so a sub-lead can read its own sub-issue
 ticket.ts comment <file> [KEY | ID]  post a comment on the ticket, or on the sub-issue whose checkout it runs in;
-                            with KEY, on the ticket or that sub-issue; with a comment ID (the full id, its first
+                            with KEY, on that tied ticket; with a comment ID (the full id, its first
                             8 characters, or a Linear link ending in #comment-<id>), a reply in that comment's thread
                             on the ticket or sub-issue that holds it
 ticket.ts sub-issue <title> <file>  file a sub-issue in the ticket's team and project, with the file as its
@@ -140,6 +140,7 @@ ticket.ts follow-up <title> <file> [urgent|high|medium|low] [repo label]
                             its description, and link it to the ticket as related; print its key and link. Low unless a
                             priority is named. It gets the ticket's repo label and project, or the named repo label and no
                             project. A ticket with that title already open prints its key and files none
+ticket.ts in-review         move the ticket to In Review, for a Done when that ends with your check; keeps the assignee
 ticket.ts done [KEY]        move the ticket, or one of its sub-issues, to Done and unassign it
 ticket.ts cancel <KEY> <file>  comment the reason on one of the ticket's sub-issues, then move it to Canceled and unassign it
 ticket.ts ask <file>        post the ask as a comment that opens with **Needs @<askAssignee's handle>:**, a mention
@@ -147,6 +148,8 @@ ticket.ts checkout <KEY>    make a sub-lead's checkout at <lead's checkout>-<KEY
                             a copy-on-write copy of the lead's, or a linked worktree while copies are off or
                             when the lead's checkout is itself a linked worktree
 ```
+
+A tied ticket is the ticket, one of its sub-issues, a ticket a Linear relation links to it either way (each `follow-up` is one), or a key its description names. `show` and `comment` reach only those, so a lead can note a result on a follow-up it filed or a ticket its body names, as the runner's app user and not as you, and still cannot write to the rest of the team. To reach another running lead's ticket, link the two in Linear first.
 
 It finds its ticket in `.runner/work.json`, which the launch writes, in the folder it runs in or the nearest one above. A sub-lead's checkout is the lead's path plus `-<sub-issue key>`, so each folder also tries the folders its name extends. It reads the runner's config and calls Linear through the runner's own client, so it shares the token command, the 429 wait and `ask`. A `<file>` of `-` reads standard input. It checks its arguments and file before it calls Linear, and a usage error exits 64. The fake-Linear tests in `runner.test.ts` cover each command.
 

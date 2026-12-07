@@ -205,6 +205,19 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
         children: { nodes: issues.filter((c) => c.parent === i.id).slice(0, 100).map((c) => ({ id: c.id, identifier: c.identifier, title: c.title, state: { name: c.state }, assignee: c.assignee ? { name: c.assignee } : null })) },
       } });
     }
+    if (op === 'Tied') {
+      const i = find(v.id);
+      const ref = (x: FakeIssue) => ({ id: x.id, identifier: x.identifier });
+      return data({ issue: {
+        description: i.description, children: { nodes: issues.filter((c) => c.parent === i.id).map(ref) },
+        relations: { nodes: issues.filter((to) => to.inverse?.some((r) => r.from === i.id)).map((to) => ({ relatedIssue: ref(to) })) },
+        inverseRelations: { nodes: (i.inverse ?? []).map((r) => ({ issue: ref(find(r.from)) })) },
+      } });
+    }
+    if (op === 'Named') {
+      const i = issues.find((x) => x.identifier === v.key);
+      return i ? data({ issue: { id: i.id } }) : Response.json({ errors: [{ message: 'Entity not found' }] });
+    }
     if (op === 'Label') return data({ issueLabels: { nodes: ['pstack-pi', 'Firstmate', 'Papercut'].includes(v.name) ? [{ id: `label-${v.name}`, team: { key: 'ALE' } }, { id: 'other-team', team: { key: 'OTH' } }] : [] } });
     if (op === 'AddLabel') {
       find(v.id).labels.push(v.label.slice(6));
@@ -476,18 +489,28 @@ test('ticket comment posts as the runner from the worktree or a folder in it, so
   assert.equal(t.leads().length, 1, 'a lead\'s own comment is no event');
 });
 
-test('ticket comment KEY posts on that sub-issue, or on the ticket, and refuses any other key', async () => {
-  const t = setup([issue(1), issue(2, { delegate: null })]);
+test('ticket comment KEY posts as the runner on the ticket, a sub-issue, a follow-up it filed, a linked ticket or a key its description names, and refuses any other key', async () => {
+  const other = (n: number, fields: Partial<FakeIssue> = {}) => issue(n, { delegate: null, createdAt: '2026-01-09T00:00:00Z', ...fields });
+  const t = setup([
+    issue(1, { description: 'Make it work, then note the result on https://linear.app/x/issue/ALE-71/its-title.', inverse: [{ type: 'related', from: 'id-5' }] }),
+    other(2), other(4, { inverse: [{ type: 'blocks', from: 'id-1' }] }), other(5), other(7), other(71),
+  ]);
   await t.run('--once');
   t.addIssue(issue(50, { parent: 'id-1', delegate: null, labels: [] }));
-  assert.equal(await t.ticket(t.dirOf(1), 'comment', '-', 'ALE-50'), 'Commented on ALE-50.');
-  assert.deepEqual(t.issue('ALE-50')!.comments.map((c) => [c.body, c.user?.name]), [['From standard input.\n', RUNNER]]);
+  const followUp = (await t.ticket(t.dirOf(1), 'follow-up', 'Pack test times out', '-')).split(' ')[0];
+  for (const key of ['ALE-50', followUp, 'ALE-4', 'ALE-5', 'ALE-71']) {
+    assert.equal(await t.ticket(t.dirOf(1), 'comment', '-', key), `Commented on ${key}.`);
+    assert.deepEqual(t.issue(key)!.comments.map((c) => [c.body, c.user?.name]), [['From standard input.\n', RUNNER]], key);
+  }
   const subLead = `${t.dirOf(1)}-ALE-50`;
   mkdirSync(subLead);
   assert.equal(await t.ticket(subLead, 'comment', '-', 'ALE-1'), 'Commented on ALE-1.', 'a sub-lead can still post on the ticket');
+  assert.equal(await t.ticket(subLead, 'comment', '-', 'ALE-4'), 'Commented on ALE-4.', 'and on a ticket linked to it');
   assert.deepEqual(t.issue('ALE-1')!.comments.filter((c) => !c.body.startsWith('**Runner:**')).map((c) => c.body), ['From standard input.\n']);
-  for (const key of ['ALE-2', 'ALE-404']) await assert.rejects(t.ticket(t.dirOf(1), 'comment', '-', key), new RegExp(`${key} is not ALE-1 or one of its sub-issues`));
-  assert.equal(t.issue('ALE-2')!.comments.length, 0, 'never another ticket');
+  for (const key of ['ALE-2', 'ALE-7', 'ALE-404']) {
+    await assert.rejects(t.ticket(t.dirOf(1), 'comment', '-', key), new RegExp(`${key} is not ALE-1, one of its sub-issues, a ticket linked to it, or a key its description names`));
+  }
+  assert.deepEqual([t.issue('ALE-2')!.comments.length, t.issue('ALE-7')!.comments.length], [0, 0], 'never another ticket, nor one whose key starts a key the description names');
 });
 
 test('ticket comment in a sub-lead\'s checkout, or a folder in it, posts on its sub-issue', async () => {
@@ -541,6 +564,14 @@ test('ticket done moves the ticket to Done, or closes one of its sub-issues, una
   await t.run('--once');
   assert.equal(t.leads().length, 1);
   assert.equal(t.asks().length, 0, 'no ask for a Done ticket');
+});
+
+test('ticket in-review moves the lead\'s own ticket to In Review and keeps its assignee', async () => {
+  const t = setup([issue(1, { assignee: ALEX }), issue(2)]);
+  await t.run('--once');
+  assert.equal(await t.ticket(t.dirOf(1), 'in-review'), 'Moved ALE-1 to In Review.');
+  assert.deepEqual([t.issue('ALE-1')!.state, t.issue('ALE-1')!.assignee], ['In Review', ALEX]);
+  assert.equal(t.issue('ALE-2')!.state, 'In Progress', 'never another ticket');
 });
 
 test('ticket sub-issue files one sub-issue in the ticket\'s team and project, neither delegated nor assigned, and a rerun with the same title files none', async () => {
@@ -644,8 +675,8 @@ test('ticket show prints the ticket, its sub-issues, and its comments oldest fir
   assert.match(at('2026-01-02T15:00:00Z'), /^Jan 2, \d+:00 [AP]M \S+$/);
 });
 
-test('ticket show KEY prints one of the ticket\'s sub-issues, from a sub-lead\'s worktree too, and refuses any other key', async () => {
-  const t = setup([issue(1), issue(2, { delegate: null })]);
+test('ticket show KEY prints the ticket, one of its sub-issues or a ticket tied to it, from a sub-lead\'s worktree too, and refuses any other key', async () => {
+  const t = setup([issue(1, { description: 'Make it work after ALE-3.' }), issue(2, { delegate: null }), issue(3, { delegate: null, title: 'The blocker' })]);
   await t.run('--once');
   t.addIssue(issue(50, { parent: 'id-1', state: 'In Progress', delegate: null, labels: [], title: 'Show one sub-issue', description: 'Goal: print it.\n\nDone when: a sub-lead reads it.',
     comments: [{ id: 'c50', body: 'Started.', createdAt: '2026-01-03T14:00:00Z', user: { name: ALEX } }] }));
@@ -653,7 +684,11 @@ test('ticket show KEY prints one of the ticket\'s sub-issues, from a sub-lead\'s
   mkdirSync(subLead);
   const out = await t.ticket(subLead, 'show', 'ALE-50');
   assert.match(out, /^ALE-50: Show one sub-issue \(In Progress, unassigned\)\nhttps:\/\/linear\.app\/x\/issue\/ALE-50\n\nGoal: print it\.\n\nDone when: a sub-lead reads it\.\n\nSub-issues:\n- none\n\nComments, oldest first:\n\nAlex Example, .* \(comment c50\):\nStarted\.$/);
-  for (const key of ['ALE-1', 'ALE-2', 'ALE-404']) await assert.rejects(t.ticket(subLead, 'show', key), new RegExp(`${key} is not one of ALE-1's sub-issues`));
+  assert.match(await t.ticket(subLead, 'show', 'ALE-1'), /^ALE-1: Job number 1 /);
+  assert.match(await t.ticket(t.dirOf(1), 'show', 'ALE-3'), /^ALE-3: The blocker \(Todo, unassigned\)\n/);
+  const followUp = (await t.ticket(t.dirOf(1), 'follow-up', 'Pack test times out', '-')).split(' ')[0];
+  assert.match(await t.ticket(t.dirOf(1), 'show', followUp), new RegExp(`^${followUp}: Pack test times out \\(Todo, unassigned\\)\n`));
+  for (const key of ['ALE-2', 'ALE-404']) await assert.rejects(t.ticket(subLead, 'show', key), new RegExp(`${key} is not ALE-1, one of its sub-issues, a ticket linked to it, or a key its description names`));
 });
 
 test('ticket checkout gives a sub-lead its own copy of the lead\'s repo, or a linked worktree while copies are off', async () => {
@@ -691,8 +726,8 @@ test('ticket checks its arguments and its file before it calls Linear', async ()
   const empty = path.join(t.root, 'empty.md');
   writeFileSync(empty, '\n');
   const before = t.ops.length;
-  for (const argv of [[], ['show', 'ALE-50', 'x'], ['comment'], ['done', 'ALE-50', 'x'], ['ask'], ['ask', 'a', 'b'], ['comment', 'a', 'b', 'c'], ['close'], ['sub-issue', 'Title'], ['sub-issue', ' ', '-'], ['cancel', 'ALE-50']]) {
-    await assert.rejects(t.ticket(t.dirOf(1), ...argv), /^Error: usage: ticket show \[SUB-ISSUE KEY\]\n/, argv.join(' '));
+  for (const argv of [[], ['show', 'ALE-50', 'x'], ['comment'], ['done', 'ALE-50', 'x'], ['ask'], ['ask', 'a', 'b'], ['comment', 'a', 'b', 'c'], ['close'], ['sub-issue', 'Title'], ['sub-issue', ' ', '-'], ['cancel', 'ALE-50'], ['in-review', 'ALE-50']]) {
+    await assert.rejects(t.ticket(t.dirOf(1), ...argv), /^Error: usage: ticket show \[KEY\]\n/, argv.join(' '));
   }
   await assert.rejects(t.ticket(t.dirOf(1), 'comment', empty), /empty\.md is empty/);
   await assert.rejects(t.ticket(t.dirOf(1), 'ask', empty), /empty\.md is empty/, 'an empty ask posts nothing');
@@ -707,7 +742,7 @@ test('the ticket CLI prints usage with exit 64, and an error with exit 1', () =>
   const run = (...args: string[]) => spawnSync(cli, args, { cwd: os.tmpdir(), encoding: 'utf8', env: { ...process.env, JOB_RUNNER_CONFIG: '/nonexistent' } });
   const usage = run('ask');
   assert.deepEqual([usage.status, usage.stdout], [64, '']);
-  assert.match(usage.stderr, /^usage: ticket show \[SUB-ISSUE KEY\]\n/);
+  assert.match(usage.stderr, /^usage: ticket show \[KEY\]\n/);
   const outside = run('show');
   assert.equal(outside.status, 1);
   assert.match(outside.stderr, /^ticket: no \.runner\/work\.json in /);

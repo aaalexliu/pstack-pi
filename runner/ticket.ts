@@ -6,15 +6,18 @@ import { fileURLToPath } from 'node:url';
 import { copyCheckout, copyOff } from './checkout.ts';
 import { configFile, linearClient, loadConfig, type Config, type Work } from './runner.ts';
 
-const USAGE = `usage: ticket show [SUB-ISSUE KEY]
+const USAGE = `usage: ticket show [KEY]
        ticket comment <file> [KEY | COMMENT ID]
        ticket sub-issue <title> <file>
        ticket follow-up <title> <file> [urgent|high|medium|low] [repo label]
+       ticket in-review
        ticket done [SUB-ISSUE KEY]
        ticket cancel <SUB-ISSUE KEY> <file>
        ticket ask <file>
        ticket label <repo label>
        ticket checkout <SUB-ISSUE KEY>
+A KEY for show or comment is the ticket, one of its sub-issues, a ticket linked to it
+(a follow-up it filed is one), or a key its description names.
 A <file> of - reads standard input.`;
 
 class Usage extends Error {}
@@ -53,7 +56,7 @@ const local = (at: string) => new Date(at).toLocaleString('en-US', { month: 'sho
  */
 export async function ticket(argv: string[], o: { cwd: string; config?: Config; fetchFn?: typeof fetch; stdin?: () => string }): Promise<string> {
   const [command, ...args] = argv;
-  const arity: Record<string, number[]> = { show: [0, 1], comment: [1, 2], 'sub-issue': [2], 'follow-up': [2, 3, 4], done: [0, 1], cancel: [2], ask: [1], label: [1], checkout: [1] };
+  const arity: Record<string, number[]> = { show: [0, 1], comment: [1, 2], 'sub-issue': [2], 'follow-up': [2, 3, 4], 'in-review': [0], done: [0, 1], cancel: [2], ask: [1], label: [1], checkout: [1] };
   if (!command || !arity[command]?.includes(args.length)) throw new Usage(USAGE);
   const body = (file: string) => {
     const text = file === '-' ? (o.stdin ?? (() => readFileSync(0, 'utf8')))() : readFileSync(file, 'utf8');
@@ -69,11 +72,27 @@ export async function ticket(argv: string[], o: { cwd: string; config?: Config; 
   )).issue;
   const child = async (key: string) => {
     const found = (await read()).children.nodes.find((c) => c.identifier === key);
-    if (!found) throw new Error(`${key} is not ${command === 'done' || command === 'comment' ? `${work.key} or one of its` : `one of ${work.key}'s`} sub-issues`);
+    if (!found) throw new Error(`${key} is not ${command === 'done' ? `${work.key} or one of its` : `one of ${work.key}'s`} sub-issues`);
     return found.id;
   };
+  /**
+   * A ticket next to this one that a lead may read and comment on: the ticket, a sub-issue, an issue a Linear relation
+   * ties to it either way (`follow-up` links each one it files), or a key its description names. Never any other ticket.
+   */
+  const tied = async (key: string) => {
+    if (key === work.key) return work.id;
+    type Ref = { id: string; identifier: string };
+    const { issue: i } = await linear.gql<{ issue: { description: string | null; children: { nodes: Ref[] }; relations: { nodes: { relatedIssue: Ref }[] }; inverseRelations: { nodes: { issue: Ref }[] } } }>(
+      'query Tied($id: String!) { issue(id: $id) { description children(first: 100) { nodes { id identifier } } relations(first: 100) { nodes { relatedIssue { id identifier } } } inverseRelations(first: 100) { nodes { issue { id identifier } } } } }',
+      { id: work.id },
+    );
+    const found = [...i.children.nodes, ...i.relations.nodes.map((r) => r.relatedIssue), ...i.inverseRelations.nodes.map((r) => r.issue)].find((x) => x.identifier === key);
+    if (found) return found.id;
+    if (/^[A-Z]+-\d+$/.test(key) && new RegExp(`(?<![\\w-])${key}(?!\\d)`).test(i.description ?? '')) return (await linear.gql<{ issue: { id: string } }>('query Named($key: String!) { issue(id: $key) { id } }', { key })).issue.id;
+    throw new Error(`${key} is not ${work.key}, one of its sub-issues, a ticket linked to it, or a key its description names`);
+  };
   if (command === 'show') {
-    const i = await read(args[0] === undefined ? work.id : await child(args[0]));
+    const i = await read(args[0] === undefined ? work.id : await tied(args[0]));
     const comments = [...i.comments.nodes].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     return [
       `${i.identifier}: ${i.title} (${i.state.name}, ${i.assignee ? `assigned to ${i.assignee.name}` : 'unassigned'})`, i.url, '', i.description ?? '', '',
@@ -88,7 +107,7 @@ export async function ticket(argv: string[], o: { cwd: string; config?: Config; 
     const text = body(args[0]);
     const target = args[1] ?? work.sub ?? work.key;
     let to: { id: string; key: string; thread?: string };
-    if (/^[A-Z]+-\d+$/.test(target)) to = { id: target === work.key ? work.id : await child(target), key: target };
+    if (/^[A-Z]+-\d+$/.test(target)) to = { id: await tied(target), key: target };
     else {
       const prefix = target.replace(/^.*#comment-/, '');
       type Page = { comments: { nodes: { id: string; parent: { id: string } | null; issue: { id: string; identifier: string } }[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } };
@@ -159,6 +178,11 @@ export async function ticket(argv: string[], o: { cwd: string; config?: Config; 
       if (!issueRelationCreate.success) throw new Error(`Linear filed ${filed.identifier} but did not link it to ${work.key}; run the command again`);
     }
     return `${filed.identifier} ${filed.url}`;
+  }
+  if (command === 'in-review') {
+    // For a ticket whose Done when ends with Alex's check. The assignee stays: Linear's GitHub link may have made the review his.
+    await linear.setState(work.id, 'In Review');
+    return `Moved ${work.key} to In Review.`;
   }
   if (command === 'done') {
     const key = args[0] ?? work.key;
