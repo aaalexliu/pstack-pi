@@ -1,6 +1,7 @@
 // Stands in for `pi -p` in headless subagent tests. The task file's last line picks the behavior:
 // HANG <file> starts a grandchild, writes both pids, one per line, and never exits.
 // MEET <mine> <theirs> creates <mine>, waits until <theirs> exists, then finishes. FAIL exits 3.
+// REPLY <file> finishes with that file's text as its reply.
 // A `START_AFTER <ms>` line before it holds the child that long first, as a loaded Mac's slow start does.
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -29,9 +30,10 @@ if (verb === "HANG") {
   }
   const model = (flag("--model") ?? "fixture/model").replace(/:[a-z]+$/, "");
   const capture = JSON.stringify({ args, cwd: process.cwd(), denied: process.env.PI_DENY_TOOLS, autoExit: process.env.PI_SUBAGENT_AUTO_EXIT, pid: process.pid });
+  const reply = verb === "REPLY" ? readFileSync(rest[0], "utf8") : `done ${capture}`;
   const lines = [
     { type: "session", version: 3, id: "child-session-id", cwd: process.cwd() },
-    { type: "message", id: "m1", message: { role: "assistant", provider: model.split("/")[0], model: model.split("/")[1], content: [{ type: "text", text: `done ${capture}` }] } },
+    { type: "message", id: "m1", message: { role: "assistant", provider: model.split("/")[0], model: model.split("/")[1], content: [{ type: "text", text: reply }] } },
   ];
   writeFileSync(sessionFile, lines.map((line) => JSON.stringify(line)).join("\n") + "\n");
 }

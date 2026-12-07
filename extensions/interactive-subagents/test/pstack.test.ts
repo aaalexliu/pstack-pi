@@ -8,6 +8,7 @@ import { Check } from "typebox/value";
 import interactiveSubagents, * as subagentsModule from "../pi-extension/subagents/index.ts";
 import { isMuxAvailable } from "../pi-extension/subagents/cmux.ts";
 import { spawnHeadless, waitForHeadlessExit } from "../pi-extension/subagents/headless.ts";
+import { EVIDENCE_INSTRUCTION, withEvidenceNotice } from "../pi-extension/subagents/evidence.ts";
 
 const SPAWNING_TOOLS = ["subagent", "subagent_interrupt", "subagent_resume", "subagents_list"];
 const CHILD_ENV = ["PI_SUBAGENT_NAME", "PI_DENY_TOOLS"] as const;
@@ -141,6 +142,66 @@ describe("subagent role and model", () => {
     assert.deepEqual([defaults("scout").role, defaults("scout").model], ["scout", undefined]);
     for (const name of ["worker", "visual-tester"]) assert.deepEqual([defaults(name).role, defaults(name).model], [undefined, undefined], name);
     assert.equal(defaults("claude-code").model, "sonnet");
+  });
+});
+
+describe("evidence notice on a review or verify child's reply", () => {
+  const tested = [
+    "1. The cache key drops the tenant.",
+    "Evidence: ran node --test cache.test.ts",
+    "",
+    "2. The retry loop never sleeps.",
+    "Evidence: read src/retry.ts:42",
+  ].join("\n");
+
+  it("adds nothing when every finding cites a run or a read", () => {
+    assert.equal(withEvidenceNotice(tested, "review"), tested);
+  });
+
+  it("flags findings that rest on memory", () => {
+    const reply = `${tested}\n\n3. The driver rejects this type.\nEvidence: memory`;
+    assert.equal(withEvidenceNotice(reply, "review"),
+      `${reply}\n\npstack: 1 finding rests on memory. Test it before acting on it.`);
+  });
+
+  it("flags findings with no evidence tag", () => {
+    const reply = [
+      "### [P1] Missing index",
+      "Steps:",
+      "1. run the query",
+      "2. read the plan",
+      "Evidence: ran scripts/explain.sh",
+      "",
+      "### [P2] Stale comment",
+      "The comment names the old flag.",
+      "",
+      "### [P2] Unused import",
+      "",
+      "## What's good",
+      "- Clear names",
+    ].join("\n");
+    assert.equal(withEvidenceNotice(reply, "verify"),
+      `${reply}\n\npstack: 2 findings have no evidence tag. Test them before acting on them.`);
+  });
+
+  it("counts memory and untagged findings together", () => {
+    const reply = [
+      "1. A", "Evidence: memory",
+      "2. B", "**Evidence:** memory",
+      "3. C",
+      "```", "Evidence: ran inside a code block", "```",
+    ].join("\n");
+    assert.equal(withEvidenceNotice(reply, "review"),
+      `${reply}\n\npstack: 2 findings rest on memory and 1 has no evidence tag. Test them before acting on them.`);
+  });
+
+  it("leaves other roles' replies alone", () => {
+    const reply = "1. A\nEvidence: memory\n2. B";
+    for (const role of ["scout", "judgment", undefined]) assert.equal(withEvidenceNotice(reply, role), reply);
+  });
+
+  it("adds nothing to a reply with no findings", () => {
+    assert.equal(withEvidenceNotice("No findings. The change looks right.", "review"), "No findings. The change looks right.");
   });
 });
 
@@ -364,6 +425,38 @@ describe("subagent with wait: true", () => {
     while (messages.length === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(messages[0]?.customType, "subagent_result");
     assert.match(messages[0].content, /completed[\s\S]*done /);
+  });
+
+  it("gives a review or verify child the evidence rule in its prompt, and no other child", async () => {
+    const { call } = await setup();
+    const prompt = async (params: object) => {
+      const text: string = (await call({ name: "Prompt", task: "hello", wait: true, ...params })).content[0].text;
+      const taskArg: string = JSON.parse(text.slice(text.indexOf("done ") + 5)).args.at(-1);
+      return taskArg.startsWith("@") ? readFileSync(taskArg.slice(1), "utf8") : taskArg;
+    };
+    assert.ok((await prompt({ role: "review" })).includes(EVIDENCE_INSTRUCTION));
+    assert.ok((await prompt({ role: "verify" })).includes(EVIDENCE_INSTRUCTION));
+    assert.ok((await prompt({ agent: "reviewer" })).includes(EVIDENCE_INSTRUCTION), "the reviewer agent pins role review");
+    assert.ok(!(await prompt({ role: "scout" })).includes("Evidence:"));
+    assert.ok(!(await prompt({})).includes("Evidence:"));
+  });
+
+  it("flags a review child's untested findings in the wait result and the steer message", async () => {
+    const { call, messages } = await setup();
+    const replyFile = join(root, "reply.md");
+    const reply = "1. The driver rejects this type.\nEvidence: memory\n\n2. The test is flaky.\nEvidence: ran npm test";
+    writeFileSync(replyFile, reply);
+    const notice = "pstack: 1 finding rests on memory. Test it before acting on it.";
+
+    const waited: string = (await call({ name: "Review", task: `REPLY ${replyFile}`, role: "review", wait: true })).content[0].text;
+    assert.ok(waited.endsWith(`\n${reply}\n\n${notice}`), waited);
+    const scout: string = (await call({ name: "Scout", task: `REPLY ${replyFile}`, role: "scout", wait: true })).content[0].text;
+    assert.ok(scout.endsWith(`\n${reply}`), scout);
+
+    await call({ name: "Verify", task: `REPLY ${replyFile}`, role: "verify" });
+    const deadline = Date.now() + 5000;
+    while (messages.length === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(messages[0]?.content.includes(`${reply}\n\n${notice}`), messages[0]?.content);
   });
 
   it("runs the child headless when cmux looks available but its pane will not open", async () => {
