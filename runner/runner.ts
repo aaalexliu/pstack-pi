@@ -219,6 +219,11 @@ export function linearClient(config: Config, fetchFn: typeof fetch) {
         .map((h) => ({ at: h.createdAt, what: `${key}: ${h.actor!.name} ${change(h)}`, issue: id })),
     ];
   };
+  const handle = async () => {
+    alexHandle ??= (await gql<{ users: { nodes: { displayName: string }[] } }>('query User($name: String!) { users(filter: { name: { eq: $name } }) { nodes { displayName } } }', { name: config.askAssignee })).users.nodes[0]?.displayName;
+    if (!alexHandle) throw new Error(`Linear has no user ${config.askAssignee}`);
+    return alexHandle;
+  };
   const comment = async (issueId: string, body: string, parentId?: string) => void await gql('mutation Comment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }', { input: { issueId, body, ...(parentId ? { parentId } : {}) } });
   return {
     gql,
@@ -294,11 +299,16 @@ export function linearClient(config: Config, fetchFn: typeof fetch) {
       if (!issueUpdate.success) throw new Error(`Linear did not unassign ${id}`);
     },
     comment,
-    /** Posts an ask opening with `**Needs @<Alex's handle>:**` in place of any lead-in, which Linear makes a mention in his Inbox. A failed lookup posts nothing. */
+    /** Every comment on one issue, replies too, newest first. */
+    async comments(id: string) {
+      const { issue } = await gql<{ issue: { comments: Page<Comment> } }>(`query More($id: String!, $after: String) { issue(id: $id) { ${page('comments', COMMENT, ', after: $after')} } }`, { id, after: null });
+      return back(id, 'comments', COMMENT, issue.comments, '');
+    },
+    /** Alex's Linear handle: `@<handle>` in a comment is a mention, which puts it in his Inbox. */
+    handle,
+    /** Posts an ask opening with `**Needs @<Alex's handle>:**` in place of any lead-in. A failed lookup posts nothing. */
     async ask(issueId: string, body: string) {
-      alexHandle ??= (await gql<{ users: { nodes: { displayName: string }[] } }>('query User($name: String!) { users(filter: { name: { eq: $name } }) { nodes { displayName } } }', { name: config.askAssignee })).users.nodes[0]?.displayName;
-      if (!alexHandle) throw new Error(`Linear has no user ${config.askAssignee}`);
-      await comment(issueId, `**Needs @${alexHandle}:** ${body.trim().replace(ASK_LEAD, '')}`);
+      await comment(issueId, `**Needs @${await handle()}:** ${body.trim().replace(ASK_LEAD, '')}`);
     },
     /** Puts the runner's 👀 on a comment. */
     async react(commentId: string) {

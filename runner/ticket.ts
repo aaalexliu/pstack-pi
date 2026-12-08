@@ -23,6 +23,10 @@ A <file> of - reads standard input.`;
 class Usage extends Error {}
 /** Linear's priority numbers by name: 1 is Urgent, 4 is Low. */
 const PRIORITY: Record<string, number> = { urgent: 1, high: 2, medium: 3, low: 4 };
+/** Words that leave Alex a choice. [ALE-833](https://linear.app/aaalexliu/issue/ALE-833) closed on "it is your call; say if you want a ticket" with no mention, so the choice never reached his Inbox. */
+const PARKED = /your call|up to you|say if you want|say the word|option, not built/i;
+/** The words of a comment that offer a choice: quoted or code text only talks about such words, as this ticket's do. */
+const offered = (body: string) => PARKED.exec(body.replace(/"[^"\n]*"|“[^”\n]*”|`[^`\n]*`/g, ''))?.[0];
 
 type Shown = {
   identifier: string; title: string; url: string; description: string | null; state: { name: string }; assignee: { name: string } | null;
@@ -186,8 +190,21 @@ export async function ticket(argv: string[], o: { cwd: string; config?: Config; 
   }
   if (command === 'done') {
     const key = args[0] ?? work.key;
+    const id = key === work.key ? work.id : await child(key);
+    // A choice left for Alex must reach him before the issue closes: the comment that offers it, or one after it, mentions
+    // him, or he has commented since.
+    const comments = (await linear.comments(id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const at = comments.findLastIndex((c) => c.user?.name !== config.askAssignee && offered(c.body));
+    if (at >= 0) {
+      const handle = await linear.handle();
+      // His whole handle: `@alex-other` or `@alex.liu` mentions someone else, while `@alex.` ends a sentence.
+      const mention = new RegExp(`@${handle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-]|\\.\\w)`);
+      if (!comments.slice(at).some((c) => c.user?.name === config.askAssignee || mention.test(c.body))) {
+        throw new Error(`comment ${comments[at].id.slice(0, 8)} on ${key} leaves ${config.askAssignee} a choice ("${offered(comments[at].body)}") and no comment since mentions @${handle}; ask him with ticket.ts ask, then run done again`);
+      }
+    }
     // Linear's GitHub link assigns the PR author, Alex, when a PR names an issue; a closed issue is nobody's move.
-    await linear.setState(key === work.key ? work.id : await child(key), 'Done', true);
+    await linear.setState(id, 'Done', true);
     return `Moved ${key} to Done.`;
   }
   if (command === 'cancel') {
