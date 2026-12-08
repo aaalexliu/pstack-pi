@@ -11,6 +11,9 @@ const BASE_TIP = 'b'.repeat(40);
 const MERGE_BASE = 'c'.repeat(40);
 const LEAD = '11111111-2222-3333-4444-555555555555';
 const REPRO = '7'.repeat(40);
+// Commits GitHub knows outside the PR: one already on the base, behind its tip, and one on a branch that left the base.
+const ON_BASE = '5'.repeat(40);
+const OFF_BASE = '6'.repeat(40);
 const PR = { url: 'https://github.com/owner/repo/pull/7', number: 7, headRefOid: HEAD, baseRefOid: BASE_TIP, body: 'Makes the thing.\n\nRepro: none', commits: [{ oid: REPRO }, { oid: HEAD }] };
 const SUB_ISSUES = [
   { identifier: 'ALE-10', title: 'Make the first half', url: 'https://linear.app/x/issue/ALE-10', description: 'Goal: the first half.', state: { name: 'In Progress', type: 'started' } },
@@ -64,6 +67,14 @@ else if (args[0] === 'pr') {
   console.log(JSON.stringify(lag.left > 0 ? { ...pr, headRefOid: lag.head, commits: pr.commits.slice(0, -1) } : pr));
 }
 else if (args[0] === 'api' && args[1] === 'repos/owner/repo/compare/${BASE_TIP}...${HEAD}') console.log('${MERGE_BASE}');
+else if (args[0] === 'api' && args[1].startsWith('repos/owner/repo/compare/') && args[1].endsWith('...${BASE_TIP}') && args[2] === '--jq') {
+  // GitHub's compare of a commit with the base tip: identical, ahead (the commit is behind the tip), or diverged.
+  const sha = args[1].slice('repos/owner/repo/compare/'.length, -'...${BASE_TIP}'.length);
+  const status = { '${BASE_TIP}': 'identical ${BASE_TIP}', '${ON_BASE}': 'ahead ${ON_BASE}', '${OFF_BASE}': 'diverged ${MERGE_BASE}' };
+  const hit = Object.keys(status).find((full) => full.startsWith(sha));
+  if (hit) console.log(status[hit]);
+  else { console.error('gh: Not Found (HTTP 404)'); process.exit(1); }
+}
 else { console.error('fake gh: unexpected ' + args.join(' ')); process.exit(1); }
 `, { mode: 0o755 });
   if (o.slowPs) writeFileSync(file('bin/ps'), '#!/bin/sh\nsleep 0.3\nexec /bin/ps "$@"\n', { mode: 0o755 });
@@ -231,14 +242,15 @@ test('a sub-issue PR whose sub-issues Linear cannot list fails before any review
 test('a PR body with no Repro line outside code fences, more than one, or one naming a commit outside the PR or its last commit, is refused before any reviewer starts', () => {
   for (const [body, said] of [
     ['Fixes the parser.', /^review: the PR body has no `Repro:` line\. A PR that fixes a bug says `Repro: <sha>`/],
-    ['Repro: 1234567', /^review: Repro: 1234567 is not a commit of https:\/\/github.com\/owner\/repo\/pull\/7\. A rewrite or rebase/],
+    ['Repro: 1234567', /^review: Repro: 1234567 is neither a commit of https:\/\/github.com\/owner\/repo\/pull\/7 nor on its base b{40}\. A rewrite or rebase/],
+    [`Repro: ${OFF_BASE}`, /^review: Repro: 6{40} is neither a commit of \S+ nor on its base b{40}\./],
     [`Repro: ${HEAD.slice(0, 7)}`, /^review: Repro: aaaaaaa is the last commit of https:\/\/github.com\/owner\/repo\/pull\/7, so no fix follows it\./],
     [`\`\`\`\nRepro: none    any other PR\n\`\`\`\n\nRepro: ${HEAD}`, /^review: Repro: a{40} is the last commit of /],
     ['```\nRepro: none\n```\n\nFixes the parser.', /^review: the PR body has no `Repro:` line\./],
     ['~~~\nRepro: none\n~~~', /^review: the PR body has no `Repro:` line\./],
     ['   ````md\nRepro: none\n```\nstill fenced\n  ````\r\n', /^review: the PR body has no `Repro:` line\./],
     [`~~~\nRepro: none\n~~~\nRepro: ${HEAD}`, /^review: Repro: a{40} is the last commit of /],
-    ['~~~~\nRepro: none\n~~~~\nRepro: 1234567', /^review: Repro: 1234567 is not a commit of /],
+    ['~~~~\nRepro: none\n~~~~\nRepro: 1234567', /^review: Repro: 1234567 is neither a commit of /],
     [`Repro: none\nRepro: ${REPRO}`, new RegExp(`^review: the PR body has more than one \`Repro:\` line \\(none, ${REPRO}\\)`)],
   ] as const) {
     const t = setup('clean', { body });
@@ -255,6 +267,15 @@ test('a PR body naming an earlier commit of the PR as its Repro, short or full, 
     const r = t.review(['7', '--round', '1', '--trigger', 'first']);
     assert.equal(r.code, 0, r.err);
     assert.match(t.pi().at(-1)!, new RegExp(`Base commit: b{40}\\. Repro commit: ${REPRO}\\. Goal:`), body);
+  }
+});
+
+test('a PR that fixes a failure already on its base names the base tip or an earlier base commit as its Repro, and the reviewer gets that full sha', () => {
+  for (const [body, sha] of [[`Repro: ${BASE_TIP.slice(0, 7)}`, BASE_TIP], [`Fixes the test main broke.\n\nRepro: ${ON_BASE}`, ON_BASE]]) {
+    const t = setup('clean', { body });
+    const r = t.review(['7', '--round', '1', '--trigger', 'first']);
+    assert.equal(r.code, 0, r.err);
+    assert.match(t.pi().at(-1)!, new RegExp(`Base commit: b{40}\\. Repro commit: ${sha}, on the base, so the failure predates this PR\\. Goal:`), body);
   }
 });
 
