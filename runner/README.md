@@ -141,7 +141,9 @@ ticket.ts follow-up <title> <file> [urgent|high|medium|low] [repo label]
                             priority is named. It gets the ticket's repo label and project, or the named repo label and no
                             project. A ticket with that title already open prints its key and files none
 ticket.ts in-review         move the ticket to In Review, for a Done when that ends with your check; keeps the assignee
-ticket.ts done [KEY]        move the ticket, or one of its sub-issues, to Done and unassign it
+ticket.ts done [KEY]        move the ticket, or one of its sub-issues, to Done and unassign it. It refuses, naming the
+                            comment, while a comment leaves you a choice ("your call", "say if you want", "option, not
+                            built") and no comment from it on mentions you or is yours
 ticket.ts cancel <KEY> <file>  comment the reason on one of the ticket's sub-issues, then move it to Canceled and unassign it
 ticket.ts ask <file>        post the ask as a comment that opens with **Needs @<askAssignee's handle>:**, a mention
 ticket.ts checkout <KEY>    make a sub-lead's checkout at <lead's checkout>-<KEY> on branch <lead's branch>-<key>:
