@@ -67,16 +67,24 @@ test('a run that finds the slot busy exits 75 at once, naming the holder and how
   await stop(holder);
 });
 
-test('a run with --wait SECONDS waits at most that long for a busy slot, then exits 75 (ALE-803)', { skip }, async () => {
+test('a run with --wait SECONDS waits that long for a busy slot, even when it starts late in a second, then exits 75 (ALE-803, ALE-853)', { skip }, async () => {
   const t = setup();
   const holder = t.step('ALE-1', 'exec sleep 120');
   await until(() => t.lines().includes('ALE-1 start'));
-  const started = Date.now();
-  const second = await t.step('ALE-2', 'true', '--wait', '2').done;
-  const waited = Date.now() - started;
-  assert.ok(waited >= 2000 && waited < 5000, `waited ${waited} ms for a 2 s limit`);
-  assert.equal(second.code, 75);
-  assert.match(second.stderr, /ALE-2 did not start.* held by ALE-1 since /);
+  // A run started just before a second ticked over once gave up after 1.1 s on a 2 s wait (ALE-853),
+  // so start waiters across the end of one second.
+  await until(() => Date.now() % 1000 < 500, 2000);
+  const waiters = [];
+  for (const at of [900, 915, 930, 945, 960, 975, 990]) {
+    while (Date.now() % 1000 < at) await new Promise((resolve) => setTimeout(resolve, 1));
+    const started = Date.now();
+    waiters.push(t.step(`ALE-${at}`, 'true', '--wait', '2').done.then((r) => ({ ...r, at: started % 1000, waited: Date.now() - started })));
+  }
+  for (const w of await Promise.all(waiters)) {
+    assert.ok(w.waited >= 2000 && w.waited < 5000, `a run started ${w.at} ms into a second waited ${w.waited} ms for a 2 s limit`);
+    assert.equal(w.code, 75);
+    assert.match(w.stderr, /did not start.* held by ALE-1 since /);
+  }
   assert.deepEqual(t.lines(), ['ALE-1 start']);
   await stop(holder);
 });
