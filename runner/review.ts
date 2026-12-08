@@ -9,8 +9,8 @@
 // ended with no record. A higher round on the same head starts its own reviewer.
 // Then it finds that session's record on the PR, checks the record names the same head, session, round and
 // asker, and prints it. Exit 0 on `verdict: clean`, 2 on `must-fix`, 1 when the record is missing or wrong, 64 on bad use.
-// Before any reviewer starts, the PR body must say, once and outside code fences, `Repro: <sha>`, naming a commit of the PR before its last, or
-// `Repro: none`; it exits 1 otherwise, so a bug fix's missing red commit costs no round.
+// Before any reviewer starts, the PR body must say, once and outside code fences, `Repro: <sha>`, naming a commit of the PR before its last
+// or, for a failure already on the base, the base tip or an ancestor of it; or `Repro: none`; it exits 1 otherwise, so a bug fix's missing red commit costs no round.
 // The ticket's key, title, description and review model come from the .runner/work.json the runner writes, found as
 // `ticket.ts` finds it, so it works in a sub-lead's worktree too. When a `Fixes` line in the PR body names a sub-issue
 // of the ticket, that sub-issue is the reviewer's goal, and the ticket and its other sub-issues are context only.
@@ -112,11 +112,19 @@ function unfenced(body: string) {
 const declared = new Set([...unfenced(head.body).matchAll(/^Repro: +`?(none|[0-9a-f]{7,40})\b/gim)].map((m) => m[1].toLowerCase()));
 if (declared.size > 1) fail(`the PR body has more than one \`Repro:\` line (${[...declared].join(', ')}); keep the one that names this PR's repro commit, or \`Repro: none\`.`);
 const reproLine = [...declared][0]
-  ?? fail('the PR body has no `Repro:` line. A PR that fixes a bug says `Repro: <sha>`, the commit with that bug\'s failing repro, before the fix; any other PR says `Repro: none`. A fix for a review finding needs no repro commit of its own.');
+  ?? fail('the PR body has no `Repro:` line. A PR that fixes a bug says `Repro: <sha>`, the commit with that bug\'s failing repro, before the fix, or a base commit where it already fails; any other PR says `Repro: none`. A fix for a review finding needs no repro commit of its own.');
+/** The full sha of `sha` when it is the base tip or an ancestor of it: a failure already on the base needs no repro commit. */
+function onBase(sha: string) {
+  const r = spawnSync('gh', ['api', `repos/${repo}/compare/${sha}...${head.baseRefOid}`, '--jq', '.status + " " + .merge_base_commit.sha'], { encoding: 'utf8' });
+  const [status, full] = r.status === 0 ? r.stdout.trim().split(' ') : [];
+  return status === 'identical' || status === 'ahead' ? full : undefined;
+}
 const reproAt = head.commits.findIndex((c) => c.oid.startsWith(reproLine));
-if (reproLine !== 'none' && reproAt < 0) fail(`Repro: ${reproLine} is not a commit of ${head.url}. A rewrite or rebase gives the repro commit a new sha; name it as it is now.`);
+const baseRepro = reproLine !== 'none' && reproAt < 0 ? onBase(reproLine) : undefined;
+if (reproLine !== 'none' && reproAt < 0 && !baseRepro) fail(`Repro: ${reproLine} is neither a commit of ${head.url} nor on its base ${head.baseRefOid}. A rewrite or rebase gives the repro commit a new sha; name it as it is now.`);
 if (reproLine !== 'none' && reproAt === head.commits.length - 1) fail(`Repro: ${reproLine} is the last commit of ${head.url}, so no fix follows it. Commit the failing repro first, then the fix.`);
-const repro = reproLine === 'none' ? 'Repro: none.' : `Repro commit: ${head.commits[reproAt].oid}.`;
+const repro = reproLine === 'none' ? 'Repro: none.'
+  : baseRepro ? `Repro commit: ${baseRepro}, on the base, so the failure predates this PR.` : `Repro commit: ${head.commits[reproAt].oid}.`;
 const fullTrigger = trigger === 'rebase'
   ? `rebase onto ${run('gh', ['api', `repos/${repo}/compare/${head.baseRefOid}...${head.headRefOid}`, '--jq', '.merge_base_commit.sha']).trim()}`
   : trigger;

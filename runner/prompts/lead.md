@@ -39,7 +39,7 @@ Run each as one command; it holds until the command and anything it left running
 - Write each PR title and body as `<prompts>/../../skills/poteto-mode/playbooks/opening-a-pr.md` says; read it.
 - Each PR body says `Fixes <sub-issue key>` and `Part of KEY`; the last PR also says `Fixes KEY`. When a PR merges, run `ticket.ts done <sub-issue key>`.
 - Branch each PR from the latest base. Push with `git push --force-with-lease`.
-- In a PR that fixes a bug, commit its failing repro before the fix, then name its commit in the body as `Repro: <sha>`; other PRs say `Repro: none`. A review-finding fix may land with its test.
+- In a bug-fix PR, commit its failing repro before the fix and write `Repro: <its sha>` in the body, or `Repro: <base sha>` if the base fails; else `Repro: none`. A review-finding fix may land with its test.
 - Wait for a long command in one `bash` call with a timeout of at most 50 minutes. Start a job a timeout must not kill with `nohup <command> > <log> 2>&1 & echo $!` and wait with `while kill -0 <pid>; do sleep 5; done`, again after a timeout. Never wait with a blind `sleep`.
 
 ## The merge gate, for every PR
