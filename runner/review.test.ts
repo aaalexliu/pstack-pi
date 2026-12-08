@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -30,24 +30,36 @@ const SUB_ISSUES = [
  * `slowPs` makes each `ps` take 0.3 s, as on a loaded Mac.
  * `git` makes the lead's worktree a git checkout with `origin` at that url, on the PR's branch, whose two commits are the PR's
  * (`tips`, oldest first); GitHub shows the older one as the PR head for the first `lag` reads of the PR, as after a push.
+ * The newer commit adds `git.files`. `files` are written under the temp folder. In the body and in both kinds of file,
+ * `{dir}` stands for the temp folder, so `{dir}/job-ale-9-thing` is the lead's checkout.
  */
-function setup(stub = 'clean', o: { body?: string; linear?: 'down'; reviews?: string[]; slowPs?: boolean; git?: { origin: string; lag: number } } = {}) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'review-'));
+function setup(stub = 'clean', o: { body?: string; linear?: 'down'; reviews?: string[]; slowPs?: boolean; files?: Record<string, string>; git?: { origin: string; lag: number; files?: Record<string, string> } } = {}) {
+  const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'review-')));
   const file = (name: string) => path.join(dir, name);
+  const fill = (text: string) => text.replaceAll('{dir}', dir);
   for (const folder of ['bin', 'job-ale-9-thing/.runner', 'job-ale-9-thing-ALE-10/src']) mkdirSync(file(folder), { recursive: true });
-  let pr = { ...PR, body: o.body ?? PR.body, headRefName: 'job/ale-9-thing' };
+  for (const [name, text] of Object.entries(o.files ?? {})) mkdirSync(path.dirname(file(name)), { recursive: true }), writeFileSync(file(name), fill(text));
+  let pr = { ...PR, body: fill(o.body ?? PR.body), headRefName: 'job/ale-9-thing' };
   let tips: string[] = [];
   if (o.git) {
     const git = (...args: string[]) => spawnSync('git', ['-C', file('job-ale-9-thing'), '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' }).stdout.trim();
     git('init', '-q', '-b', pr.headRefName);
     git('remote', 'add', 'origin', o.git.origin);
-    tips = ['before the push', 'the push'].map((message) => (git('commit', '-q', '--allow-empty', '-m', message), git('rev-parse', 'HEAD')));
+    tips = ['before the push', 'the push'].map((message, i) => {
+      for (const [name, text] of i ? Object.entries(o.git!.files ?? {}) : []) {
+        mkdirSync(path.dirname(file(`job-ale-9-thing/${name}`)), { recursive: true });
+        writeFileSync(file(`job-ale-9-thing/${name}`), fill(text));
+        git('add', name);
+      }
+      git('commit', '-q', '--allow-empty', '-m', message);
+      return git('rev-parse', 'HEAD');
+    });
     pr = { ...pr, headRefOid: tips[1], commits: tips.map((oid) => ({ oid })) };
   }
   writeFileSync(file('pr.json'), JSON.stringify(pr));
   writeFileSync(file('lag.json'), JSON.stringify({ left: o.git?.lag ?? 0, head: tips[0] }));
   writeFileSync(file('reviews.json'), JSON.stringify((o.reviews ?? []).map((body) => ({ body }))));
-  writeFileSync(file('job-ale-9-thing/.runner/work.json'), JSON.stringify({ id: 'ale-9-id', key: 'ALE-9', title: 'Make the thing', url: 'https://linear.app/x/issue/ALE-9', description: 'The ticket body.', models: { lead: 'lead/model', review: 'review/model' } }));
+  writeFileSync(file('job-ale-9-thing/.runner/work.json'), JSON.stringify({ id: 'ale-9-id', key: 'ALE-9', title: 'Make the thing', url: 'https://linear.app/x/issue/ALE-9', description: 'The ticket body.', dir: file('job-ale-9-thing'), models: { lead: 'lead/model', review: 'review/model' } }));
   writeFileSync(file('config.json'), JSON.stringify({ linearTokenCommand: 'echo token', team: 'ALE', runnerUser: 'runner', askAssignee: 'Alex', repos: {}, models: { lead: 'lead/model', review: 'review/model' }, worktreeRoot: dir }));
   writeFileSync(file('linear.mjs'), `import fs from 'node:fs';
 globalThis.fetch = async (url, init) => {
@@ -116,7 +128,7 @@ console.log(record.split('\\n').slice(0, 4).join('\\n'));
   const which = () => readFileSync(file('which.log'), 'utf8');
   const records = () => (JSON.parse(readFileSync(file('reviews.json'), 'utf8')) as { body: string }[]).map((r) => r.body);
   const linearReads = () => { try { return readFileSync(file('linear.log'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)); } catch { return []; } };
-  return { review, shell, starts, go, pi, records, linearReads, which, tips };
+  return { review, shell, starts, go, pi, records, linearReads, which, tips, fill };
 }
 
 const field = (body: string, name: string) => body.match(new RegExp(`^${name}: (.*)$`, 'm'))?.[1];
@@ -277,6 +289,35 @@ test('a PR that fixes a failure already on its base names the base tip or an ear
     assert.equal(r.code, 0, r.err);
     assert.match(t.pi().at(-1)!, new RegExp(`Base commit: b{40}\\. Repro commit: ${sha}, on the base, so the failure predates this PR\\. Goal:`), body);
   }
+});
+
+test("a proof that names the lead's checkout, in the PR body, a file committed at the head or a script the body names, is refused before any reviewer starts; one that does not gets its round", () => {
+  // A probe that imports the lead's copy of the code it proves, as on ALE-843: at the reviewer's head it runs the lead's files.
+  const probe = "import { findWork } from '{dir}/job-ale-9-thing/runner/ticket.ts';\nconsole.log(findWork(process.cwd()).key);\n";
+  const git = { origin: 'https://github.com/owner/repo', lag: 0 };
+  for (const [o, where, extra = {}, cwd = 'job-ale-9-thing'] of [
+    [{ body: 'Repro: none\n\n```\n$ node {dir}/probe.mjs\nALE-9\n```', files: { 'probe.mjs': probe } }, '{dir}/probe.mjs, which the body names'],
+    [{ body: 'Repro: none\n\n`node tests/probe.ts` prints `ALE-9`.', git: { ...git, files: { 'tests/probe.ts': probe } } }, 'tests/probe.ts at the head'],
+    [{ body: 'Repro: none', git: { ...git, files: { 'tests/probe.ts': probe, 'src/x.ts': '' } } }, 'tests/probe.ts at the head', {}, 'job-ale-9-thing/src'],
+    [{ body: 'Repro: none\n\n`node ../probe.mjs` prints `ALE-9`.', files: { 'probe.mjs': probe } }, '../probe.mjs, which the body names'],
+    [{ body: 'Repro: none\n\n`node probe.mjs` prints `ALE-9`.', files: { 'job-ale-9-thing/probe.mjs': probe } }, 'probe.mjs, which the body names'],
+    [{ body: 'Repro: none\n\n`node "$PWD/probe.mjs"` prints `ALE-9`.', files: { 'job-ale-9-thing/probe.mjs': probe } }, './probe.mjs, which the body names'],
+    [{ body: 'Repro: none\n\n`cd {dir}/scratch && node probe.mjs` prints `ALE-9`.', files: { 'scratch/probe.mjs': probe } }, '{dir}/scratch/probe.mjs, which the body names'],
+    [{ body: 'Repro: none\n\n```\n$ cd {dir}/job-ale-9-thing && node --test\n```' }, 'the PR body'],
+    [{ body: 'Repro: none\n\n`node ~/job-ale-9-thing/runner/ticket.ts show`' }, 'the PR body', { HOME: '{dir}' }],
+    [{ body: 'Repro: none\n\n`node {dir}/job-ale-9-thing-ALE-10/src/probe.ts`' }, 'the PR body', {}, 'job-ale-9-thing-ALE-10/src'],
+  ] as const) {
+    const t = setup('clean', o);
+    const r = t.review(['7', '--round', '1', '--trigger', 'first'], Object.fromEntries(Object.entries(extra).map(([k, v]) => [k, t.fill(v)])), cwd);
+    assert.equal(r.code, 1, r.err);
+    assert.ok(r.err.startsWith(t.fill(`review: the proof names {dir}/job-ale-9-thing, your checkout, in ${where}. The reviewer reruns each pasted command unchanged at the head in its own \`git worktree add --detach <dir> <head>\``)), r.err);
+    assert.deepEqual(t.starts(), [], where);
+  }
+
+  const clean = setup('clean', { body: 'Repro: none\n\nThe probe reads `.runner/work.json`, which names the checkout, as the runner wrote it.\n\n```\n$ node {dir}/probe.mjs\nALE-9\n$ node ../probe.mjs\nALE-9\n$ node probe.mjs\nALE-9\n$ cd {dir}/scratch && node probe.mjs\nALE-9\n$ node tests/probe.ts\n```', files: { 'probe.mjs': 'console.log("ALE-9");\n', 'job-ale-9-thing/probe.mjs': 'console.log("ALE-9");\n', 'scratch/probe.mjs': 'console.log("ALE-9");\n' }, git: { ...git, files: { 'tests/probe.ts': "import { findWork } from '../runner/ticket.ts';\n" } } });
+  const r = clean.review(['7', '--round', '1', '--trigger', 'first']);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(clean.starts().length, 1);
 });
 
 test("a sub-lead's worktree, the lead's path plus -<sub-issue key>, finds the lead's ticket; an unrelated folder does not", () => {

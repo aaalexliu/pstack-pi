@@ -10,7 +10,8 @@
 // Then it finds that session's record on the PR, checks the record names the same head, session, round and
 // asker, and prints it. Exit 0 on `verdict: clean`, 2 on `must-fix`, 1 when the record is missing or wrong, 64 on bad use.
 // Before any reviewer starts, the PR body must say, once and outside code fences, `Repro: <sha>`, naming a commit of the PR before its last
-// or, for a failure already on the base, the base tip or an ancestor of it; or `Repro: none`; it exits 1 otherwise, so a bug fix's missing red commit costs no round.
+// or, for a failure already on the base, the base tip or an ancestor of it; or `Repro: none`; it exits 1 otherwise, so a bug fix's missing red commit costs no round. It also exits 1 when the body, a file
+// committed at the head, or a local file a word of the body names holds the lead's checkout path, since the reviewer reruns the proof elsewhere.
 // The ticket's key, title, description and review model come from the .runner/work.json the runner writes, found as
 // `ticket.ts` finds it, so it works in a sub-lead's worktree too. When a `Fixes` line in the PR body names a sub-issue
 // of the ticket, that sub-issue is the reviewer's goal, and the ticket and its other sub-issues are context only.
@@ -18,7 +19,7 @@
 // runs as written. JOB_RUNNER_PI replaces the pi binary, and JOB_RUNNER_HEAD_WAIT_MS the minute, for tests.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -125,6 +126,38 @@ if (reproLine !== 'none' && reproAt < 0 && !baseRepro) fail(`Repro: ${reproLine}
 if (reproLine !== 'none' && reproAt === head.commits.length - 1) fail(`Repro: ${reproLine} is the last commit of ${head.url}, so no fix follows it. Commit the failing repro first, then the fix.`);
 const repro = reproLine === 'none' ? 'Repro: none.'
   : baseRepro ? `Repro commit: ${baseRepro}, on the base, so the failure predates this PR.` : `Repro commit: ${head.commits[reproAt].oid}.`;
+
+// The reviewer reruns the proof unchanged at the head in a detached worktree of its own, where a path into the lead's
+// checkout reads the lead's files, not the head's (ALE-849). The lead's path is a prefix of each sub-lead's, so one
+// search finds both, in the body, in the files committed at the head, and in local files the body names, such as a /tmp script.
+const home = os.homedir();
+const inHome = work.dir.startsWith(`${home}/`) ? work.dir.slice(home.length) : undefined;
+const forms = [work.dir, ...(inHome ? [`~${inHome}`, `$HOME${inHome}`, `\${HOME}${inHome}`] : [])];
+const names = (text: string) => forms.some((form) => text.includes(form));
+const found: string[] = names(head.body) ? ['the PR body'] : [];
+const root = git('rev-parse', '--show-toplevel') || process.cwd();
+const read = new Set<string>();
+const grep = spawnSync('git', ['grep', '-l', '-F', ...forms.flatMap((form) => ['-e', form]), head.headRefOid, '--'], { cwd: root, encoding: 'utf8' });
+for (const line of grep.status === 0 ? grep.stdout.trim().split('\n') : []) {
+  read.add(path.join(root, line.slice(head.headRefOid.length + 1)));
+  found.push(`${line.slice(head.headRefOid.length + 1)} at the head`);
+}
+// Each word of the body that is a file: an absolute, ~/ or relative path. A relative one is read from the root of the
+// caller's checkout, where the lead runs its proof, and from each folder the body names, as after `cd /tmp/x`. The
+// runner's own files in `.runner` name the checkout, and a body may mention them without running them.
+const words = [...new Set(head.body.replace(/\$\{?HOME\}?\//g, '~/').replace(/(?:\$\{?PWD\}?|\$\(pwd\))\//g, './')
+  .split(/[\s`'"()<>|;&=,[\]{}*]+/).map((word) => word.replace(/[.:]+$/, '').replace(/^~(?=\/)/, home)).filter(Boolean))];
+const stat = (file: string) => { try { return statSync(file); } catch { return undefined; } };
+const folders = [root, ...words.map((word) => path.resolve(root, word)).filter((folder) => stat(folder)?.isDirectory())];
+for (const word of words.filter((word) => !names(word))) {
+  for (const file of new Set(folders.map((folder) => path.resolve(folder, word)))) {
+    const it = stat(file);
+    if (!it?.isFile() || it.size > 1 << 20 || read.has(file) || file.startsWith(path.join(work.dir, '.runner/'))) continue;
+    read.add(file);
+    if (names(readFileSync(file, 'utf8'))) found.push(`${file === path.resolve(root, word) ? word : file}, which the body names`);
+  }
+}
+if (found.length) fail(`the proof names ${work.dir}, your checkout, in ${found.join('; ')}. The reviewer reruns each pasted command unchanged at the head in its own \`git worktree add --detach <dir> <head>\`, where that path holds your files, not the head's. Use paths relative to the repo root, put any script the proof runs in the PR or inline in its body, rerun the proof from such a worktree, and paste what it printed there.`);
 const fullTrigger = trigger === 'rebase'
   ? `rebase onto ${run('gh', ['api', `repos/${repo}/compare/${head.baseRefOid}...${head.headRefOid}`, '--jq', '.merge_base_commit.sha']).trim()}`
   : trigger;
