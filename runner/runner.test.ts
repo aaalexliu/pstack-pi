@@ -25,7 +25,6 @@ type FakeIssue = {
 const RUNNER = 'runner test';
 const TYPES: Record<string, string> = { Todo: 'unstarted', 'In Progress': 'started', 'In Review': 'started', Done: 'completed', Canceled: 'canceled', Backlog: 'backlog' };
 const ALEX = 'Alex Example';
-/** Alex's Linear profile link. Linear turns it into a mention in a comment. */
 /** Alex's Linear handle. `@alex` in a comment body is a mention. */
 const HANDLE = 'alex';
 /** Linear's filter for an ask: the runner's comment that opens with either lead-in. */
@@ -564,6 +563,32 @@ test('ticket done moves the ticket to Done, or closes one of its sub-issues, una
   await t.run('--once');
   assert.equal(t.leads().length, 1);
   assert.equal(t.asks().length, 0, 'no ask for a Done ticket');
+});
+
+test('ticket done refuses, naming the comment, while a comment leaves Alex a choice that no comment since mentions him in, and closes once one does or he replies', async () => {
+  const parked = { id: '93c1f5e6-d04a-4a7e-9706-512cd4ef4d19', body: '**Done.**\n\n- **An option, not built:** it changes the server, so it is your call; say if you want a ticket.', createdAt: '2026-01-03T00:00:00Z', user: { name: RUNNER } };
+  const job = issue(1, { comments: [parked] });
+  const t = setup([job]);
+  await t.run('--once');
+  await assert.rejects(t.ticket(t.dirOf(1), 'done'), /^Error: comment 93c1f5e6 on ALE-1 leaves Alex Example a choice \("option, not built"\) and no comment since mentions @alex; ask him with ticket\.ts ask, then run done again$/);
+  for (let n = 0; n < 60; n++) job.comments.push({ id: `p${n}`, body: `Progress ${n}.`, createdAt: later(), user: { name: RUNNER } });
+  writeFileSync(path.join(t.root, 'other.md'), 'Ask @alex-other or @alex.liu instead.\n');
+  await t.ticket(t.dirOf(1), 'comment', path.join(t.root, 'other.md'));
+  await assert.rejects(t.ticket(t.dirOf(1), 'done'), /comment 93c1f5e6 on ALE-1/, 'later comments with no mention of him, past the first page of comments, do not reach him');
+  assert.equal(job.state, 'In Progress');
+  writeFileSync(path.join(t.root, 'ask.md'), 'Build the in-place handoff? I recommend yes.\n');
+  await t.ticket(t.dirOf(1), 'ask', path.join(t.root, 'ask.md'));
+  assert.equal(await t.ticket(t.dirOf(1), 'done'), 'Moved ALE-1 to Done.');
+
+  const sub = issue(50, { parent: 'id-1', delegate: null, labels: [], comments: [{ ...parked, id: 'aaaabbbb-sub' }] });
+  t.addIssue(sub);
+  await assert.rejects(t.ticket(t.dirOf(1), 'done', 'ALE-50'), /comment aaaabbbb on ALE-50/, 'a sub-issue too');
+  sub.comments.push({ id: 'h1', body: 'No ticket, thanks.', createdAt: later(), user: { name: ALEX } });
+  assert.equal(await t.ticket(t.dirOf(1), 'done', 'ALE-50'), 'Moved ALE-50 to Done.', 'his reply shows it reached him');
+
+  const alexsOwn = issue(51, { parent: 'id-1', delegate: null, labels: [], comments: [{ id: 'h2', body: 'Your call.', createdAt: later(), user: { name: ALEX } }] });
+  t.addIssue(alexsOwn);
+  assert.equal(await t.ticket(t.dirOf(1), 'done', 'ALE-51'), 'Moved ALE-51 to Done.', 'his own words leave no choice for him');
 });
 
 test('ticket in-review moves the lead\'s own ticket to In Review and keeps its assignee', async () => {
