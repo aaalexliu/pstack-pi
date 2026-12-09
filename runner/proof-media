@@ -1,0 +1,42 @@
+#!/bin/sh
+# proof-media KEY FILE...
+# Puts proof images and videos where a reviewer and a PR reader can open them: in the checkout's GitHub repo, as one
+# commit holding only the files, pushed to refs/proof/<key>/<commit>. For each file it prints a Markdown line for the
+# PR body and a command that fetches the file and prints its HTTP status and type, which a reviewer reruns anywhere.
+# Linear uploads give curl 401 and a lead's /tmp exists only on its Mac (ALE-864).
+# The commit is built in a temporary index, so the working tree, index and HEAD stay as they were. No clone fetches a
+# refs/proof ref, so the media never reach a checkout, and each push gets a ref of its own, so no push overwrites
+# another and every link stays pinned to its commit. The fetch sends `gh auth token`, which a private repo needs.
+set -eu
+usage() {
+  echo 'usage: proof-media KEY FILE...' >&2
+  exit 64
+}
+[ $# -ge 2 ] || usage
+key=$1
+shift
+case $key in '' | *[!A-Za-z0-9-]*) usage ;; esac
+origin=$(git config --get remote.origin.url) || { echo 'proof-media: this checkout has no origin' >&2; exit 65; }
+repo=$(printf '%s\n' "$origin" | sed -nE 's#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+)$#\2#p' | sed 's/\.git$//')
+[ -n "$repo" ] || { echo "proof-media: origin $origin is not a GitHub repo" >&2; exit 65; }
+top=$(git rev-parse --show-toplevel)
+GIT_INDEX_FILE=$(mktemp -d)/index
+export GIT_INDEX_FILE
+trap 'rm -rf "${GIT_INDEX_FILE%/index}"' EXIT
+for file; do
+  name=$(basename "$file")
+  case $name in *[!A-Za-z0-9._+-]*) echo "proof-media: rename $file to letters, digits and ._+- only, so its URL needs no escaping" >&2; exit 65 ;; esac
+  [ -f "$file" ] || { echo "proof-media: $file is not a file" >&2; exit 66; }
+  [ -z "$(git -C "$top" ls-files -- "$name")" ] || { echo "proof-media: two files are named $name" >&2; exit 65; }
+  git -C "$top" update-index --add --cacheinfo "100644,$(git hash-object -w -- "$file"),$name"
+done
+commit=$(git commit-tree "$(git -C "$top" write-tree)" -m "Proof media for $key")
+git push -q origin "$commit:refs/proof/$key/$commit"
+for file; do
+  name=$(basename "$file")
+  case $name in
+    *.png | *.jpg | *.jpeg | *.gif | *.webp) echo "![$name](https://github.com/$repo/blob/$commit/$name?raw=true)" ;;
+    *) echo "[$name](https://github.com/$repo/blob/$commit/$name?raw=true)" ;;
+  esac
+  printf '%s\n' "f=\$(mktemp) && curl -sS -H \"Authorization: token \$(gh auth token)\" -o \"\$f\" -w '%{http_code}\\n' https://raw.githubusercontent.com/$repo/$commit/$name && file \"\$f\""
+done
