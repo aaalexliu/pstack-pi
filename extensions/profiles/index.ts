@@ -187,10 +187,25 @@ export default function profiles(pi: ExtensionAPI): void {
     await showStatus(ctx);
   });
 
+  /**
+   * Ctrl+P and /model can hand Pi a model object it built at startup, before this profile set a base URL, so the
+   * profile's login would go to the default endpoint. Registering again makes Pi swap in the registry's copy.
+   * model_select repairs a switch at once, before /compact can use it; turn_start catches /model naming the
+   * current model, which fires no model_select, before Pi reads the model for the request.
+   */
+  const repairModel = (model: ExtensionContext['model']) => {
+    const baseUrl = model && installed?.profile.baseUrls[model.provider];
+    if (model && baseUrl !== undefined && overridden.has(model.provider) && model.baseUrl !== baseUrl) pi.registerProvider(model.provider, { baseUrl });
+  };
+
   pi.on('turn_start', async (_event, ctx) => {
     if (installed) await syncBaseUrls();
+    repairModel(ctx.model);
     await showStatus(ctx);
   });
-  pi.on('model_select', (event, ctx) => showStatus(ctx, event.model.provider));
+  pi.on('model_select', async (event, ctx) => {
+    repairModel(event.model);
+    await showStatus(ctx, event.model.provider);
+  });
   pi.on('session_shutdown', () => uninstall());
 }

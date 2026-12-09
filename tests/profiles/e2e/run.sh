@@ -25,7 +25,7 @@ printf '{"providers":{"anthropic":{"baseUrl":"http://127.0.0.1:%s"}}}\n' "$port"
 # "hub" covers all of work/ and sends anthropic to a second stand-in; deeper profiles keep the first.
 printf '{"profiles":{"hub":{"dirs":["%s"],"providers":["anthropic"],"baseUrls":{"anthropic":"http://127.0.0.1:%s"}},"client-a":{"dirs":["%s"],"providers":["anthropic"]},"nologin":{"dirs":["%s"],"providers":["anthropic"]},"hubless":{"dirs":["%s"],"providers":["anthropic"],"baseUrls":{"anthropic":"http://127.0.0.1:%s"}}}}\n' \
   "$root/work" "$((port + 1))" "$root/work/client-a" "$root/work/nologin" "$root/work/hubless" "$((port + 1))" > "$agent/pstack-pi/profiles.json"
-printf '{"extensions":["%s","%s"],"defaultProvider":"anthropic","defaultModel":"claude-haiku-5-5","defaultThinkingLevel":"off","quietStartup":true,"enableInstallTelemetry":false}\n' \
+printf '{"extensions":["%s","%s"],"defaultProvider":"anthropic","defaultModel":"claude-haiku-5-5","defaultThinkingLevel":"off","quietStartup":true,"enableInstallTelemetry":false,"compaction":{"keepRecentTokens":1}}\n' \
   "$repo/extensions/profiles/index.ts" "$repo/extensions/interactive-subagents/pi-extension/subagents/index.ts" > "$agent/settings.json"
 printf '{"anthropic":{"type":"api_key","key":"sk-ant-api03-DEFAULT"}}\n' > "$agent/auth.json"
 printf '{"anthropic":{"type":"api_key","key":"sk-ant-api03-CLIENT_A"}}\n' > "$agent/pstack-pi/profiles/client-a/auth.json"
@@ -108,6 +108,41 @@ case "$child" in
   *) echo "FAIL  hub parent's child: ${child:-no direct request}"; failures=$((failures + 1)) ;;
 esac
 [ "$(wc -l < "$root/hub.log")" -eq $((hub_lines + 2)) ] || { echo "FAIL  hub stand-in saw $(( $(wc -l < "$root/hub.log") - hub_lines )) request(s) from the delegating run, want 2 (parent only)"; failures=$((failures + 1)); }
+# Ctrl+P, and /model naming the current model, put Pi on a model object it built at startup, before the profile
+# set its base URL (the second fires no model_select). The hub key must still go to the hub, with that model,
+# for a prompt and for a /compact right after Ctrl+P (compaction fires no turn_start).
+hub_lines=$(wc -l < "$root/hub.log")
+direct_lines=$(wc -l < "$root/requests.log")
+pane_has() {
+  for _ in $(seq 150); do tmux -L "$sock" capture-pane -p -t cycle | grep -q "$1" && return 0; sleep 0.2; done
+  echo "FAIL  the interactive pane never showed $1"; failures=$((failures + 1)); return 1
+}
+# answered <n>: wait until the interactive Pi has sent n requests to either stand-in.
+answered() {
+  for _ in $(seq 150); do
+    [ $(( $(wc -l < "$root/hub.log") - hub_lines + $(wc -l < "$root/requests.log") - direct_lines )) -ge "$1" ] && return 0; sleep 0.2
+  done
+  echo "FAIL  the interactive Pi sent fewer than $1 request(s); its pane ends:"; tmux -L "$sock" capture-pane -p -t cycle | grep . | tail -n 8
+  failures=$((failures + 1)); return 1
+}
+(cd "$root/work/other" && env -u PI_AUTH_PROFILE -u TMUX -u TMUX_PANE -u CMUX_SOCKET_PATH -u PI_SUBAGENT_MUX \
+  tmux -L "$sock" -f /dev/null new-session -d -s cycle -x 200 -y 50 \
+  "$(printf '%q ' env "PI_CODING_AGENT_DIR=$agent" PI_OFFLINE=1 pi --session-dir "$root/sessions" --models anthropic/claude-haiku-5-5,anthropic/claude-fable-5)")
+if pane_has claude-haiku-5-5; then
+  tmux -L "$sock" send-keys -t cycle C-p
+  pane_has claude-fable-5 && tmux -L "$sock" send-keys -t cycle hi Enter && answered 1 &&
+    tmux -L "$sock" send-keys -t cycle '/model anthropic/claude-fable-5' Enter && pane_has 'Model: claude-fable-5' &&
+    tmux -L "$sock" send-keys -t cycle hi Enter && answered 2 &&
+    tmux -L "$sock" send-keys -t cycle C-p && sleep 1 && tmux -L "$sock" send-keys -t cycle /compact Enter && answered 3
+fi
+tmux -L "$sock" kill-session -t cycle 2>/dev/null || true
+# Two prompts on claude-fable-5, then the compaction requests (one or two) on claude-haiku-5-5, all at the hub.
+cycled="$(tail -n +"$((hub_lines + 1))" "$root/hub.log" | sed -E 's/^\{"label":"([a-z-]+)","model":"([a-z0-9-]+)".*/\1 \2/' | uniq | tr '\n' ',')"
+if [ "$cycled" = 'hub claude-fable-5,hub claude-haiku-5-5,' ] && [ "$(wc -l < "$root/requests.log")" -eq "$direct_lines" ]; then
+  echo 'pass  after Ctrl+P, /model naming the current model, and /compact after Ctrl+P, the hub key still went to the hub'
+else
+  echo "FAIL  after Ctrl+P, /model and /compact: hub saw ${cycled:-nothing}; direct saw $(tail -n +"$((direct_lines + 1))" "$root/requests.log")"; failures=$((failures + 1))
+fi
 grep -q '"label":"default"' "$root/hub.log" && { echo 'FAIL  the default login reached the hub'; failures=$((failures + 1)); }
 grep -q '"label":"hub"' "$root/requests.log" && { echo 'FAIL  the hub key reached the direct endpoint'; failures=$((failures + 1)); }
 

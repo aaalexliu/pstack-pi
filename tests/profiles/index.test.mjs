@@ -127,9 +127,9 @@ test('session_start swaps the store and base URLs inside the profile, exports it
   const statuses = [];
   /** @type {string[]} */
   const warnings = [];
-  const ctx = (/** @type {string} */ cwd) => ({
+  const ctx = (/** @type {string} */ cwd, model = { provider: 'anthropic', id: 'claude-opus-5-5', baseUrl: 'https://hub.example:8317' }) => ({
     cwd,
-    model: { provider: 'anthropic', id: 'claude-opus-5-5' },
+    model,
     hasUI: true,
     ui: { notify: (/** @type {string} */ text) => warnings.push(text), setStatus: (/** @type {string} */ _key, /** @type {string | undefined} */ text) => statuses.push(text) },
     modelRegistry: { runtime: { credentials }, refresh: async (/** @type {any} */ options) => { refreshed.push(options); } },
@@ -170,6 +170,15 @@ test('session_start swaps the store and base URLs inside the profile, exports it
   await start(repo);
   assert.equal(providerCalls.at(-1), 'register anthropic https://hub.example:8317');
   assert.equal(statuses.at(-1), 'anthropic client-a');
+  // Ctrl+P and /model can leave Pi on a model it built before session_start set the base URL.
+  const calls = providerCalls.length;
+  await handlers.get('turn_start')({}, ctx(repo, { provider: 'anthropic', id: 'claude-fable-5', baseUrl: 'https://api.anthropic.com' }));
+  assert.deepEqual(providerCalls.slice(calls), ['register anthropic https://hub.example:8317'], 'a model from the startup list gets the profile base URL before the request');
+  await handlers.get('turn_start')({}, ctx(repo));
+  assert.equal(providerCalls.length, calls + 1, 'a model that already has the base URL is left alone');
+  await handlers.get('model_select')({ model: { provider: 'anthropic', id: 'claude-fable-5', baseUrl: 'https://api.anthropic.com' } }, ctx(repo));
+  assert.equal(providerCalls.length, calls + 2, 'a switch is repaired at once, before /compact can use it');
+  assert.equal(providerCalls.at(-1), 'register anthropic https://hub.example:8317');
   await credentials.store.delete('anthropic');
   assert.equal(providerCalls.at(-1), 'unregister anthropic', 'logging out removes the base URL');
   assert.equal((await credentials.store.read('anthropic'))?.access, 'personal');
