@@ -176,6 +176,9 @@ test('session_start swaps the store and base URLs inside the profile, exports it
   assert.deepEqual(providerCalls.slice(calls), ['register anthropic https://hub.example:8317'], 'a model from the startup list gets the profile base URL before the request');
   await handlers.get('turn_start')({}, ctx(repo));
   assert.equal(providerCalls.length, calls + 1, 'a model that already has the base URL is left alone');
+  await handlers.get('model_select')({ model: { provider: 'anthropic', id: 'claude-fable-5', baseUrl: 'https://api.anthropic.com' } }, ctx(repo));
+  assert.equal(providerCalls.length, calls + 2, 'a switch is repaired at once, before /compact can use it');
+  assert.equal(providerCalls.at(-1), 'register anthropic https://hub.example:8317');
   await credentials.store.delete('anthropic');
   assert.equal(providerCalls.at(-1), 'unregister anthropic', 'logging out removes the base URL');
   assert.equal((await credentials.store.read('anthropic'))?.access, 'personal');
