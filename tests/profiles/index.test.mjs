@@ -170,6 +170,12 @@ test('session_start swaps the store and base URLs inside the profile, exports it
   await start(repo);
   assert.equal(providerCalls.at(-1), 'register anthropic https://hub.example:8317');
   assert.equal(statuses.at(-1), 'anthropic client-a');
+  // Ctrl+P hands back a model Pi built before session_start set the base URL.
+  const calls = providerCalls.length;
+  await handlers.get('model_select')({ model: { provider: 'anthropic', id: 'claude-fable-5', baseUrl: 'https://api.anthropic.com' } }, ctx(repo));
+  assert.deepEqual(providerCalls.slice(calls), ['register anthropic https://hub.example:8317'], 'a model picked from the startup list gets the profile base URL');
+  await handlers.get('model_select')({ model: { provider: 'anthropic', id: 'claude-fable-5', baseUrl: 'https://hub.example:8317' } }, ctx(repo));
+  assert.equal(providerCalls.length, calls + 1, 'a model that already has the base URL is left alone');
   await credentials.store.delete('anthropic');
   assert.equal(providerCalls.at(-1), 'unregister anthropic', 'logging out removes the base URL');
   assert.equal((await credentials.store.read('anthropic'))?.access, 'personal');

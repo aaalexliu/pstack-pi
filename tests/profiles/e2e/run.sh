@@ -108,6 +108,28 @@ case "$child" in
   *) echo "FAIL  hub parent's child: ${child:-no direct request}"; failures=$((failures + 1)) ;;
 esac
 [ "$(wc -l < "$root/hub.log")" -eq $((hub_lines + 2)) ] || { echo "FAIL  hub stand-in saw $(( $(wc -l < "$root/hub.log") - hub_lines )) request(s) from the delegating run, want 2 (parent only)"; failures=$((failures + 1)); }
+# Ctrl+P picks a model object Pi built at startup, before the profile set its base URL. The hub key must still
+# go to the hub, with the model Ctrl+P picked.
+hub_lines=$(wc -l < "$root/hub.log")
+direct_lines=$(wc -l < "$root/requests.log")
+pane_has() {
+  for _ in $(seq 150); do tmux -L "$sock" capture-pane -p -t cycle | grep -q "$1" && return 0; sleep 0.2; done
+  echo "FAIL  the interactive pane never showed $1"; failures=$((failures + 1)); return 1
+}
+(cd "$root/work/other" && env -u PI_AUTH_PROFILE -u TMUX -u TMUX_PANE -u CMUX_SOCKET_PATH -u PI_SUBAGENT_MUX \
+  tmux -L "$sock" -f /dev/null new-session -d -s cycle -x 200 -y 50 \
+  "$(printf '%q ' env "PI_CODING_AGENT_DIR=$agent" PI_OFFLINE=1 pi --session-dir "$root/sessions" --models anthropic/claude-haiku-5-5,anthropic/claude-fable-5)")
+if pane_has claude-haiku-5-5; then
+  tmux -L "$sock" send-keys -t cycle C-p
+  pane_has claude-fable-5 && tmux -L "$sock" send-keys -t cycle hi Enter && pane_has 'key='
+fi
+tmux -L "$sock" kill-session -t cycle 2>/dev/null || true
+cycled="$(tail -n +"$((hub_lines + 1))" "$root/hub.log")"
+if [ "$cycled" = '{"label":"hub","model":"claude-fable-5","delegate":false,"afterTool":false}' ] && [ "$(wc -l < "$root/requests.log")" -eq "$direct_lines" ]; then
+  echo 'pass  after Ctrl+P the hub key still went to the hub'
+else
+  echo "FAIL  after Ctrl+P: hub saw ${cycled:-nothing}; direct saw $(tail -n +"$((direct_lines + 1))" "$root/requests.log")"; failures=$((failures + 1))
+fi
 grep -q '"label":"default"' "$root/hub.log" && { echo 'FAIL  the default login reached the hub'; failures=$((failures + 1)); }
 grep -q '"label":"hub"' "$root/requests.log" && { echo 'FAIL  the hub key reached the direct endpoint'; failures=$((failures + 1)); }
 
