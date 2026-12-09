@@ -189,15 +189,14 @@ export default function profiles(pi: ExtensionAPI): void {
 
   pi.on('turn_start', async (_event, ctx) => {
     if (installed) await syncBaseUrls();
+    // Ctrl+P and /model can hand Pi a model object it built at startup, before this profile set a base URL, so
+    // the profile's login would go to the default endpoint. Registering again makes Pi swap in the registry's
+    // copy, and Pi reads the model for each request after turn_start.
+    const model = ctx.model;
+    const baseUrl = model && installed?.profile.baseUrls[model.provider];
+    if (model && baseUrl !== undefined && overridden.has(model.provider) && model.baseUrl !== baseUrl) pi.registerProvider(model.provider, { baseUrl });
     await showStatus(ctx);
   });
-  pi.on('model_select', async (event, ctx) => {
-    // Ctrl+P and /model hand back model objects Pi built at startup, before this profile set a base URL, so the
-    // profile's login would go to the default endpoint. Registering again makes Pi swap in the registry's copy.
-    const { provider } = event.model;
-    const baseUrl = installed?.profile.baseUrls[provider];
-    if (baseUrl !== undefined && overridden.has(provider) && event.model.baseUrl !== baseUrl) pi.registerProvider(provider, { baseUrl });
-    await showStatus(ctx, provider);
-  });
+  pi.on('model_select', (event, ctx) => showStatus(ctx, event.model.provider));
   pi.on('session_shutdown', () => uninstall());
 }
