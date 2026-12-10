@@ -23,8 +23,9 @@ This repository packages Lauren Tan's Cursor pstack for Pi. Read this file befor
 3. Keep transforms narrow. Change the host-specific clause, not the file. A full rewrite disguised as one large transform fails review. `ADAPTATIONS.md` explains why.
 4. When you add or remove a shipped file, update `files` in `package.json`, `expectedPackFiles` in `scripts/check-content.mjs`, and the pack count in `tests/pi/smoke.test.mjs`. `npm run check:content` and `npm run test:pi` fail if they disagree.
 5. Match local checks to the change using `TESTING.md`. Docs-only prose needs `sync:check`, `check:content`, and `git diff --check`, not `npm test`. Run `test:fast` for skill text, sync, and other non-runtime changes. Runtime, packaging, and test-runner changes need `npm run check`. Mixed changes use the strongest gate. A change under `runner/` also needs `node --test runner/*.test.ts`, which `npm run check` does not run. CI still runs the full suite.
-6. The release is a pushed commit on `main`. No npm publish, no tags, no GitHub releases without an explicit request. `RELEASING.md` has the gate.
-7. Docs use plain dashes, straight quotes, and sentence-case headings. No em dashes.
+6. `runner/budget.test.ts` holds the runner to `runner/budget.json`: one in, one out for ledger writes, facts, timers and config fields, and ceilings on `runner/runner.ts` lines and `runner/prompts/lead.md` words. `.agents/verify` runs it first, so a broken budget fails in seconds. Raising a count or ceiling needs a decision-log row first: Alex records the new number in `~/dev/agent-orchestration/README.md`. "Budgets" in `runner/README.md` has the details.
+7. The release is a pushed commit on `main`. No npm publish, no tags, no GitHub releases without an explicit request. `RELEASING.md` has the gate.
+8. Docs use plain dashes, straight quotes, and sentence-case headings. No em dashes.
 
 ## Docs
 
