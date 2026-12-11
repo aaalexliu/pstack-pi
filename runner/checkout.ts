@@ -43,6 +43,9 @@ export async function refreshSeed(repo: Repo, seed: string) {
     await must('git', ['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'], seed);
     await must('git', ['remote', 'set-url', 'origin', origin], seed);
   }
+  // A fetch starts `git maintenance run --auto`, which by default outlives it and holds lock files in `.git` that a copy
+  // can list and then miss (ALE-901). Run it to the end instead; copies keep this, so a lead's checkout is safe to copy too.
+  await must('git', ['config', 'maintenance.autoDetach', 'false'], seed);
   const from = await must('git', ['rev-parse', 'HEAD'], seed);
   await must('git', ['fetch', '-q', 'origin', repo.base], seed);
   await must('git', ['checkout', '-q', '-f', '--detach', `origin/${repo.base}`], seed);
