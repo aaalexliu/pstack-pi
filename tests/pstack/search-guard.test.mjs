@@ -217,6 +217,8 @@ test('blocks a publishing step that follows ; & or a line break, since it runs e
     'if git commit -m x; then echo ok; fi; git push',
     'git commit -F - <<EOF\nmsg\nEOF\ngit push',
     'bash -c "git commit -m x; git push"',
+    'set -e; git commit -m x && echo ok; git push',
+    'set -euo pipefail\ngit commit -m x\ngit push',
   ]) assert.equal(reason(command), publishHint, command);
   for (const command of [
     'git commit -m x && git push',
@@ -228,7 +230,6 @@ test('blocks a publishing step that follows ; & or a line break, since it runs e
     'git push origin a || git push -u origin a',
     'if git commit -m x; then git push; fi',
     'for b in a c; do\n  git push origin $b\ndone',
-    'set -euo pipefail\ngit commit -m x\ngit push',
     'gh pr view 7; ticket.ts show',
     'echo "x; git push"',
   ]) assert.equal(reason(command), undefined, command);

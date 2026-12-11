@@ -379,15 +379,13 @@ function ghMerges(args: Word[]): boolean {
 
 export function searchGuardReason(command: string, cwd: string, home: string = homedir(), env: NodeJS.ProcessEnv = process.env): string | undefined {
   const noMerge = env.JOB_RUNNER_NO_MERGE === '1';
-  // `errexit` is true once `set -e` ran in this shell, so a failed step stops the steps after it.
-  const visit = (items: Item[], start: string | undefined, errexit: boolean): string | undefined => {
+  const visit = (items: Item[], start: string | undefined): string | undefined => {
     let current = start;
-    let exitsOnError = errexit;
     let earlier = false;
     let opened = false;
     for (const item of items) {
       if (item.kind === 'child') {
-        const reason = visit(item.items, current, exitsOnError);
+        const reason = visit(item.items, current);
         if (reason) return reason;
         earlier = true;
         continue;
@@ -395,14 +393,13 @@ export function searchGuardReason(command: string, cwd: string, home: string = h
       if (item.backgroundsList) return backgroundListHint;
       const words = stripPrefixes(item.words);
       const head = words[0];
-      const guarded = exitsOnError || opened || blockOpeners.has(item.words[0].text);
+      const guarded = opened || blockOpeners.has(item.words[0].text);
       const runsAfterFailure = earlier && unconditional.has(item.follows) && !guarded;
       earlier = true;
       opened = !head && blockOpeners.has(item.words[item.words.length - 1].text);
       if (!head) continue;
       const name = base(head.text);
       const args = words.slice(1);
-      if (name === 'set' && args.some((arg) => /^-[a-z]*e/u.test(arg.text) || arg.text === 'errexit')) exitsOnError = true;
       if (name === 'cd' || name === 'pushd') {
         if (!item.child) current = changeDirectory(args, current, home);
         continue;
@@ -411,7 +408,7 @@ export function searchGuardReason(command: string, cwd: string, home: string = h
         const flag = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/u.test(arg.text));
         const script = flag === -1 ? undefined : args[flag + 1]?.text;
         if (script !== undefined) {
-          const reason = visit(parseScript(script, 0).items, current, false);
+          const reason = visit(parseScript(script, 0).items, current);
           if (reason) return reason;
         }
         continue;
@@ -429,7 +426,7 @@ export function searchGuardReason(command: string, cwd: string, home: string = h
     }
     return undefined;
   };
-  return visit(parseScript(command, 0).items, cwd, false);
+  return visit(parseScript(command, 0).items, cwd);
 }
 
 export function sharedWrites(command: string): SharedWrite[] {
