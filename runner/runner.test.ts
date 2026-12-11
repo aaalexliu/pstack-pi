@@ -273,7 +273,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     if (op === 'TreeComments') {
       // Linear's comment filter on the issue or its parent: the ticket's comments, then its sub-issues'.
       const tree = issues.filter((x) => x.id === v.id || x.parent === v.id);
-      const all = tree.flatMap((x) => x.comments.map((c) => ({ id: c.id, parent: c.parentId ? { id: c.parentId } : null, user: c.user, issue: { id: x.id, identifier: x.identifier } })));
+      const all = tree.flatMap((x) => x.comments.map((c) => ({ id: c.id, parent: c.parentId ? { id: c.parentId } : null, body: c.body, user: c.user, issue: { id: x.id, identifier: x.identifier } })));
       const from = Number(v.after ?? 0);
       return data({ comments: { nodes: all.slice(from, from + 25), pageInfo: { hasNextPage: from + 25 < all.length, endCursor: String(from + 25) } } });
     }
@@ -687,6 +687,9 @@ test('ticket edit replaces the description of the ticket or a sub-issue, or a ru
   }
   assert.deepEqual(sub.comments.map((c) => [c.body, c.user?.name]), [['Goal: count 4.\n', RUNNER], ['Counted?', ALEX]], 'the edit replaced the body and posted nothing');
   await assert.rejects(t.ticket(t.dirOf(1), 'edit', text, 'a1e8c0de'), /comment a1e8c0de on ALE-50 is not the runner's/);
+  const status = job.comments.find((c) => c.body.startsWith('**Runner:**'))!;
+  await assert.rejects(t.ticket(t.dirOf(1), 'edit', text, status.id), /is the runner's status comment, which only the runner edits/);
+  assert.match(status.body, /^\*\*Runner:\*\* Lead running/);
   await assert.rejects(t.ticket(t.dirOf(1), 'edit', text, 'ALE-2'), /ALE-2 is not ALE-1 or one of its sub-issues/);
   assert.deepEqual([alexs.body, t.issue('ALE-2')!.description], ['Counted?', 'Make it work.'], 'never someone else\'s comment or another ticket');
   await t.run('--once');

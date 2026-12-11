@@ -89,11 +89,11 @@ export async function ticket(argv: string[], o: { cwd: string; config?: Config; 
    */
   const findComment = async (target: string) => {
     const prefix = target.replace(/^.*#comment-/, '');
-    type Page = { comments: { nodes: { id: string; parent: { id: string } | null; user: { name: string } | null; issue: { id: string; identifier: string } }[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } };
+    type Page = { comments: { nodes: { id: string; body: string; parent: { id: string } | null; user: { name: string } | null; issue: { id: string; identifier: string } }[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } };
     const matches: Page['comments']['nodes'] = [];
     for (let after: string | null = null; ;) {
       const { comments }: Page = await linear.gql<Page>(
-        'query TreeComments($id: ID!, $after: String) { comments(first: 250, after: $after, filter: { issue: { or: [{ id: { eq: $id } }, { parent: { id: { eq: $id } } }] } }) { nodes { id parent { id } user { name } issue { id identifier } } pageInfo { hasNextPage endCursor } } }',
+        'query TreeComments($id: ID!, $after: String) { comments(first: 250, after: $after, filter: { issue: { or: [{ id: { eq: $id } }, { parent: { id: { eq: $id } } }] } }) { nodes { id body parent { id } user { name } issue { id identifier } } pageInfo { hasNextPage endCursor } } }',
         { id: work.id, after },
       );
       matches.push(...comments.nodes.filter((c) => c.id.startsWith(prefix)));
@@ -157,6 +157,8 @@ export async function ticket(argv: string[], o: { cwd: string; config?: Config; 
     }
     const found = await findComment(target);
     if (found.user?.name !== config.runnerUser) throw new Error(`comment ${found.id.slice(0, 8)} on ${found.issue.identifier} is not the runner's; reply in its thread with ticket.ts comment`);
+    // The runner finds its status comment by this opening and rewrites it itself.
+    if (found.body.startsWith('**Runner:**')) throw new Error(`comment ${found.id.slice(0, 8)} on ${found.issue.identifier} is the runner's status comment, which only the runner edits`);
     await linear.editComment(found.id, text);
     return `Replaced comment ${found.id.slice(0, 8)} on ${found.issue.identifier}.`;
   }
