@@ -4,7 +4,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { findHint, grepHint, mergeHint, osascriptHint, registerSearchGuard, searchGuardReason, sharedWrites, sharedWriteHint } from '../../extensions/pstack/search-guard.ts';
+import { backgroundListHint, findHint, grepHint, mergeHint, notRunNote, osascriptHint, publishHint, registerSearchGuard, searchGuardReason, sharedWrites, sharedWriteHint } from '../../extensions/pstack/search-guard.ts';
 
 const home = '/Users/someone';
 const repo = '/Users/someone/dev/app';
@@ -184,6 +184,58 @@ test('blocks a PR merge while JOB_RUNNER_NO_MERGE is set, and only then', () => 
   ]) assert.equal(searchGuardReason(command, repo, home, noMerge), undefined, command);
 });
 
+test('blocks an && or || list that ends in &, since the shell sends the whole list to the background', () => {
+  for (const command of [
+    'git add -A && git commit -m x && nohup ./run.sh > log 2>&1 &',
+    'git commit -m x && nohup ./run.sh > log 2>&1 & echo $!',
+    'npm run build || nohup ./run.sh > log 2>&1 &',
+    'git fetch && git log -1 | cat && nohup ./run.sh &',
+    'git status; npm run build && nohup ./run.sh &',
+    'npm run build &&\n  nohup ./run.sh > log 2>&1 &',
+    'bash -c "npm run build && nohup ./run.sh &"',
+  ]) assert.equal(reason(command), backgroundListHint, command);
+  for (const command of [
+    'nohup ./run.sh > log 2>&1 & echo $!',
+    'cd app; nohup ./run.sh > log 2>&1 & echo $!',
+    'npm run build && echo built',
+    'git log -1 | cat &',
+    'echo "a && b &"',
+  ]) assert.equal(reason(command), undefined, command);
+  assert.match(backgroundListHint, /nohup .*& echo \$!/u, 'the hint names the fix');
+});
+
+test('blocks a publishing step that follows ; & or a line break, since it runs even when the step before it failed', () => {
+  for (const command of [
+    'git commit -m x; git push',
+    'git commit -m x\ngit push --force-with-lease',
+    'git commit -m x || true; git push',
+    'git commit -m x & git push',
+    'git -C app commit -m x; git -C app push origin HEAD',
+    'gh pr checks 7; gh pr merge 7 --squash',
+    'gh pr merge 7 --squash; ticket.ts done ALE-1',
+    'gh pr merge 7 --squash; ~/dev/runner/ticket.ts done ALE-1',
+    'if git commit -m x; then echo ok; fi; git push',
+    'git commit -F - <<EOF\nmsg\nEOF\ngit push',
+    'bash -c "git commit -m x; git push"',
+    'set -e; git commit -m x && echo ok; git push',
+    'set -euo pipefail\ngit commit -m x\ngit push',
+  ]) assert.equal(reason(command), publishHint, command);
+  for (const command of [
+    'git commit -m x && git push',
+    'git commit -m x &&\n  git push',
+    'git status; git log -1',
+    'git push; git status',
+    'git push',
+    '# push now\ngit push',
+    'git push origin a || git push -u origin a',
+    'if git commit -m x; then git push; fi',
+    'for b in a c; do\n  git push origin $b\ndone',
+    'gh pr view 7; ticket.ts show',
+    'echo "x; git push"',
+  ]) assert.equal(reason(command), undefined, command);
+  assert.match(publishHint, /&&/u, 'the hint names the fix');
+});
+
 test('blocks git stash only in a repo with a linked worktree', (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'stash-guard-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -194,7 +246,7 @@ test('blocks git stash only in a repo with a linked worktree', (t) => {
   /** @param {string} command @param {string} dir */
   const assertBlocked = (command, dir) => {
     const reason = check(command, dir) ?? '';
-    for (const alternative of [/^Blocked:/u, /git commit/u, /git worktree add/u, /git diff/u, /git apply/u]) assert.match(reason, alternative, `${command} in ${dir}`);
+    for (const alternative of [/git commit/u, /git worktree add/u, /git diff/u, /git apply/u]) assert.match(reason, alternative, `${command} in ${dir}`);
   };
   const main = join(root, 'main');
   const linked = join(root, 'linked');
@@ -245,14 +297,19 @@ test('the tool_call hook blocks only bash calls that trip the guard', async () =
   const ctx = { cwd: repo };
   /** @param {string} toolName @param {Record<string, unknown>} input */
   const call = (toolName, input) => onToolCall({ type: 'tool_call', toolCallId: 'call', toolName, input }, ctx);
-  assert.deepEqual(await call('bash', { command: 'grep -rn foo .' }), { block: true, reason: grepHint });
-  assert.deepEqual(await call('bash', { command: 'find / -name foo' }), { block: true, reason: findHint });
-  assert.deepEqual(await call('bash', { command: `osascript -e 'quit app "App"'` }), { block: true, reason: osascriptHint });
+  /** @param {string} hint */
+  const blocked = (hint) => ({ block: true, reason: `${notRunNote} ${hint}` });
+  assert.match(notRunNote, /nothing in this call ran/u);
+  assert.deepEqual(await call('bash', { command: 'grep -rn foo .' }), blocked(grepHint));
+  assert.deepEqual(await call('bash', { command: 'find / -name foo' }), blocked(findHint));
+  assert.deepEqual(await call('bash', { command: `osascript -e 'quit app "App"'` }), blocked(osascriptHint));
+  assert.deepEqual(await call('bash', { command: 'git add -A && git commit -m x && nohup ./run.sh > log 2>&1 &' }), blocked(backgroundListHint));
+  assert.deepEqual(await call('bash', { command: 'git commit -m x; git push' }), blocked(publishHint));
   assert.equal(await call('bash', { command: 'rg -n foo' }), undefined);
   assert.equal(await call('bash', { command: 'gh pr merge 7' }), undefined);
   process.env.JOB_RUNNER_NO_MERGE = '1';
   try {
-    assert.deepEqual(await call('bash', { command: 'gh pr merge 7' }), { block: true, reason: mergeHint });
+    assert.deepEqual(await call('bash', { command: 'gh pr merge 7' }), blocked(mergeHint));
   } finally {
     delete process.env.JOB_RUNNER_NO_MERGE;
   }
@@ -303,8 +360,10 @@ test('the tool_call hook asks for one line per shared-environment program before
     ];
     return onToolCall({ type: 'tool_call', toolCallId: 'call', toolName: 'bash', input: { command } }, { cwd: repo, sessionManager: { getBranch: () => branch } });
   };
+  /** @param {string} hint */
+  const blocked = (hint) => ({ block: true, reason: `${notRunNote} ${hint}` });
   const migrate = 'sh scripts/migrate.sh staging';
-  const staging = { block: true, reason: sharedWriteHint([{ program: 'migrate.sh', target: 'staging' }]) };
+  const staging = blocked(sharedWriteHint([{ program: 'migrate.sh', target: 'staging' }]));
   assert.deepEqual(await call(migrate, ''), staging, 'the line only in thinking');
   assert.deepEqual(await call(migrate, 'Running the migration now.'), staging);
   assert.deepEqual(await call(migrate, 'Staging is hosted.'), staging, 'no program');
@@ -312,12 +371,12 @@ test('the tool_call hook asks for one line per shared-environment program before
   assert.deepEqual(await call(migrate, 'Running migrate.sh against staging next.\nThe database is hosted.'), staging, 'parts on separate lines');
   assert.equal(await call(migrate, 'Running `sh scripts/migrate.sh staging` against staging (hosted Postgres).'), undefined);
   assert.equal(await call('scripts/db.sh local "SELECT 1"', ''), undefined);
-  assert.deepEqual(await call('./deploy --env=prod', 'Running deploy against staging (hosted).'), { block: true, reason: sharedWriteHint([{ program: 'deploy', target: 'prod' }]) }, 'another target');
+  assert.deepEqual(await call('./deploy --env=prod', 'Running deploy against staging (hosted).'), blocked(sharedWriteHint([{ program: 'deploy', target: 'prod' }])), 'another target');
   const both = 'sh scripts/migrate.sh staging; sh scripts/migrate.sh production';
-  assert.deepEqual(await call(both, 'Running `sh scripts/migrate.sh staging` against staging (hosted).'), { block: true, reason: sharedWriteHint([{ program: 'migrate.sh', target: 'production' }]) }, 'only staging announced');
+  assert.deepEqual(await call(both, 'Running `sh scripts/migrate.sh staging` against staging (hosted).'), blocked(sharedWriteHint([{ program: 'migrate.sh', target: 'production' }])), 'only staging announced');
   assert.equal(await call(both, 'Running `migrate.sh staging` against staging (hosted).\nRunning `migrate.sh production` against production (hosted).'), undefined);
   for (const wrapped of ['DEPLOY_ENV=staging bash -lc "./deploy"', 'env DEPLOY_ENV=staging bash -lc "./deploy"']) {
-    assert.deepEqual(await call(wrapped, ''), { block: true, reason: sharedWriteHint([{ program: 'deploy', target: 'staging' }]) }, wrapped);
+    assert.deepEqual(await call(wrapped, ''), blocked(sharedWriteHint([{ program: 'deploy', target: 'staging' }])), wrapped);
     assert.equal(await call(wrapped, 'Running `./deploy` against staging (hosted).'), undefined, wrapped);
   }
 });

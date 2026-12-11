@@ -3,11 +3,14 @@ import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 
-export const grepHint = 'Blocked: `grep -r` without `--exclude-dir` walks node_modules and other dependency folders. Use `rg PATTERN [PATH]`, which skips .gitignore matches (add `-uu` to search them), or `git grep` from the repo root. To keep grep, add `--exclude-dir=node_modules`. This is a routine redirect, not a papercut.';
-export const findHint = 'Blocked: `find` from `~` or `/` walks the whole home folder or disk. Start from the folder you mean, add `-maxdepth 3` or less, or use `rg --files PATH | rg NAME`. To locate a program, ask `command -v`, `brew --prefix`, or the tool itself. This is a routine redirect, not a papercut.';
-export const osascriptHint = 'Blocked: `osascript` sends Apple Events, so macOS asks the user to let this terminal control another app (Automation) or the whole Mac (Accessibility), and the command hangs until they answer. Use a plain command instead: trash with `mv PATH ~/.Trash/`, open with `open PATH` or `open -a App`, quit with `pkill -x Name` or `kill PID`, read settings with `defaults read`, notify with `cmux notify`, and drive a window with `agent-desktop`. If no plain command can do it, ask the user before you script an app. This is a routine redirect, not a papercut.';
-export const stashHint = 'Blocked: this repo has linked worktrees, and all of them share one stash list, so another agent\'s `git stash` between your push and pop swaps their changes with yours. Keep your changes out of the stash: make a temp commit (`git commit -m wip`, later `git reset HEAD~`), use a throwaway branch or `git worktree add`, or save a patch with `git diff --binary > /tmp/NAME.patch` and restore it with `git apply /tmp/NAME.patch`. `git stash list` and `git stash show` still run. This is a routine redirect, not a papercut.';
-export const mergeHint = 'Blocked: JOB_RUNNER_NO_MERGE is set, so Alex merges this repo\'s PRs, never an agent. Once every check on the head passed and the latest review names it with `verdict: clean`, ask him to merge with `ticket.ts ask`: the PR link, the review verdict, and "comment here once merged", since a merge on GitHub does not wake you. Then leave the ticket In Review and end. A sub-lead ends its turn with the PR ready instead.';
+export const notRunNote = 'Blocked: nothing in this call ran, not even the steps before the one named here. Fix the command, then run all of it again.';
+export const grepHint = '`grep -r` without `--exclude-dir` walks node_modules and other dependency folders. Use `rg PATTERN [PATH]`, which skips .gitignore matches (add `-uu` to search them), or `git grep` from the repo root. To keep grep, add `--exclude-dir=node_modules`. This is a routine redirect, not a papercut.';
+export const findHint = '`find` from `~` or `/` walks the whole home folder or disk. Start from the folder you mean, add `-maxdepth 3` or less, or use `rg --files PATH | rg NAME`. To locate a program, ask `command -v`, `brew --prefix`, or the tool itself. This is a routine redirect, not a papercut.';
+export const osascriptHint = '`osascript` sends Apple Events, so macOS asks the user to let this terminal control another app (Automation) or the whole Mac (Accessibility), and the command hangs until they answer. Use a plain command instead: trash with `mv PATH ~/.Trash/`, open with `open PATH` or `open -a App`, quit with `pkill -x Name` or `kill PID`, read settings with `defaults read`, notify with `cmux notify`, and drive a window with `agent-desktop`. If no plain command can do it, ask the user before you script an app. This is a routine redirect, not a papercut.';
+export const stashHint = 'This repo has linked worktrees, and all of them share one stash list, so another agent\'s `git stash` between your push and pop swaps their changes with yours. Keep your changes out of the stash: make a temp commit (`git commit -m wip`, later `git reset HEAD~`), use a throwaway branch or `git worktree add`, or save a patch with `git diff --binary > /tmp/NAME.patch` and restore it with `git apply /tmp/NAME.patch`. `git stash list` and `git stash show` still run. This is a routine redirect, not a papercut.';
+export const backgroundListHint = '`&` after an `&&` or `||` list sends the whole list to a background subshell, not just its last command. The call returns before the earlier steps finish and never shows if they failed, and Pi then closes the output, so the list dies the first time a step prints: `nohup` never starts and its log never grows. Run the steps before it in one call joined with `&&`, then start the job in its own call: `nohup JOB > LOG 2>&1 & echo $!`. This is a routine redirect, not a papercut.';
+export const publishHint = '`git push`, `gh pr merge` and `ticket.ts done` publish, and here one follows `;`, `&` or a line break, so it runs even when the step before it failed: a push lands on the old head, or a sub-issue goes Done with its PR unmerged. Join it to the steps before it with `&&`, as in `git commit -m MSG && git push`. Keep `;` for steps that may fail on purpose. This is a routine redirect, not a papercut.';
+export const mergeHint = 'JOB_RUNNER_NO_MERGE is set, so Alex merges this repo\'s PRs, never an agent. Once every check on the head passed and the latest review names it with `verdict: clean`, ask him to merge with `ticket.ts ask`: the PR link, the review verdict, and "comment here once merged", since a merge on GitHub does not wake you. Then leave the ticket In Review and end. A sub-lead ends its turn with the PR ready instead.';
 // `program` is the base name of the command's program, or of the script a shell runs, such as `migrate.sh` in `sh scripts/migrate.sh staging`.
 export type SharedWrite = { program: string; target: string };
 
@@ -24,7 +27,9 @@ const maxFindDepth = 3;
 // `quotedStart` means a quote or backslash opens the word, so the shell leaves a leading `~` alone.
 type Word = { text: string; quoted: boolean; quotedStart: boolean };
 // A child runs in its own shell: a subshell, substitution, pipeline member, or background job. Its `cd` stays inside it.
-type Item = { kind: 'command'; words: Word[]; child: boolean } | { kind: 'child'; items: Item[] };
+// `follows` is the separator before the command's pipeline: '' at the start, or `;`, `&&`, a line break and the like.
+// `backgroundsList` marks the last command of an `&&` or `||` list that ends in `&`.
+type Item = { kind: 'command'; words: Word[]; child: boolean; follows: string; backgroundsList: boolean } | { kind: 'child'; items: Item[] };
 type Parsed = { items: Item[]; end: number };
 
 const prefixWords = new Set(['!', '{', '}', 'if', 'then', 'elif', 'else', 'do', 'while', 'until', 'time', 'command', 'builtin', 'exec', 'nohup']);
@@ -36,6 +41,10 @@ const shells = new Set(['sh', 'bash', 'zsh', 'dash']);
 const gitArgOptions = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix']);
 // These stash subcommands neither read nor change the shared stash list.
 const safeStashCommands = new Set(['list', 'show', 'create']);
+// A publishing step after one of these runs even when the step before it failed.
+const unconditional = new Set([';', '\n', '&']);
+// A command right after one of these runs only on the branch its condition picked.
+const blockOpeners = new Set(['then', 'do', 'else', 'elif']);
 
 function base(word: string): string {
   return word.slice(word.lastIndexOf('/') + 1);
@@ -65,6 +74,8 @@ function parseScript(command: string, start: number, closer?: ')' | '`'): Parsed
   let started = false;
   let dropNext = false;
   let piped = false;
+  let follows = '';
+  let andOr = false;
   const heredocs: { delimiter: string; strip: boolean }[] = [];
 
   const endWord = (): void => {
@@ -80,10 +91,15 @@ function parseScript(command: string, start: number, closer?: ')' | '`'): Parsed
   const endCommand = (separator: string): void => {
     endWord();
     dropNext = false;
+    // A line break after `&&`, `||` or `|`, or on a line with no command, continues the list.
+    if (!words.length && (separator === '\n' || separator === '')) return;
     const pipes = separator === '|' || separator === '|&';
-    if (words.length) items.push({ kind: 'command', words, child: piped || pipes || separator === '&' });
+    if (words.length) items.push({ kind: 'command', words, child: piped || pipes || separator === '&', follows, backgroundsList: separator === '&' && andOr });
     words = [];
     piped = pipes;
+    if (pipes) return;
+    andOr = separator === '&&' || separator === '||';
+    follows = separator;
   };
   const child = (from: number, close: ')' | '`'): number => {
     const parsed = parseScript(command, from, close);
@@ -156,7 +172,7 @@ function parseScript(command: string, start: number, closer?: ')' | '`'): Parsed
       continue;
     }
     if (char === '(') {
-      endCommand(';');
+      endCommand('');
       index = child(index + 1, ')');
       continue;
     }
@@ -332,23 +348,19 @@ function changeDirectory(args: Word[], cwd: string | undefined, home: string): s
   return cwd === undefined ? undefined : resolve(cwd, expanded);
 }
 
+// The index of git's subcommand in `args`, past options such as `-C DIR`.
+function gitSubcommand(args: Word[]): number {
+  let index = 0;
+  while (args[index]?.text.startsWith('-')) index += gitArgOptions.has(args[index].text) ? 2 : 1;
+  return index;
+}
+
 // For a `git stash` that reads or changes the stash list, returns the git options before `stash`, such as `-C DIR`.
 function stashGitOptions(args: Word[], home: string): string[] | undefined {
-  const options: string[] = [];
-  let index = 0;
-  while (args[index]?.text.startsWith('-')) {
-    const option = args[index].text;
-    options.push(option);
-    index++;
-    const value = args[index];
-    if (!gitArgOptions.has(option) || !value) continue;
-    // The shell expands `~` and `$HOME` before git sees them; a quoted `~` stays literal.
-    options.push(value.quotedStart && value.text.startsWith('~') ? value.text : expandHome(value.text, home) ?? value.text);
-    index++;
-  }
-  if (args[index]?.text !== 'stash') return undefined;
-  if (safeStashCommands.has(args[index + 1]?.text ?? '')) return undefined;
-  return options;
+  const at = gitSubcommand(args);
+  if (args[at]?.text !== 'stash' || safeStashCommands.has(args[at + 1]?.text ?? '')) return undefined;
+  // The shell expands `~` and `$HOME` before git sees them; a quoted `~` stays literal.
+  return args.slice(0, at).map((arg, index) => !gitArgOptions.has(args[index - 1]?.text ?? '') || (arg.quotedStart && arg.text.startsWith('~')) ? arg.text : expandHome(arg.text, home) ?? arg.text);
 }
 
 function hasLinkedWorktrees(dir: string, gitOptions: string[] = []): boolean {
@@ -369,14 +381,22 @@ export function searchGuardReason(command: string, cwd: string, home: string = h
   const noMerge = env.JOB_RUNNER_NO_MERGE === '1';
   const visit = (items: Item[], start: string | undefined): string | undefined => {
     let current = start;
+    let earlier = false;
+    let opened = false;
     for (const item of items) {
       if (item.kind === 'child') {
         const reason = visit(item.items, current);
         if (reason) return reason;
+        earlier = true;
         continue;
       }
+      if (item.backgroundsList) return backgroundListHint;
       const words = stripPrefixes(item.words);
       const head = words[0];
+      const guarded = opened || blockOpeners.has(item.words[0].text);
+      const runsAfterFailure = earlier && unconditional.has(item.follows) && !guarded;
+      earlier = true;
+      opened = !head && blockOpeners.has(item.words[item.words.length - 1].text);
       if (!head) continue;
       const name = base(head.text);
       const args = words.slice(1);
@@ -401,6 +421,8 @@ export function searchGuardReason(command: string, cwd: string, home: string = h
         const gitOptions = stashGitOptions(args, home);
         if (gitOptions && hasLinkedWorktrees(current ?? cwd, gitOptions)) return stashHint;
       }
+      const publishes = (name === 'git' && args[gitSubcommand(args)]?.text === 'push') || (name === 'gh' && ghMerges(args)) || (name === 'ticket.ts' && args[0]?.text === 'done');
+      if (publishes && runsAfterFailure) return publishHint;
     }
     return undefined;
   };
@@ -465,11 +487,11 @@ export function registerSearchGuard(pi: ExtensionAPI): void {
   pi.on('tool_call', (event, ctx) => {
     if (!isToolCallEventType('bash', event)) return;
     const reason = searchGuardReason(event.input.command, ctx.cwd);
-    if (reason) return { block: true, reason };
+    if (reason) return { block: true, reason: `${notRunNote} ${reason}` };
     const writes = sharedWrites(event.input.command);
     if (writes.length === 0) return;
     const text = callingMessageText(ctx);
     const unannounced = writes.filter((write) => !announces(text, write));
-    if (unannounced.length) return { block: true, reason: sharedWriteHint(unannounced) };
+    if (unannounced.length) return { block: true, reason: `${notRunNote} ${sharedWriteHint(unannounced)}` };
   });
 }
