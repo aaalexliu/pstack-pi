@@ -11,7 +11,7 @@
 // asker, and prints it. Exit 0 on `verdict: clean`, 2 on `must-fix`, 1 when the record is missing or wrong, 64 on bad use.
 // Before any reviewer starts, the PR body must say, once and outside code fences, `Repro: <sha>`, naming a commit of the PR before its last
 // or, for a failure already on the base, the base tip or an ancestor of it; or `Repro: none`; it exits 1 otherwise, so a bug fix's missing red commit costs no round. It also exits 1 when the body, a file
-// committed at the head, or a local file a word of the body names holds the lead's checkout path, since the reviewer reruns the proof elsewhere.
+// the PR changes, or a local file a word of the body names holds the lead's checkout path, since the reviewer reruns the proof elsewhere.
 // The ticket's key, title, description and review model come from the .runner/work.json the runner writes, found as
 // `ticket.ts` finds it, so it works in a sub-lead's worktree too. When a `Fixes` line in the PR body names a sub-issue
 // of the ticket, that sub-issue is the reviewer's goal, and the ticket and its other sub-issues are context only.
@@ -129,7 +129,8 @@ const repro = reproLine === 'none' ? 'Repro: none.'
 
 // The reviewer reruns the proof unchanged at the head in a detached worktree of its own, where a path into the lead's
 // checkout reads the lead's files, not the head's (ALE-849). The lead's path is a prefix of each sub-lead's, so one
-// search finds both, in the body, in the files committed at the head, and in local files the body names, such as a /tmp script.
+// search finds both, in the body, in the files the PR changes as they are at the head, and in local files the body names,
+// such as a /tmp script. A file the PR leaves alone, such as a log on the base that records a lead's checkout, is not the proof's (ALE-897).
 const home = os.homedir();
 const inHome = work.dir.startsWith(`${home}/`) ? work.dir.slice(home.length) : undefined;
 const forms = [work.dir, ...(inHome ? [`~${inHome}`, `$HOME${inHome}`, `\${HOME}${inHome}`] : [])];
@@ -137,8 +138,11 @@ const names = (text: string) => forms.some((form) => text.includes(form));
 const found: string[] = names(head.body) ? ['the PR body'] : [];
 const root = git('rev-parse', '--show-toplevel') || process.cwd();
 const read = new Set<string>();
-const grep = spawnSync('git', ['grep', '-l', '-F', ...forms.flatMap((form) => ['-e', form]), head.headRefOid, '--'], { cwd: root, encoding: 'utf8' });
-for (const line of grep.status === 0 ? grep.stdout.trim().split('\n') : []) {
+const mergeBase = run('gh', ['api', `repos/${repo}/compare/${head.baseRefOid}...${head.headRefOid}`, '--jq', '.merge_base_commit.sha']).trim();
+const changed = spawnSync('git', ['diff', '--name-only', '-z', mergeBase, head.headRefOid], { cwd: root, encoding: 'utf8' });
+const files = changed.status === 0 ? changed.stdout.split('\0').filter(Boolean) : [];
+const grep = files.length ? spawnSync('git', ['--literal-pathspecs', 'grep', '-l', '-F', ...forms.flatMap((form) => ['-e', form]), head.headRefOid, '--', ...files], { cwd: root, encoding: 'utf8' }) : undefined;
+for (const line of grep?.status === 0 ? grep.stdout.trim().split('\n') : []) {
   read.add(path.join(root, line.slice(head.headRefOid.length + 1)));
   found.push(`${line.slice(head.headRefOid.length + 1)} at the head`);
 }
@@ -158,9 +162,7 @@ for (const word of words.filter((word) => !names(word))) {
   }
 }
 if (found.length) fail(`the proof names ${work.dir}, your checkout, in ${found.join('; ')}. The reviewer reruns each pasted command unchanged at the head in its own \`git worktree add --detach <dir> <head>\`, where that path holds your files, not the head's. Use paths relative to the repo root, put any script the proof runs in the PR or inline in its body, rerun the proof from such a worktree, and paste what it printed there.`);
-const fullTrigger = trigger === 'rebase'
-  ? `rebase onto ${run('gh', ['api', `repos/${repo}/compare/${head.baseRefOid}...${head.headRefOid}`, '--jq', '.merge_base_commit.sha']).trim()}`
-  : trigger;
+const fullTrigger = trigger === 'rebase' ? `rebase onto ${mergeBase}` : trigger;
 
 // A lead's PR says `Fixes <sub-issue key>`, plain or as a Markdown link, and the last one also `Fixes <ticket key>`.
 const fixed = [...head.body.matchAll(/^Fixes:? +\[?([A-Z][A-Z0-9]*-\d+)\b/gim)].map((m) => m[1].toUpperCase()).filter((key) => key !== work.key);
