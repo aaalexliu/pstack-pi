@@ -262,6 +262,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     }
     if (op === 'Update') {
       if (v.input.stateId) find(v.id).state = v.input.stateId.slice(6);
+      if ('description' in v.input) find(v.id).description = v.input.description;
       if ('delegateId' in v.input) find(v.id).delegate = v.input.delegateId;
       const was = find(v.id).assignee;
       if ('assigneeId' in v.input) find(v.id).assignee = v.input.assigneeId === 'user-alex' ? ALEX : null;
@@ -272,7 +273,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     if (op === 'TreeComments') {
       // Linear's comment filter on the issue or its parent: the ticket's comments, then its sub-issues'.
       const tree = issues.filter((x) => x.id === v.id || x.parent === v.id);
-      const all = tree.flatMap((x) => x.comments.map((c) => ({ id: c.id, parent: c.parentId ? { id: c.parentId } : null, issue: { id: x.id, identifier: x.identifier } })));
+      const all = tree.flatMap((x) => x.comments.map((c) => ({ id: c.id, parent: c.parentId ? { id: c.parentId } : null, user: c.user, issue: { id: x.id, identifier: x.identifier } })));
       const from = Number(v.after ?? 0);
       return data({ comments: { nodes: all.slice(from, from + 25), pageInfo: { hasNextPage: from + 25 < all.length, endCursor: String(from + 25) } } });
     }
@@ -668,6 +669,40 @@ test('the runner starts a follow-up in its turn: a High one at once, a Low one o
   assert.equal(low.state, 'In Progress', 'no lead runs now');
 });
 
+test('ticket edit replaces the description of the ticket or a sub-issue, or a runner comment by id, as the runner and assigning no one', async () => {
+  const job = issue(1);
+  const t = setup([job, issue(2, { delegate: null })]);
+  await t.run('--once');
+  const mine = { id: '5eedc0de-1111-4222-8333-444455556666', body: 'Counted 3.', createdAt: '2026-01-02T00:00:00Z', user: { name: RUNNER } };
+  const alexs = { id: 'a1e8c0de-1111-4222-8333-444455556666', body: 'Counted?', createdAt: '2026-01-02T00:00:00Z', user: { name: ALEX } };
+  const sub = issue(50, { parent: 'id-1', delegate: null, labels: [], createdAt: later(), history: [], comments: [mine, alexs] });
+  t.addIssue(sub);
+  const text = path.join(t.root, 'text.md');
+  writeFileSync(text, 'Goal: count 4.\n');
+  assert.equal(await t.ticket(t.dirOf(1), 'edit', text, 'ALE-50'), 'Replaced the description of ALE-50.');
+  assert.equal(await t.ticket(t.dirOf(1), 'edit', '-', 'ALE-1'), 'Replaced the description of ALE-1.');
+  assert.deepEqual([sub.description, sub.assignee, job.description, job.assignee], ['Goal: count 4.\n', null, 'From standard input.\n', null]);
+  for (const id of [mine.id, '5eedc0de', 'https://linear.app/x/issue/ALE-50/job-number-50#comment-5eedc0de']) {
+    assert.equal(await t.ticket(t.dirOf(1), 'edit', text, id), 'Replaced comment 5eedc0de on ALE-50.');
+  }
+  assert.deepEqual(sub.comments.map((c) => [c.body, c.user?.name]), [['Goal: count 4.\n', RUNNER], ['Counted?', ALEX]], 'the edit replaced the body and posted nothing');
+  await assert.rejects(t.ticket(t.dirOf(1), 'edit', text, 'a1e8c0de'), /comment a1e8c0de on ALE-50 is not the runner's/);
+  await assert.rejects(t.ticket(t.dirOf(1), 'edit', text, 'ALE-2'), /ALE-2 is not ALE-1 or one of its sub-issues/);
+  assert.deepEqual([alexs.body, t.issue('ALE-2')!.description], ['Counted?', 'Make it work.'], 'never someone else\'s comment or another ticket');
+  await t.run('--once');
+  assert.equal(t.leads().length, 1, 'a lead\'s own edit is no event');
+});
+
+test('ticket cancel with no key, or the ticket\'s own key, comments the reason on the ticket and cancels it', async () => {
+  for (const argv of [['-'], ['ALE-1', '-']]) {
+    const job = issue(1, { assignee: ALEX });
+    const t = setup([job]);
+    await t.run('--once');
+    assert.equal(await t.ticket(t.dirOf(1), 'cancel', ...argv), 'Commented on ALE-1 and moved it to Canceled.');
+    assert.deepEqual([job.state, job.assignee, job.comments.filter((c) => !c.body.startsWith('**Runner:**')).map((c) => [c.body, c.user?.name])], ['Canceled', null, [['From standard input.\n', RUNNER]]], argv.join(' '));
+  }
+});
+
 test('ticket cancel comments the reason on one of the ticket\'s sub-issues, then cancels and unassigns it', async () => {
   const job = issue(1);
   const t = setup([job, issue(2, { delegate: null })]);
@@ -678,8 +713,8 @@ test('ticket cancel comments the reason on one of the ticket\'s sub-issues, then
   writeFileSync(reason, 'Dropped: ALE-51 covers it.\n');
   assert.equal(await t.ticket(t.dirOf(1), 'cancel', 'ALE-50', reason), 'Commented on ALE-50 and moved it to Canceled.');
   assert.deepEqual([dropped.state, dropped.assignee, dropped.comments.map((c) => [c.body, c.user?.name])], ['Canceled', null, [['Dropped: ALE-51 covers it.\n', RUNNER]]]);
-  for (const key of ['ALE-1', 'ALE-2']) await assert.rejects(t.ticket(t.dirOf(1), 'cancel', key, reason), new RegExp(`${key} is not one of ALE-1's sub-issues`));
-  assert.deepEqual([job.state, t.issue('ALE-2')!.state], ['In Progress', 'Todo'], 'never the ticket or another one');
+  await assert.rejects(t.ticket(t.dirOf(1), 'cancel', 'ALE-2', reason), /ALE-2 is not ALE-1 or one of its sub-issues/);
+  assert.deepEqual([job.state, t.issue('ALE-2')!.state], ['In Progress', 'Todo'], 'never another ticket');
   await t.run('--once');
   assert.equal(t.leads().length, 1, 'a lead\'s own cancel is no event');
 });
@@ -751,13 +786,15 @@ test('ticket checks its arguments and its file before it calls Linear', async ()
   const empty = path.join(t.root, 'empty.md');
   writeFileSync(empty, '\n');
   const before = t.ops.length;
-  for (const argv of [[], ['show', 'ALE-50', 'x'], ['comment'], ['done', 'ALE-50', 'x'], ['ask'], ['ask', 'a', 'b'], ['comment', 'a', 'b', 'c'], ['close'], ['sub-issue', 'Title'], ['sub-issue', ' ', '-'], ['cancel', 'ALE-50'], ['in-review', 'ALE-50']]) {
+  for (const argv of [[], ['show', 'ALE-50', 'x'], ['comment'], ['done', 'ALE-50', 'x'], ['ask'], ['ask', 'a', 'b'], ['comment', 'a', 'b', 'c'], ['close'], ['sub-issue', 'Title'], ['sub-issue', ' ', '-'], ['cancel'], ['cancel', 'ALE-50', 'a', 'b'], ['edit', 'a'], ['in-review', 'ALE-50']]) {
     await assert.rejects(t.ticket(t.dirOf(1), ...argv), /^Error: usage: ticket show \[KEY\]\n/, argv.join(' '));
   }
   await assert.rejects(t.ticket(t.dirOf(1), 'comment', empty), /empty\.md is empty/);
   await assert.rejects(t.ticket(t.dirOf(1), 'ask', empty), /empty\.md is empty/, 'an empty ask posts nothing');
   await assert.rejects(t.ticket(t.dirOf(1), 'sub-issue', 'Title', empty), /empty\.md is empty/);
   await assert.rejects(t.ticket(t.dirOf(1), 'cancel', 'ALE-50', empty), /empty\.md is empty/);
+  await assert.rejects(t.ticket(t.dirOf(1), 'cancel', empty), /empty\.md is empty/);
+  await assert.rejects(t.ticket(t.dirOf(1), 'edit', empty, 'ALE-1'), /empty\.md is empty/);
   await assert.rejects(t.ticket(t.root, 'show'), /no \.runner\/work\.json in .* or above it/);
   assert.equal(t.ops.length, before, 'no Linear call');
 });
