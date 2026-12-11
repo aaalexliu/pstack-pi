@@ -29,11 +29,11 @@ const SUB_ISSUES = [
  * fetch the command loads with --import, serves ALE-9's sub-issues, or a 500 with `linear: 'down'`. `reviews` seeds the PR's earlier reviews.
  * `slowPs` makes each `ps` take 0.3 s, as on a loaded Mac.
  * `git` makes the lead's worktree a git checkout with `origin` at that url, on the PR's branch, whose two commits are the PR's
- * (`tips`, oldest first); GitHub shows the older one as the PR head for the first `lag` reads of the PR, as after a push.
- * The newer commit adds `git.files`. `files` are written under the temp folder. In the body and in both kinds of file,
+ * (`tips`, oldest first), on a base commit that adds `git.base` and that GitHub's compare names as the merge base;
+ * GitHub shows the older one as the PR head for the first `lag` reads of the PR, as after a push. The newer commit adds `git.files`. `files` are written under the temp folder. In the body and in both kinds of file,
  * `{dir}` stands for the temp folder, so `{dir}/job-ale-9-thing` is the lead's checkout.
  */
-function setup(stub = 'clean', o: { body?: string; linear?: 'down'; reviews?: string[]; slowPs?: boolean; files?: Record<string, string>; git?: { origin: string; lag: number; files?: Record<string, string> } } = {}) {
+function setup(stub = 'clean', o: { body?: string; linear?: 'down'; reviews?: string[]; slowPs?: boolean; files?: Record<string, string>; git?: { origin: string; lag: number; base?: Record<string, string>; files?: Record<string, string> } } = {}) {
   const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'review-')));
   const file = (name: string) => path.join(dir, name);
   const fill = (text: string) => text.replaceAll('{dir}', dir);
@@ -41,12 +41,13 @@ function setup(stub = 'clean', o: { body?: string; linear?: 'down'; reviews?: st
   for (const [name, text] of Object.entries(o.files ?? {})) mkdirSync(path.dirname(file(name)), { recursive: true }), writeFileSync(file(name), fill(text));
   let pr = { ...PR, body: fill(o.body ?? PR.body), headRefName: 'job/ale-9-thing' };
   let tips: string[] = [];
+  let mergeBase = MERGE_BASE;
   if (o.git) {
     const git = (...args: string[]) => spawnSync('git', ['-C', file('job-ale-9-thing'), '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' }).stdout.trim();
     git('init', '-q', '-b', pr.headRefName);
     git('remote', 'add', 'origin', o.git.origin);
-    tips = ['before the push', 'the push'].map((message, i) => {
-      for (const [name, text] of i ? Object.entries(o.git!.files ?? {}) : []) {
+    const commits = ['the base', 'before the push', 'the push'].map((message, i) => {
+      for (const [name, text] of Object.entries([o.git!.base, {}, o.git!.files][i] ?? {})) {
         mkdirSync(path.dirname(file(`job-ale-9-thing/${name}`)), { recursive: true });
         writeFileSync(file(`job-ale-9-thing/${name}`), fill(text));
         git('add', name);
@@ -54,6 +55,7 @@ function setup(stub = 'clean', o: { body?: string; linear?: 'down'; reviews?: st
       git('commit', '-q', '--allow-empty', '-m', message);
       return git('rev-parse', 'HEAD');
     });
+    [mergeBase, ...tips] = commits;
     pr = { ...pr, headRefOid: tips[1], commits: tips.map((oid) => ({ oid })) };
   }
   writeFileSync(file('pr.json'), JSON.stringify(pr));
@@ -78,7 +80,7 @@ else if (args[0] === 'pr') {
   fs.writeFileSync(${JSON.stringify(file('lag.json'))}, JSON.stringify({ ...lag, left: lag.left - 1 }));
   console.log(JSON.stringify(lag.left > 0 ? { ...pr, headRefOid: lag.head, commits: pr.commits.slice(0, -1) } : pr));
 }
-else if (args[0] === 'api' && args[1] === 'repos/owner/repo/compare/${BASE_TIP}...${HEAD}') console.log('${MERGE_BASE}');
+else if (args[0] === 'api' && args[1].startsWith('repos/owner/repo/compare/${BASE_TIP}...') && !args[1].endsWith('...${BASE_TIP}')) console.log('${mergeBase}');
 else if (args[0] === 'api' && args[1].startsWith('repos/owner/repo/compare/') && args[1].endsWith('...${BASE_TIP}') && args[2] === '--jq') {
   // GitHub's compare of a commit with the base tip: identical, ahead (the commit is behind the tip), or diverged.
   const sha = args[1].slice('repos/owner/repo/compare/'.length, -'...${BASE_TIP}'.length);
@@ -318,6 +320,22 @@ test("a proof that names the lead's checkout, in the PR body, a file committed a
   const r = clean.review(['7', '--round', '1', '--trigger', 'first']);
   assert.equal(r.code, 0, r.err);
   assert.equal(clean.starts().length, 1);
+});
+
+test("a file on the base that names the lead's checkout blocks only a PR that changes it", () => {
+  // As in accountingsi-wiki, where the collector's upload log on main records each lead's checkout as a session's original_path.
+  const log = '{"original_path":"{dir}/job-ale-9-thing"}\n';
+  const git = { origin: 'https://github.com/owner/repo', lag: 0, base: { 'uploads/log.jsonl': log } };
+  const untouched = setup('clean', { git: { ...git, files: { 'src/x.ts': 'export {};\n' } } });
+  const r = untouched.review(['7', '--round', '1', '--trigger', 'first']);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(untouched.starts().length, 1);
+
+  const changed = setup('clean', { git: { ...git, files: { 'uploads/log.jsonl': `${log}${log}` } } });
+  const refused = changed.review(['7', '--round', '1', '--trigger', 'first']);
+  assert.equal(refused.code, 1, refused.err);
+  assert.ok(refused.err.startsWith(changed.fill('review: the proof names {dir}/job-ale-9-thing, your checkout, in uploads/log.jsonl at the head.')), refused.err);
+  assert.deepEqual(changed.starts(), []);
 });
 
 test("a sub-lead's worktree, the lead's path plus -<sub-issue key>, finds the lead's ticket; an unrelated folder does not", () => {
