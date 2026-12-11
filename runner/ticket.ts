@@ -8,16 +8,18 @@ import { configFile, linearClient, loadConfig, type Config, type Work } from './
 
 const USAGE = `usage: ticket show [KEY]
        ticket comment <file> [KEY | COMMENT ID]
+       ticket edit <file> <KEY | COMMENT ID>
        ticket sub-issue <title> <file>
        ticket follow-up <title> <file> [urgent|high|medium|low] [repo label]
        ticket in-review
-       ticket done [SUB-ISSUE KEY]
-       ticket cancel <SUB-ISSUE KEY> <file>
+       ticket done [KEY]
+       ticket cancel [KEY] <file>
        ticket ask <file>
        ticket label <repo label>
        ticket checkout <SUB-ISSUE KEY>
 A KEY for show or comment is the ticket, one of its sub-issues, a ticket linked to it
-(a follow-up it filed is one), or a key its description names.
+(a follow-up it filed is one), or a key its description names. A KEY for edit, done or cancel is
+the ticket or one of its sub-issues; edit replaces its description, or the body of a comment the runner posted.
 A <file> of - reads standard input.`;
 
 class Usage extends Error {}
@@ -60,7 +62,7 @@ const local = (at: string) => new Date(at).toLocaleString('en-US', { month: 'sho
  */
 export async function ticket(argv: string[], o: { cwd: string; config?: Config; fetchFn?: typeof fetch; stdin?: () => string }): Promise<string> {
   const [command, ...args] = argv;
-  const arity: Record<string, number[]> = { show: [0, 1], comment: [1, 2], 'sub-issue': [2], 'follow-up': [2, 3, 4], 'in-review': [0], done: [0, 1], cancel: [2], ask: [1], label: [1], checkout: [1] };
+  const arity: Record<string, number[]> = { show: [0, 1], comment: [1, 2], edit: [2], 'sub-issue': [2], 'follow-up': [2, 3, 4], 'in-review': [0], done: [0, 1], cancel: [1, 2], ask: [1], label: [1], checkout: [1] };
   if (!command || !arity[command]?.includes(args.length)) throw new Usage(USAGE);
   const body = (file: string) => {
     const text = file === '-' ? (o.stdin ?? (() => readFileSync(0, 'utf8')))() : readFileSync(file, 'utf8');
@@ -76,8 +78,30 @@ export async function ticket(argv: string[], o: { cwd: string; config?: Config; 
   )).issue;
   const child = async (key: string) => {
     const found = (await read()).children.nodes.find((c) => c.identifier === key);
-    if (!found) throw new Error(`${key} is not ${command === 'done' ? `${work.key} or one of its` : `one of ${work.key}'s`} sub-issues`);
+    if (!found) throw new Error(`${key} is not ${command === 'checkout' ? `one of ${work.key}'s` : `${work.key} or one of its`} sub-issues`);
     return found.id;
+  };
+  /** The ticket or one of its sub-issues. */
+  const own = async (key: string) => key === work.key ? work.id : await child(key);
+  /**
+   * The one comment on the ticket or a sub-issue that a comment id names: whole, its first 8 characters as events and
+   * Linear's links give it, or such a link.
+   */
+  const findComment = async (target: string) => {
+    const prefix = target.replace(/^.*#comment-/, '');
+    type Page = { comments: { nodes: { id: string; body: string; parent: { id: string } | null; user: { name: string } | null; issue: { id: string; identifier: string } }[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } };
+    const matches: Page['comments']['nodes'] = [];
+    for (let after: string | null = null; ;) {
+      const { comments }: Page = await linear.gql<Page>(
+        'query TreeComments($id: ID!, $after: String) { comments(first: 250, after: $after, filter: { issue: { or: [{ id: { eq: $id } }, { parent: { id: { eq: $id } } }] } }) { nodes { id body parent { id } user { name } issue { id identifier } } pageInfo { hasNextPage endCursor } } }',
+        { id: work.id, after },
+      );
+      matches.push(...comments.nodes.filter((c) => c.id.startsWith(prefix)));
+      if (!comments.pageInfo.hasNextPage || !comments.pageInfo.endCursor) break;
+      after = comments.pageInfo.endCursor;
+    }
+    if (matches.length !== 1) throw new Error(matches.length ? `${prefix} starts the ids of ${matches.length} comments; give more of the id` : `no comment on ${work.key} or its sub-issues has an id starting with ${prefix}`);
+    return matches[0];
   };
   /**
    * A ticket next to this one that a lead may read and comment on: the ticket, a sub-issue, an issue a Linear relation
@@ -106,31 +130,37 @@ export async function ticket(argv: string[], o: { cwd: string; config?: Config; 
     ].join('\n');
   }
   if (command === 'comment') {
-    // A key names the issue. A comment id, whole, its first 8 characters as events and Linear's links give it, or such a
-    // link, names a thread on the ticket or a sub-issue. With neither, a sub-lead posts on its sub-issue, a lead on the ticket.
+    // A key names the issue, a comment id a thread on the ticket or a sub-issue. With neither, a sub-lead posts on its
+    // sub-issue, a lead on the ticket.
     const text = body(args[0]);
     const target = args[1] ?? work.sub ?? work.key;
     let to: { id: string; key: string; thread?: string };
     if (/^[A-Z]+-\d+$/.test(target)) to = { id: await tied(target), key: target };
     else {
-      const prefix = target.replace(/^.*#comment-/, '');
-      type Page = { comments: { nodes: { id: string; parent: { id: string } | null; issue: { id: string; identifier: string } }[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } };
-      const matches: Page['comments']['nodes'] = [];
-      for (let after: string | null = null; ;) {
-        const { comments }: Page = await linear.gql<Page>(
-          'query TreeComments($id: ID!, $after: String) { comments(first: 250, after: $after, filter: { issue: { or: [{ id: { eq: $id } }, { parent: { id: { eq: $id } } }] } }) { nodes { id parent { id } issue { id identifier } } pageInfo { hasNextPage endCursor } } }',
-          { id: work.id, after },
-        );
-        matches.push(...comments.nodes.filter((c) => c.id.startsWith(prefix)));
-        if (!comments.pageInfo.hasNextPage || !comments.pageInfo.endCursor) break;
-        after = comments.pageInfo.endCursor;
-      }
-      if (matches.length !== 1) throw new Error(matches.length ? `${prefix} starts the ids of ${matches.length} comments; give more of the id` : `no comment on ${work.key} or its sub-issues has an id starting with ${prefix}`);
+      const found = await findComment(target);
       // Linear threads are one level deep, so a reply's id names its parent's thread.
-      to = { id: matches[0].issue.id, key: matches[0].issue.identifier, thread: matches[0].parent?.id ?? matches[0].id };
+      to = { id: found.issue.id, key: found.issue.identifier, thread: found.parent?.id ?? found.id };
     }
     await linear.comment(to.id, text, to.thread);
     return `Commented on ${to.key}${to.thread ? ` in the thread of ${to.thread}` : ''}.`;
+  }
+  if (command === 'edit') {
+    // The runner app writes, as for every command here. The linear-personal MCP writes as Alex, and its description edits
+    // assigned him the issue.
+    const [text, target] = [body(args[0]), args[1]];
+    if (/^[A-Z]+-\d+$/.test(target)) {
+      const { issueUpdate } = await linear.gql<{ issueUpdate: { success: boolean } }>(
+        'mutation Update($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }', { id: await own(target), input: { description: text } },
+      );
+      if (!issueUpdate.success) throw new Error(`Linear did not replace the description of ${target}`);
+      return `Replaced the description of ${target}.`;
+    }
+    const found = await findComment(target);
+    if (found.user?.name !== config.runnerUser) throw new Error(`comment ${found.id.slice(0, 8)} on ${found.issue.identifier} is not the runner's; reply in its thread with ticket.ts comment`);
+    // The runner finds its status comment by this opening and rewrites it itself.
+    if (found.body.startsWith('**Runner:**')) throw new Error(`comment ${found.id.slice(0, 8)} on ${found.issue.identifier} is the runner's status comment, which only the runner edits`);
+    await linear.editComment(found.id, text);
+    return `Replaced comment ${found.id.slice(0, 8)} on ${found.issue.identifier}.`;
   }
   if (command === 'sub-issue') {
     // Idempotent on title: a rerun after a crash prints the sub-issue the first run filed.
@@ -190,7 +220,7 @@ export async function ticket(argv: string[], o: { cwd: string; config?: Config; 
   }
   if (command === 'done') {
     const key = args[0] ?? work.key;
-    const id = key === work.key ? work.id : await child(key);
+    const id = await own(key);
     // A choice left for Alex must reach him before the issue closes: the comment that offers it, or one after it, mentions
     // him, or he has commented since.
     const comments = (await linear.comments(id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -208,11 +238,11 @@ export async function ticket(argv: string[], o: { cwd: string; config?: Config; 
     return `Moved ${key} to Done.`;
   }
   if (command === 'cancel') {
-    const reason = body(args[1]);
-    const id = await child(args[0]);
+    const [key, reason] = args.length === 2 ? [args[0], body(args[1])] : [work.key, body(args[0])];
+    const id = await own(key);
     await linear.comment(id, reason);
     await linear.setState(id, 'Canceled', true);
-    return `Commented on ${args[0]} and moved it to Canceled.`;
+    return `Commented on ${key} and moved it to Canceled.`;
   }
   if (command === 'checkout') {
     // The sub-lead's own repo: a copy-on-write copy of the lead's checkout, at the path the runner watches for its heartbeat.

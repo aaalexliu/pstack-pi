@@ -132,6 +132,9 @@ ticket.ts comment <file> [KEY | ID]  post a comment on the ticket, or on the sub
                             with KEY, on that tied ticket; with a comment ID (the full id, its first
                             8 characters, or a Linear link ending in #comment-<id>), a reply in that comment's thread
                             on the ticket or sub-issue that holds it
+ticket.ts edit <file> <KEY | ID>  replace the description of the ticket or one of its sub-issues, or the body of a
+                            comment the runner posted on them (ID as for comment). It assigns no one: leads used the
+                            linear-personal MCP for this, which writes as you and assigned you the issue
 ticket.ts sub-issue <title> <file>  file a sub-issue in the ticket's team and project, with the file as its
                             description, not delegated and not assigned; print its key. A sub-issue with that
                             title already filed prints its key and files none, so a rerun after a crash is safe
@@ -144,7 +147,7 @@ ticket.ts in-review         move the ticket to In Review, for a Done when that e
 ticket.ts done [KEY]        move the ticket, or one of its sub-issues, to Done and unassign it. It refuses, naming the
                             comment, while a comment leaves you a choice ("your call", "say if you want", "option, not
                             built") and no comment from it on mentions you or is yours
-ticket.ts cancel <KEY> <file>  comment the reason on one of the ticket's sub-issues, then move it to Canceled and unassign it
+ticket.ts cancel [KEY] <file>  comment the reason on the ticket or one of its sub-issues, then move it to Canceled and unassign it
 ticket.ts ask <file>        post the ask as a comment that opens with **Needs @<askAssignee's handle>:**, a mention
 ticket.ts checkout <KEY>    make a sub-lead's checkout at <lead's checkout>-<KEY> on branch <lead's branch>-<key>:
                             a copy-on-write copy of the lead's, or a linked worktree while copies are off or

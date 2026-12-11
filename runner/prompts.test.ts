@@ -20,10 +20,11 @@ test('the lead prompt gives a wait on a background job that returns within secon
   assert.ok(returned - ended < 7000, `the wait returned ${returned - ended} ms after the job ended`);
 });
 
-test('the lead prompt files work outside the ticket with a ticket.ts command that takes the arguments it names (ALE-541)', () => {
-  const named = read('./prompts/lead.md').match(/`(follow-up [^`]*)`/)?.[1];
-  assert.ok(named, 'runner/prompts/lead.md names `follow-up <arguments>`');
-  assert.ok(read('./ticket.ts').includes(`ticket ${named}\n`), `ticket.ts has no usage line "ticket ${named}"`);
+test('each ticket.ts command the lead prompt\'s Linear section names takes the arguments it names (ALE-541, ALE-996)', () => {
+  const linear = read('./prompts/lead.md').split('\n## Linear\n')[1];
+  const named = [...linear.matchAll(/`([a-z-]+(?: [^`]*)?)`/g)].map((m) => m[1]).filter((n) => !n.startsWith('linear-personal') && !n.startsWith('date '));
+  assert.deepEqual(named.map((n) => n.split(' ')[0]), ['show', 'comment', 'edit', 'sub-issue', 'done', 'cancel', 'follow-up']);
+  for (const n of named) assert.match(read('./ticket.ts'), new RegExp(`ticket ${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[ \n]`), `ticket.ts has no usage line "ticket ${n}"`);
 });
 
 test('the lead and review prompts name a heavy-slot command that runs as written (ALE-727)', { skip: !existsSync('/usr/bin/lockf') && 'heavy-slot needs the macOS lockf' }, () => {
