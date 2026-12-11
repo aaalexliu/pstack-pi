@@ -1603,6 +1603,35 @@ test('when the copy fails, the ticket gets a linked worktree and the lead hears 
   assert.ok(lead.input.includes(`write its link into ${path.join(t.config.worktreeRoot, 'copy-on-write-off')}`));
 });
 
+test('a seed copy is not raced by git maintenance that the seed\'s fetch started', async (c) => {
+  const t = setup([issue(1)]);
+  const tools = fakeTools(t.root);
+  c.after(tools.restore);
+  // `cp -c` lists the tree, then copies it: a lock file listed and then removed fails the copy (ALE-901). This cp fails
+  // whenever a lock file sits in the source's .git, the window in which that can happen.
+  writeFileSync(path.join(t.root, 'bin', 'cp'), `#!/bin/sh\nsrc="\$3"; lock=$(find "\$src/.git" -name '*.lock' 2>/dev/null | head -1)\nif [ -n "\$lock" ]; then echo "cp: \$lock: No such file or directory" >&2; exit 1; fi\nexec /bin/cp "$@"\n`, { mode: 0o755 });
+  // Auto maintenance runs gc once the seed has two packs, and holds maintenance.lock for 2 s in gc's pre-auto-gc hook.
+  const hooks = path.join(t.root, 'hooks');
+  mkdirSync(hooks);
+  writeFileSync(path.join(hooks, 'pre-auto-gc'), '#!/bin/sh\nsleep 2\nexit 1\n', { mode: 0o755 });
+  const env = { GIT_CONFIG_COUNT: '3', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: hooks, GIT_CONFIG_KEY_1: 'gc.autoPackLimit', GIT_CONFIG_VALUE_1: '1', GIT_CONFIG_KEY_2: 'fetch.unpackLimit', GIT_CONFIG_VALUE_2: '1' };
+  Object.assign(process.env, env);
+  c.after(() => { for (const key of Object.keys(env)) delete process.env[key]; });
+  // The repo, which the seed clones, holds one pack; origin is a commit ahead, so the seed's fetch adds a second.
+  git(t.repo, 'repack', '-q', '-a', '-d');
+  const ahead = path.join(t.root, 'ahead');
+  execFileSync('git', ['clone', '-q', path.join(t.root, 'origin.git'), ahead], { stdio: 'ignore' });
+  writeFileSync(path.join(ahead, 'ahead.txt'), 'ahead\n');
+  git(ahead, 'add', '-A');
+  git(ahead, '-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'ahead');
+  git(ahead, 'push', '-q', 'origin', 'main');
+  await t.run('--once');
+  const dir = t.dirOf(1);
+  assert.equal(git(dir, 'rev-parse', '--git-common-dir'), '.git', 'a copy with its own .git, not a linked worktree');
+  assert.equal(git(dir, 'rev-parse', 'HEAD'), git(ahead, 'rev-parse', 'HEAD'));
+  assert.ok(!t.leads()[0].input.includes('copy-on-write'), 'the lead hears of no fallback');
+});
+
 test('while copy-on-write-off exists, tickets get linked worktrees, no seed, and no note', async (c) => {
   const t = setup([issue(1)]);
   const tools = fakeTools(t.root);
