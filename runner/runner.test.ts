@@ -644,12 +644,16 @@ test('ticket follow-up files a Todo ticket delegated to the runner, in the ticke
   assert.deepEqual(job.inverse, [{ type: 'related', from: filed.id }], 'a rerun after a crash between the two writes makes the missing link');
   const high = t.issue((await t.ticket(t.dirOf(1), 'follow-up', 'CI is red on main', note, 'high')).split(' ')[0])!;
   assert.equal(high.priority, 2);
-  t.config.repos.Bao = { path: t.repo, base: 'main' };
+  t.config.repos.Bao = { path: path.join(t.root, 'bao-browser'), base: 'main' };
   const elsewhere = t.issue((await t.ticket(t.dirOf(1), 'follow-up', 'The Bao build warns', note, 'low', 'Bao')).split(' ')[0])!;
   assert.deepEqual([elsewhere.labels, elsewhere.project], [['Bao'], null], 'another repo\'s follow-up gets that label and no project');
+  const byFolder = t.issue((await t.ticket(t.dirOf(1), 'follow-up', 'The Bao lint fails', note, 'low', 'bao-browser')).split(' ')[0])!;
+  assert.deepEqual([byFolder.labels, byFolder.project], [['Bao'], null], 'a repo\'s folder name files the follow-up with that repo\'s label');
   const calls = t.ops.length;
   await assert.rejects(t.ticket(t.dirOf(1), 'follow-up', 'Title', note, 'soon'), /^Error: usage: ticket show/);
-  await assert.rejects(t.ticket(t.dirOf(1), 'follow-up', 'Title', note, 'low', 'Nowhere'), /"Nowhere" names no repo in the runner config; the repo labels are pstack-pi, Bao/);
+  await assert.rejects(t.ticket(t.dirOf(1), 'follow-up', 'Title', note, 'low', 'Nowhere'), /"Nowhere" names no repo in the runner config; the repo labels, each with its folder, are pstack-pi \(repo\), Bao \(bao-browser\)/);
+  t.config.repos.Bao2 = { path: path.join(t.root, 'other', 'bao-browser'), base: 'main' };
+  await assert.rejects(t.ticket(t.dirOf(1), 'follow-up', 'Title', note, 'low', 'bao-browser'), /"bao-browser" names more than one repo in the runner config/);
   assert.equal(t.ops.length, calls, 'a bad priority or label calls Linear for nothing');
 });
 
@@ -1874,6 +1878,7 @@ test('the runner\'s own ask is one comment; when Linear has no user named askAss
 test('a ticket with no repo label starts a lead in a folder with no repo, keeps its delegate, and gets only the status comment', async () => {
   const job = issue(1, { labels: ['Papercut'] });
   const t = setup([job]);
+  t.config.repos.Bao = { path: path.join(t.root, 'bao-browser'), base: 'main' };
   await t.run('--once');
   assert.equal(job.delegate, RUNNER, 'the runner keeps the ticket');
   assert.deepEqual(job.comments.map((c) => c.body.split('\n')[0]), ['**Runner:** Lead running']);
@@ -1882,7 +1887,7 @@ test('a ticket with no repo label starts a lead in a folder with no repo, keeps 
   const [lead] = t.leads();
   assert.equal(lead.cwd, realpathSync(neutral));
   assert.ok(!existsSync(path.join(neutral, '.git')), 'the folder is no worktree of any repo');
-  assert.match(lead.input, /\nNo repo label yet, so you run in a folder with no repo\. Repo labels: pstack-pi\. Review model: review-model\./);
+  assert.match(lead.input, /\nNo repo label yet, so you run in a folder with no repo\. Repo labels, each with its folder: pstack-pi \(repo\), Bao \(bao-browser\)\. Review model: review-model\./);
   assert.match(job.comments[0].body, /- Folder: `[^`]*job-ale-1`, with no repo until the lead adds a repo label\n/);
 });
 
@@ -1891,8 +1896,8 @@ test('once the no-repo lead adds the repo label and exits, the next poll starts 
   const t = setup([job]);
   await t.run('--once');
   const neutral = path.join(t.config.worktreeRoot, 'job-ale-1');
-  await assert.rejects(t.ticket(neutral, 'label', 'Firstmate'), /"Firstmate" names no repo in the runner config; the repo labels are pstack-pi/);
-  assert.equal(await t.ticket(neutral, 'label', 'pstack-pi'), 'Labeled ALE-1 pstack-pi.');
+  await assert.rejects(t.ticket(neutral, 'label', 'Firstmate'), /"Firstmate" names no repo in the runner config; the repo labels, each with its folder, are pstack-pi \(repo\)$/);
+  assert.equal(await t.ticket(neutral, 'label', 'repo'), 'Labeled ALE-1 pstack-pi.', 'the repo\'s folder name adds its label');
   assert.deepEqual(job.labels, ['pstack-pi']);
   await t.run('--once');
   const [, lead] = t.leads();
