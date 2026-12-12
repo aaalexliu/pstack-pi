@@ -104,6 +104,8 @@ const ISSUE_FIELDS = `assignee { name } asked: comments(first: 1, filter: { or: 
 /** Variables a lead keeps from the runner's environment. Every other `PI_*` and `PSTACK_*` belongs to another session. */
 const KEEP_ENV = ['PI_AUTH_PROFILE', 'PI_CODING_AGENT_DIR', 'JOB_RUNNER_CONFIG'];
 /** The runner's config file. The lead's `ticket` command reads it too. */
+/** Each repo label with its repo's folder, `Bao (bao-browser)`: leads see folders, and labels often differ from them. */
+export const repoLabels = (config: Config) => Object.entries(config.repos).map(([label, repo]) => `${label} (${path.basename(repo.path)})`).join(', ');
 export const configFile = () => process.env.JOB_RUNNER_CONFIG ?? path.join(os.homedir(), '.config', 'job-runner', 'config.json');
 const bin = (name: 'pi' | 'tmux' | 'vm_stat') => process.env[`JOB_RUNNER_${name.toUpperCase()}`] ?? name;
 /**
@@ -615,7 +617,7 @@ function startMessage(ctx: Ctx, w: Work, events: Event[], running: Work[], fellB
     w.description,
     '',
     `Linear issue id: ${w.id}. Team: ${ctx.config.team}. Alex in Linear: ${ctx.config.askAssignee}.`,
-    `${w.repo ? `Branch: ${w.branch}. Base: ${ctx.config.repos[w.repo].base}.` : `No repo label yet, so you run in a folder with no repo. Repo labels: ${Object.keys(ctx.config.repos).join(', ')}.`} Review model: ${w.models.review}. Runner tools: ${RUNNER}. Prompts: ${PROMPTS}.`,
+    `${w.repo ? `Branch: ${w.branch}. Base: ${ctx.config.repos[w.repo].base}.` : `No repo label yet, so you run in a folder with no repo. Repo labels, each with its folder: ${repoLabels(ctx.config)}.`} Review model: ${w.models.review}. Runner tools: ${RUNNER}. Prompts: ${PROMPTS}.`,
     ...(alexMerges(ctx.config, w) ? [
       'Alex merges in this repo, never you; `gh pr merge` is blocked. Once every check on the head passed and the latest review names it with `verdict: clean`, ' +
       'ask him to merge with `ticket.ts ask`: the PR link, the review verdict, and "comment here once merged", since a merge on GitHub does not wake you. Leave the ticket In Review and end.',
