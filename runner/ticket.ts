@@ -4,7 +4,7 @@ import { existsSync, readFileSync, realpathSync, rmSync, statSync } from 'node:f
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copyCheckout, copyOff } from './checkout.ts';
-import { configFile, linearClient, loadConfig, type Config, type Work } from './runner.ts';
+import { configFile, linearClient, loadConfig, repoLabels, type Config, type Work } from './runner.ts';
 
 const USAGE = `usage: ticket show [KEY]
        ticket comment <file> [KEY | COMMENT ID]
@@ -20,7 +20,7 @@ const USAGE = `usage: ticket show [KEY]
 A KEY for show or comment is the ticket, one of its sub-issues, a ticket linked to it
 (a follow-up it filed is one), or a key its description names. A KEY for edit, done or cancel is
 the ticket or one of its sub-issues; edit replaces its description, or the body of a comment the runner posted.
-A <file> of - reads standard input.`;
+A repo label may also be its repo's folder, the last part of its path in the runner config. A <file> of - reads standard input.`;
 
 class Usage extends Error {}
 /** Linear's priority numbers by name: 1 is Urgent, 4 is Low. */
@@ -51,6 +51,13 @@ export function findWork(cwd: string): Work & { sub?: string } {
     }
     if (dir === path.dirname(dir)) throw new Error(`no .runner/work.json in ${cwd} or above it; run this in the worktree the runner, or your lead, started you in`);
   }
+}
+
+/** The repo label a lead names: the label, or the folder of exactly one repo, since leads see folders more than labels. */
+function repoLabel(config: Config, name: string) {
+  const found = Object.hasOwn(config.repos, name) ? [name] : Object.keys(config.repos).filter((label) => path.basename(config.repos[label].path) === name);
+  if (found.length !== 1) throw new Error(`"${name}" names ${found.length ? 'more than one' : 'no'} repo in the runner config; the repo labels, each with its folder, are ${repoLabels(config)}`);
+  return found[0];
 }
 
 /** A Linear time in this Mac's time zone, with its name: `Nov 17, 6:18 PM EST`. */
@@ -181,9 +188,9 @@ export async function ticket(argv: string[], o: { cwd: string; config?: Config; 
   if (command === 'follow-up') {
     // Work that is not this ticket's, filed for another lead: a Todo ticket delegated to the runner, which starts it in its turn.
     // Each step reads what Linear already has, so a rerun after a crash files nothing twice and makes the link that is missing.
-    const [title, description, priority, label] = [args[0].trim(), body(args[1]), PRIORITY[args[2] ?? 'low'], args[3] ?? work.repo];
+    const [title, description, priority] = [args[0].trim(), body(args[1]), PRIORITY[args[2] ?? 'low']];
     if (!title || !priority) throw new Usage(USAGE);
-    if (!Object.hasOwn(config.repos, label)) throw new Error(`"${label}" names no repo in the runner config; the repo labels are ${Object.keys(config.repos).join(', ')}`);
+    const label = repoLabel(config, args[3] ?? work.repo);
     type Ids = {
       issue: { team: { id: string }; project: { id: string } | null }; workflowStates: { nodes: { id: string }[] }; users: { nodes: { id: string }[] };
       issueLabels: { nodes: { id: string; team: { key: string } | null }[] }; issues: { nodes: { id: string; identifier: string; url: string; relations: { nodes: { relatedIssue: { id: string } }[] } }[] };
@@ -268,8 +275,7 @@ export async function ticket(argv: string[], o: { cwd: string; config?: Config; 
   }
   if (command === 'label') {
     // Only a label the runner maps to a repo: the lead picks it, and the runner then starts a lead in that repo's worktree.
-    const name = args[0];
-    if (!Object.hasOwn(config.repos, name)) throw new Error(`"${name}" names no repo in the runner config; the repo labels are ${Object.keys(config.repos).join(', ')}`);
+    const name = repoLabel(config, args[0]);
     const { issueLabels } = await linear.gql<{ issueLabels: { nodes: { id: string; team: { key: string } | null }[] } }>(
       'query Label($name: String!) { issueLabels(filter: { name: { eq: $name } }) { nodes { id team { key } } } }', { name },
     );

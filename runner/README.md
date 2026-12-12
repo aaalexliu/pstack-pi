@@ -142,7 +142,7 @@ ticket.ts follow-up <title> <file> [urgent|high|medium|low] [repo label]
                             file work that is not this ticket's as a Todo ticket delegated to the runner, with the file as
                             its description, and link it to the ticket as related; print its key and link. Low unless a
                             priority is named. It gets the ticket's repo label and project, or the named repo label and no
-                            project. A ticket with that title already open prints its key and files none
+                            project; a repo's folder names its label. A ticket with that title already open prints its key and files none
 ticket.ts in-review         move the ticket to In Review, for a Done when that ends with your check; keeps the assignee
 ticket.ts done [KEY]        move the ticket, or one of its sub-issues, to Done and unassign it. It refuses, naming the
                             comment, while a comment leaves you a choice ("your call", "say if you want", "option, not
@@ -262,7 +262,7 @@ Each ticket gets one runner comment, edited in place: the state, the host, the t
 - `Needs: screen` marks work that drives the screen. It only informs other leads through `running.json`; it does not hold a ticket back.
 - `Start at: 2026-12-01 09:00` holds a Todo ticket until that time. See [Scheduled tickets](#scheduled-tickets).
 
-The first label that names a repo in the config picks the repo. With no such label, the lead starts in `<worktreeRoot>/job-<key>`, a folder with no repo, and the start message lists the repo labels. That lead picks one and adds it with `ticket.ts label <name>`, which takes only a label the config maps to a repo, then exits. The state names the folder with no repo as the lead's `dir`, so the runner's next pass starts a fresh lead in the worktree, with every event since the ticket was filed; with a webhook that pass is the backup poll. The ticket's checkout is `job-<key>-<slug>`, under the repo's own `worktreeRoot` if it names one and the top-level `worktreeRoot` if not, on branch `job/<key>-<slug>`, found there by key and reused; the runner never removes a checkout or resets a branch.
+The first label that names a repo in the config picks the repo. With no such label, the lead starts in `<worktreeRoot>/job-<key>`, a folder with no repo, and the start message lists each repo label with its folder, the last part of its `path`, as `Bao (bao-browser)`. That lead picks one and adds it with `ticket.ts label <name>`, which takes only a label the config maps to a repo or the folder of exactly one repo, then exits. Why folders: leads see folders, passed one where a label differed, and got refused; one with only the labels searched `~/.config` for the map and printed unrelated credential files into its log ([ALE-1007](https://linear.app/aaalexliu/issue/ALE-1007)). The state names the folder with no repo as the lead's `dir`, so the runner's next pass starts a fresh lead in the worktree, with every event since the ticket was filed; with a webhook that pass is the backup poll. The ticket's checkout is `job-<key>-<slug>`, under the repo's own `worktreeRoot` if it names one and the top-level `worktreeRoot` if not, on branch `job/<key>-<slug>`, found there by key and reused; the runner never removes a checkout or resets a branch.
 
 ### Scheduled tickets
 
