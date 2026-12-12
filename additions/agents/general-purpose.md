@@ -1,6 +1,6 @@
 ---
 name: general-purpose
-description: Answer one focused question from local files with read, grep, find and ls only. No shell (so no git), web, MCP (so no Linear), edits or subagents.
+description: Read files and answer one focused research or code question.
 tools: [read, grep, find, ls]
 ---
 

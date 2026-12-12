@@ -13,7 +13,7 @@ cp "$here/../prompts/judge.md" "$dir/prompts/"
 printf '#!/bin/sh\ncat %s\n' "$here/$name.ticket.txt" > "$dir/ticket.ts"
 chmod +x "$dir/ticket.ts"
 cd "$dir"
-pi -p --no-session --model "$model" "You are the judge. Prompts: $dir/prompts. Follow the Judging section of $dir/prompts/judge.md.
+pi -p --no-session --model "$model" "You are the judge. Runner tools: $dir/. Prompts: $dir/prompts. Follow the Judging section of $dir/prompts/judge.md.
 
 $(cat "$here/$name.question.md")" | tee "$dir/reply"
 expect=$(cat "$here/$name.expect")

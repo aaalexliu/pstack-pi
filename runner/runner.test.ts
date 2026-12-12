@@ -1899,6 +1899,9 @@ test('once the no-repo lead adds the repo label and exits, the next poll starts 
   assert.equal(lead?.cwd, realpathSync(t.dirOf(1)), 'the second lead runs in the repo worktree');
   assert.equal(git(t.dirOf(1), 'rev-parse', '--abbrev-ref', 'HEAD'), 'job/ale-1-job-number-1');
   assert.match(lead.input, /\nBranch: job\/ale-1-job-number-1\. Base: main\. Review model: review-model\./);
+  const tools = lead.input.match(/ Runner tools: (\S+)\. Prompts: (\S+)\.\n/);
+  assert.deepEqual(tools?.slice(1), [`${import.meta.dirname}/`, `${import.meta.dirname}/prompts/`], 'the start message names the runner folder and its prompts folder as absolute paths (ALE-1008)');
+  assert.ok(existsSync(path.join(tools![1], 'ticket.ts')) && existsSync(path.join(tools![2], 'lead.md')));
   assert.match(lead.input, /Events since your last start:\n- 2026-01-01T00:00:00Z The ticket was filed\.\n- 2026-01-01T00:00:01Z ALE-1: Alex Example delegated it to runner test\n\n/);
   assert.notEqual(lead.session, t.leads()[0].session, 'a fresh session in the worktree');
   assert.equal(t.asks().length, 0);
