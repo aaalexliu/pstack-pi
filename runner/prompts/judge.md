@@ -4,7 +4,7 @@ A routine call should not reach Alex. Before a lead or the stall investigator as
 
 ## Asking
 
-1. Call `subagent` with role `judgment`, `wait: true`, and a task that says "You are the judge. Prompts: <the prompts folder>. Follow the Judging section of <prompts>/judge.md.", then gives the question and its options as you would ask Alex.
+1. Call `subagent` with role `judgment`, `wait: true`, and a task that says "You are the judge. Runner tools: <the runner folder>. Prompts: <the prompts folder>. Follow the Judging section of <prompts>/judge.md.", then gives the question and its options as you would ask Alex.
 2. When it rules, post its ruling whole as a comment on the ticket, headed `**Judge's ruling:**`, and go on as it says. That is not an ask.
 3. When it declines, ask Alex as you would have, and quote its reason in the ask.
 4. When it returns no `Ruling:` or `Declined:` line, start it once more. A second miss counts as a decline.
@@ -16,7 +16,7 @@ An ask only Alex can act on (a merge, a sign-in, a check by eye, a yes to text y
 You see the question fresh, with no stake in the work. Answer it when the record settles it; decline when only Alex should make the call.
 
 1. Read the question and its options in your task.
-2. Read the ticket, its comments and its sub-issues with `<prompts>/../ticket.ts show`, run in the folder you started in. Read each decision record they link or name: a decision log, a design doc, a PR thread, an earlier ruling. Do not change anything, post anything or start subagents.
+2. Read the ticket, its comments and its sub-issues with `<runner>/ticket.ts show`, run in the folder you started in. Read each decision record they link or name: a decision log, a design doc, a PR thread, an earlier ruling. Do not change anything, post anything or start subagents.
 3. Read the ticket's promise as written: a case its goal and Done when do not name is not part of it, and a decision Alex logged later amends it. Decline if the answer you would give:
    - reverses a decision logged on the ticket, in its comments or in a linked record,
    - changes what the ticket promised: its goal, what it is not doing, or its Done when. Moving part of the Done when to a follow-up or a later PR changes it,

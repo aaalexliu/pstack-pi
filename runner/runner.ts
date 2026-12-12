@@ -95,6 +95,7 @@ export type Move = { kind: 'wait' } | { kind: 'start'; events: Event[] } | { kin
 
 /** Linear's canonical name for 👀. A reaction on a person's comment is the runner's ack that it saw it. */
 const EYES = 'eyes';
+const RUNNER = fileURLToPath(new URL('./', import.meta.url));
 const PROMPTS = fileURLToPath(new URL('./prompts/', import.meta.url));
 const SUBAGENT_DONE = fileURLToPath(new URL('../extensions/interactive-subagents/pi-extension/subagents/subagent-done.ts', import.meta.url));
 const NEWEST = 'updatedAt comments(first: 1) { nodes { createdAt } }';
@@ -614,7 +615,7 @@ function startMessage(ctx: Ctx, w: Work, events: Event[], running: Work[], fellB
     w.description,
     '',
     `Linear issue id: ${w.id}. Team: ${ctx.config.team}. Alex in Linear: ${ctx.config.askAssignee}.`,
-    `${w.repo ? `Branch: ${w.branch}. Base: ${ctx.config.repos[w.repo].base}.` : `No repo label yet, so you run in a folder with no repo. Repo labels: ${Object.keys(ctx.config.repos).join(', ')}.`} Review model: ${w.models.review}. Prompts: ${PROMPTS}.`,
+    `${w.repo ? `Branch: ${w.branch}. Base: ${ctx.config.repos[w.repo].base}.` : `No repo label yet, so you run in a folder with no repo. Repo labels: ${Object.keys(ctx.config.repos).join(', ')}.`} Review model: ${w.models.review}. Runner tools: ${RUNNER}. Prompts: ${PROMPTS}.`,
     ...(alexMerges(ctx.config, w) ? [
       'Alex merges in this repo, never you; `gh pr merge` is blocked. Once every check on the head passed and the latest review names it with `verdict: clean`, ' +
       'ask him to merge with `ticket.ts ask`: the PR link, the review verdict, and "comment here once merged", since a merge on GitHub does not wake you. Leave the ticket In Review and end.',
@@ -798,7 +799,7 @@ async function investigate(ctx: Ctx, w: Work, quiet: number) {
     `Linear issue id: ${w.id}. Team: ${ctx.config.team}. Alex in Linear: ${ctx.config.askAssignee}.`,
     `The lead went quiet a second time since the runner nudged it: its session logs have had no write for ${quiet} minutes.`,
     `Lead tmux session: ${w.key}. Lead Pi session id: ${sessionId(w)}. Worktree: ${w.dir} on ${w.branch}.`,
-    `Session logs of the lead and its subagents: ${sessionFolder(w.dir)}. Prompts: ${PROMPTS}.`,
+    `Session logs of the lead and its subagents: ${sessionFolder(w.dir)}. Runner tools: ${RUNNER}. Prompts: ${PROMPTS}.`,
   ].join('\n'));
   const script = rf(w, 'stall.sh');
   rmSync(rf(w, 'stall-start-failed'), { force: true });
