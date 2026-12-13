@@ -115,7 +115,7 @@ console.log(record.split('\\n').slice(0, 4).join('\\n'));
 `, { mode: 0o755 });
   const env = {
     ...process.env, PATH: `${file('bin')}:${process.env.PATH}`, JOB_RUNNER_PI: file('bin/pi'), JOB_RUNNER_CONFIG: file('config.json'),
-    NODE_OPTIONS: `--import ${file('linear.mjs')}`, PI_SESSION_ID: LEAD, STUB_REVIEW: stub, TMPDIR: dir,
+    NODE_OPTIONS: `--import ${file('linear.mjs')}`, PI_SESSION_ID: LEAD, PI_SESSION_FILE: undefined as string | undefined, STUB_REVIEW: stub, TMPDIR: dir,
   };
   /** Runs the command in the lead's worktree, or in `cwd` under the temp folder. */
   const review = (args: string[], extra: Record<string, string | undefined> = {}, cwd = 'job-ale-9-thing') => {
@@ -347,6 +347,15 @@ test("a sub-lead's worktree, the lead's path plus -<sub-issue key>, finds the le
   assert.equal(lost.code, 1);
   assert.match(lost.err, /^review: no \.runner\/work\.json in \S+\/bin or above it/);
   assert.equal(t.records().length, 1, 'no reviewer ran without a ticket');
+});
+
+test("a folder outside any checkout, such as a second worktree or /tmp, finds the ticket of the lead's Pi session", () => {
+  const t = setup();
+  const session = t.fill('{dir}/lead.jsonl');
+  writeFileSync(session, `${JSON.stringify({ type: 'session', version: 3, id: LEAD, timestamp: '2026-01-02T00:00:00Z', cwd: t.fill('{dir}/job-ale-9-thing') })}\n`);
+  const r = t.review(['7', '--round', '1', '--trigger', 'first'], { PI_SESSION_FILE: session }, 'bin');
+  assert.equal(r.code, 0, r.err);
+  assert.equal(t.pi()[t.pi().indexOf('--name') + 1], 'review ALE-9 PR 7 round 1');
 });
 
 test("a round asked for right after a push, while GitHub still shows the PR's old head, waits for GitHub to show the pushed branch tip and reviews it", () => {
