@@ -34,3 +34,25 @@ test('packed real Pi reads a file as the bash call before it in the same message
     ] },
   });
 });
+
+test('packed real Pi reads a whole file when offset and limit arrive as the string "null"', async () => {
+  const expected = 'Null read finished.';
+  await runPiSmoke({
+    expectedText: expected,
+    expectedRequests: 3,
+    prompt: 'Write the file, then read it.',
+    fixture: { script: [
+      { reply: { kind: 'tools', calls: [
+        { id: 'seed', name: 'bash', arguments: { command: "printf 'one\\ntwo\\nthree' > lines.txt" } },
+      ] } },
+      { reply: { kind: 'tools', calls: [
+        { id: 'whole', name: 'read', arguments: { path: 'lines.txt', offset: 'null', limit: 'null' } },
+        { id: 'one', name: 'read', arguments: { path: 'lines.txt', offset: 2, limit: 1 } },
+      ] } },
+      { reply: { kind: 'text', text: expected }, check: (request) => {
+        assert.equal(toolResult(request, 'whole'), 'one\ntwo\nthree', 'a "null" offset and limit read the whole file');
+        assert.equal(toolResult(request, 'one').split('\n\n')[0], 'two', 'a numeric offset and limit read one line');
+      } },
+    ] },
+  });
+});

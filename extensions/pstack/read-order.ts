@@ -1,4 +1,5 @@
 import { createReadToolDefinition, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import type { Static } from 'typebox';
 
 interface RunningCall {
   name: string;
@@ -38,8 +39,16 @@ export function registerReadOrder(pi: ExtensionAPI): void {
 
   const read = (cwd: string) => createReadToolDefinition(cwd, { autoResizeImages: pi.getSettings().images?.autoResize ?? true });
 
+  const definition = createReadToolDefinition(process.cwd());
   pi.registerTool({
-    ...createReadToolDefinition(process.cwd()),
+    ...definition,
+    // Some models send a left-out offset or limit as the string "null", which fails Pi's number check.
+    // Drop such a field before validation, so the call reads as if the model had left it out.
+    prepareArguments(args) {
+      const prepared = { ...(args as Record<string, unknown>) };
+      for (const key of ['offset', 'limit']) if (prepared[key] === 'null') delete prepared[key];
+      return prepared as Static<typeof definition.parameters>;
+    },
     async execute(toolCallId, params, signal, onUpdate, ctx) {
       await Promise.all(earlierWrites(toolCallId));
       return read(ctx.cwd).execute(toolCallId, params, signal, onUpdate, ctx);
