@@ -337,8 +337,9 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
         },
       };
     },
-    /** Runs the lead's `ticket` command in `cwd`, a lead's worktree by default, against this fake Linear. */
-    ticket: (cwd: string, ...argv: string[]) => ticketCommand(argv, { cwd, config, fetchFn: fakeFetch as typeof fetch, stdin: () => 'From standard input.\n' }),
+    /** Runs the lead's `ticket` command in `cwd`, from a Pi session with `session` as its file, against this fake Linear. */
+    ticket: (where: string | { cwd: string; session: string }, ...argv: string[]) =>
+      ticketCommand(argv, { ...(typeof where === 'string' ? { cwd: where } : where), config, fetchFn: fakeFetch as typeof fetch, stdin: () => 'From standard input.\n' }),
     leads: () => lines(file('pi.log')).map((line) => JSON.parse(line)),
     tmux: () => lines(file('tmux.log')).map((line) => JSON.parse(line) as string[]),
     /** The asks on a ticket. */
@@ -523,6 +524,27 @@ test('ticket comment in a sub-lead\'s checkout, or a folder in it, posts on its 
   assert.equal(await t.ticket(path.join(subLead, 'runner'), 'comment', '-'), 'Commented on ALE-50.');
   assert.equal(t.issue('ALE-50')!.comments.length, 2);
   assert.equal(t.issue('ALE-1')!.comments.filter((c) => !c.body.startsWith('**Runner:**')).length, 0, 'none on the parent');
+});
+
+test('ticket run outside any checkout, as in a second worktree or /tmp, finds the ticket of the Pi session that runs it; a checkout still wins', async () => {
+  const t = setup([issue(1)]);
+  await t.run('--once');
+  t.addIssue(issue(50, { parent: 'id-1', delegate: null, labels: [] }));
+  const subLead = `${t.dirOf(1)}-ALE-50`;
+  mkdirSync(subLead);
+  /** A Pi session file that started in `cwd`, as Pi writes it: a header line, then entries. */
+  const session = (cwd: string) => {
+    const file = path.join(t.root, `${path.basename(cwd)}.jsonl`);
+    writeFileSync(file, `${JSON.stringify({ type: 'session', version: 3, id: 's-1', timestamp: '2026-01-02T00:00:00Z', cwd })}\n{"type":"model_change"}\n`);
+    return file;
+  };
+  const scratch = mkdtempSync(path.join(os.tmpdir(), 'job-runner-scratch-'));
+  assert.equal(await t.ticket({ cwd: scratch, session: session(t.dirOf(1)) }, 'comment', '-'), 'Commented on ALE-1.', "a lead's session");
+  assert.equal(await t.ticket({ cwd: scratch, session: session(subLead) }, 'comment', '-'), 'Commented on ALE-50.', "a sub-lead's session, never its parent");
+  assert.equal(await t.ticket({ cwd: subLead, session: session(t.dirOf(1)) }, 'comment', '-'), 'Commented on ALE-50.', "a sub-lead's checkout wins over the session");
+  await assert.rejects(t.ticket({ cwd: scratch, session: session(t.root) }, 'show'), new RegExp(`no \\.runner/work\\.json in ${scratch} or above it, nor in ${t.root}, where this Pi session started, or above it`));
+  await assert.rejects(t.ticket({ cwd: scratch, session: path.join(t.root, 'missing.jsonl') }, 'show'), /no \.runner\/work\.json in \S+ or above it; run this/);
+  assert.deepEqual([t.issue('ALE-1')!.comments.filter((c) => !c.body.startsWith('**Runner:**')).length, t.issue('ALE-50')!.comments.length], [1, 2]);
 });
 
 test('ticket comment COMMENT ID takes a full id, its first 8 characters or its Linear link, and replies in that thread on the issue that holds it', async () => {
@@ -808,7 +830,7 @@ test('ticket checks its arguments and its file before it calls Linear', async ()
 
 test('the ticket CLI prints usage with exit 64, and an error with exit 1', () => {
   const cli = path.join(import.meta.dirname, 'ticket.ts');
-  const run = (...args: string[]) => spawnSync(cli, args, { cwd: os.tmpdir(), encoding: 'utf8', env: { ...process.env, JOB_RUNNER_CONFIG: '/nonexistent' } });
+  const run = (...args: string[]) => spawnSync(cli, args, { cwd: os.tmpdir(), encoding: 'utf8', env: { ...process.env, JOB_RUNNER_CONFIG: '/nonexistent', PI_SESSION_FILE: undefined } });
   const usage = run('ask');
   assert.deepEqual([usage.status, usage.stdout], [64, '']);
   assert.match(usage.stderr, /^usage: ticket show \[KEY\]\n/);

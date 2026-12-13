@@ -39,18 +39,25 @@ type Shown = {
 /**
  * The ticket the runner started this lead for: `.runner/work.json` in `cwd` or the nearest folder above it. A sub-lead's
  * worktree is the lead's path plus `-<sub-issue key>`, so each folder also tries the folders its name extends, longest
- * first; found there, `sub` is that sub-issue key.
+ * first; found there, `sub` is that sub-issue key. When none is, the same search runs from the folder the calling Pi session
+ * started in, the `cwd` in the header of its `session` file ($PI_SESSION_FILE), so a lead working in a second worktree
+ * or `/tmp` still finds its own ticket. Pi sets that variable for each session's commands, and the runner starts each
+ * lead and sub-lead in its own checkout, so a sub-lead finds its sub-issue, never the parent.
  */
-export function findWork(cwd: string): Work & { sub?: string } {
-  for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
-    const name = path.basename(dir);
-    const found = [name.length, ...[...name.matchAll(/-/g)].reverse().map((dash) => dash.index)].find((end) => existsSync(path.join(path.dirname(dir), name.slice(0, end), '.runner', 'work.json')));
-    if (found !== undefined) {
-      const work: Work = JSON.parse(readFileSync(path.join(path.dirname(dir), name.slice(0, found), '.runner', 'work.json'), 'utf8'));
-      return found < name.length ? { ...work, sub: name.slice(found + 1) } : work;
+export function findWork(cwd: string, session?: string): Work & { sub?: string } {
+  const started: string | undefined = session && existsSync(session) ? JSON.parse(readFileSync(session, 'utf8').split('\n')[0]).cwd : undefined;
+  for (const start of started ? [cwd, started] : [cwd]) {
+    for (let dir = path.resolve(start); ; dir = path.dirname(dir)) {
+      const name = path.basename(dir);
+      const found = [name.length, ...[...name.matchAll(/-/g)].reverse().map((dash) => dash.index)].find((end) => existsSync(path.join(path.dirname(dir), name.slice(0, end), '.runner', 'work.json')));
+      if (found !== undefined) {
+        const work: Work = JSON.parse(readFileSync(path.join(path.dirname(dir), name.slice(0, found), '.runner', 'work.json'), 'utf8'));
+        return found < name.length ? { ...work, sub: name.slice(found + 1) } : work;
+      }
+      if (dir === path.dirname(dir)) break;
     }
-    if (dir === path.dirname(dir)) throw new Error(`no .runner/work.json in ${cwd} or above it; run this in the worktree the runner, or your lead, started you in`);
   }
+  throw new Error(`no .runner/work.json in ${cwd} or above it${started ? `, nor in ${started}, where this Pi session started, or above it` : ''}; run this in the worktree the runner, or your lead, started you in`);
 }
 
 /** The repo label a lead names: the label, or the folder of exactly one repo, since leads see folders more than labels. */
@@ -67,7 +74,7 @@ const local = (at: string) => new Date(at).toLocaleString('en-US', { month: 'sho
  * The lead's Linear commands for its own ticket. They go through the runner's Linear client, so a lead asks Alex
  * exactly as the runner does: one comment that mentions him. Returns what to print.
  */
-export async function ticket(argv: string[], o: { cwd: string; config?: Config; fetchFn?: typeof fetch; stdin?: () => string }): Promise<string> {
+export async function ticket(argv: string[], o: { cwd: string; session?: string; config?: Config; fetchFn?: typeof fetch; stdin?: () => string }): Promise<string> {
   const [command, ...args] = argv;
   const arity: Record<string, number[]> = { show: [0, 1], comment: [1, 2], edit: [2], 'sub-issue': [2], 'follow-up': [2, 3, 4], 'in-review': [0], done: [0, 1], cancel: [1, 2], ask: [1], label: [1], checkout: [1] };
   if (!command || !arity[command]?.includes(args.length)) throw new Usage(USAGE);
@@ -76,7 +83,7 @@ export async function ticket(argv: string[], o: { cwd: string; config?: Config; 
     if (!text.trim()) throw new Error(`${file === '-' ? 'standard input' : file} is empty`);
     return text;
   };
-  const work = findWork(o.cwd);
+  const work = findWork(o.cwd, o.session);
   const config = o.config ?? loadConfig(configFile());
   const linear = linearClient(config, o.fetchFn ?? fetch);
   const read = async (id = work.id) => (await linear.gql<{ issue: Shown }>(
@@ -291,7 +298,7 @@ export async function ticket(argv: string[], o: { cwd: string; config?: Config; 
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    console.log(await ticket(process.argv.slice(2), { cwd: process.cwd() }));
+    console.log(await ticket(process.argv.slice(2), { cwd: process.cwd(), session: process.env.PI_SESSION_FILE }));
   } catch (error) {
     console.error(error instanceof Usage ? error.message : `ticket: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = error instanceof Usage ? 64 : 1;
