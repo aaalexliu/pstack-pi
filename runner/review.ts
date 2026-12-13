@@ -13,7 +13,7 @@
 // or, for a failure already on the base, the base tip or an ancestor of it; or `Repro: none`; it exits 1 otherwise, so a bug fix's missing red commit costs no round. It also exits 1 when the body, a file
 // the PR changes, or a local file a word of the body names holds the lead's checkout path, since the reviewer reruns the proof elsewhere.
 // The ticket's key, title, description and review model come from the .runner/work.json the runner writes, found as
-// `ticket.ts` finds it, so it works in a sub-lead's worktree too. When a `Fixes` line in the PR body names a sub-issue
+// `ticket.ts` finds it, so it works in a sub-lead's worktree, and in any folder from a session the runner started, too. When a `Fixes` line in the PR body names a sub-issue
 // of the ticket, that sub-issue is the reviewer's goal, and the ticket and its other sub-issues are context only.
 // The reviewer runs with this folder first on PATH, so a PR's proof that calls `vm-slot`, `screen-lock` or `heavy-slot` by bare name
 // runs as written. JOB_RUNNER_PI replaces the pi binary, and JOB_RUNNER_HEAD_WAIT_MS the minute, for tests.
@@ -69,7 +69,7 @@ if (!askedBy) fail('PI_SESSION_ID is not set; run this from the lead or sub-lead
 
 let work: ReturnType<typeof findWork>;
 try {
-  work = findWork(process.cwd());
+  work = findWork(process.cwd(), process.env.PI_SESSION_FILE);
 } catch (error) {
   fail((error as Error).message);
 }

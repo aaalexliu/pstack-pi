@@ -830,7 +830,7 @@ test('ticket checks its arguments and its file before it calls Linear', async ()
 
 test('the ticket CLI prints usage with exit 64, and an error with exit 1', () => {
   const cli = path.join(import.meta.dirname, 'ticket.ts');
-  const run = (...args: string[]) => spawnSync(cli, args, { cwd: os.tmpdir(), encoding: 'utf8', env: { ...process.env, JOB_RUNNER_CONFIG: '/nonexistent' } });
+  const run = (...args: string[]) => spawnSync(cli, args, { cwd: os.tmpdir(), encoding: 'utf8', env: { ...process.env, JOB_RUNNER_CONFIG: '/nonexistent', PI_SESSION_FILE: undefined } });
   const usage = run('ask');
   assert.deepEqual([usage.status, usage.stdout], [64, '']);
   assert.match(usage.stderr, /^usage: ticket show \[KEY\]\n/);
