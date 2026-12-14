@@ -802,11 +802,18 @@ test('ticket checkout gives a sub-lead its own copy of the lead\'s repo, or a li
   assert.equal(await t.ticket(lead, 'checkout', 'ALE-50'), `${sub} already exists; use it as it is.`);
   await assert.rejects(t.ticket(lead, 'checkout', 'ALE-404'), /ALE-404 is not one of ALE-1's sub-issues/);
 
+  const why = issue(9, { state: 'In Progress', delegate: null });
+  t.addIssue(why);
   writeFileSync(path.join(t.config.worktreeRoot, 'copy-on-write-off'), 'https://linear.app/x/issue/ALE-9\n');
   const off = await t.ticket(lead, 'checkout', 'ALE-51');
   assert.match(off, /as a linked worktree, which shares your stash and branches, since .*copy-on-write-off exists$/);
   assert.notEqual(git(`${lead}-ALE-51`, 'rev-parse', '--git-common-dir'), '.git');
   assert.equal(git(`${lead}-ALE-51`, 'branch', '--show-current'), 'job/ale-1-job-number-1-ale-51');
+  // Once the ticket that turned copies off is Done, the next checkout deletes the file and makes a copy.
+  why.state = 'Done';
+  t.addIssue(issue(52, { parent: 'id-1', delegate: null, labels: [] }));
+  assert.match(await t.ticket(lead, 'checkout', 'ALE-52'), /a copy-on-write copy with its own \.git\.$/);
+  assert.ok(!existsSync(path.join(t.config.worktreeRoot, 'copy-on-write-off')));
 });
 
 test('ticket checks its arguments and its file before it calls Linear', async () => {
