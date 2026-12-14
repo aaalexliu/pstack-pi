@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { Config, Repo } from './runner.ts';
@@ -40,16 +40,11 @@ export async function copiesOff(config: Pick<Config, 'worktreeRoot'>, closed: (k
     const done = await closed(key).catch((error) => { console.error(`${file} names ${key}, and Linear could not say if it is closed, so copies stay off`, error); return false; });
     if (!done) return true;
   }
-  // A lead may write a new reason while Linear answers. Move the file aside, and delete it only if it still holds what was
-  // checked; otherwise put it back, unless a newer one is already in place, and check again.
-  const aside = `${file}.${process.pid}`;
-  try { renameSync(file, aside); } catch { return copiesOff(config, closed); }
-  if (readFileSync(aside, 'utf8') !== text) {
-    try { linkSync(aside, file); } catch { /* a newer reason is in place */ }
-    rmSync(aside);
-    return copiesOff(config, closed);
-  }
-  rmSync(aside);
+  // A lead may write a new reason while Linear answers: check that one instead. A reason written between this read and
+  // the delete is lost, as one written just after a start found no file always was. That costs one copy attempt at most:
+  // a copy that fails falls back to a linked worktree, and its lead hears to write the file again.
+  if (existsSync(file) && readFileSync(file, 'utf8') !== text) return copiesOff(config, closed);
+  rmSync(file, { force: true });
   console.log(`Deleted ${file}: ${keys.join(', ')} closed, so copies are on again`);
   return false;
 }
