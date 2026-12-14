@@ -141,6 +141,7 @@
     "extensions/profiles/config.ts",
     "extensions/profiles/index.ts",
     "extensions/pstack/bash-head-tail.ts",
+    "extensions/pstack/codemode-images.ts",
     "extensions/pstack/export-session.ts",
     "extensions/pstack/image-budget.ts",
     "extensions/pstack/index.ts",

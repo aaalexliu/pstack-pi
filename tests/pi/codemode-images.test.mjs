@@ -75,7 +75,7 @@ test('packed real Pi shows the read images a codemode script prints as text, wit
         assert.equal(result.tool_call_id, 'script');
         const text = typeof result.content === 'string' ? result.content : JSON.stringify(result.content);
         assert.doesNotMatch(text, /[A-Za-z0-9+/]{100}/u, 'the script output holds no base64');
-        for (const name of names) assert.match(text, new RegExp(`after ${name.replace('.', '\\.')}`, 'u'), `the output keeps "after ${name}"`);
+        for (const name of names) assert.ok(text.includes(`after ${name}`), `the output keeps "after ${name}"`);
         const shown = JSON.stringify(after).match(/data:image\/png;base64,[A-Za-z0-9+/=]+/gu) ?? [];
         assert.deepEqual(shown, pngs.map((png) => `data:image/png;base64,${png.toString('base64')}`), 'the model sees the three images, in order');
       } },
