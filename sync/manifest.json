@@ -682,7 +682,7 @@
       "source": "skills/how/SKILL.md",
       "destination": "skills/how/SKILL.md",
       "expectedBlob": "dbddbecf2a911a5216c3a611f20bf95db809a938",
-      "reason": "Replace the Cursor Task spawn with one bounded Pi leaf reader, and answer narrow questions in the session. Keep the outside-product documentation check. Explanations lead with the surrounding workflow, one concrete example, and no coined phase name.",
+      "reason": "Replace the Cursor Task spawn with one bounded Pi leaf reader, and answer narrow questions in the session. Keep the outside-product documentation check.",
       "transforms": [
         {
           "find": "Spawn one Task subagent with `subagent_type: generalPurpose` and `readonly: true` that explores and explains in one pass.",
@@ -692,11 +692,6 @@
         {
           "find": "If the scope is ambiguous, state your interpretation and explore. The user can redirect.",
           "replace": "If the scope is ambiguous, state your interpretation and explore. The user can redirect. When the answer depends on an outside product, the parent reads its documentation alongside the code, gives the reader bounded extracts, and separates documented guarantees from assumptions.",
-          "count": 1
-        },
-        {
-          "find": "Explore the codebase to answer \"how does X work?\" questions.\n",
-          "replace": "Explore the codebase to answer \"how does X work?\" questions. The reader is not in the weeds of this codebase. Lead with the surrounding workflow: who acts, in what order, and what someone watching would see. Then one concrete example. Use a failure example when the point is a bug, a race, or an edge. Keep file and function names as places to look. Those names are not the explanation. Do not invent a short name for a phase. Use a name only if the code, the docs, or the user already use it, and say what it is the first time.\n",
           "count": 1
         }
       ]
@@ -1009,7 +1004,7 @@
       "source": "skills/poteto-mode/SKILL.md",
       "destination": "skills/poteto-mode/SKILL.md",
       "expectedBlob": "057af2d980ae336d8a64910b7ca95946e2c1bbdf",
-      "reason": "Preserve upstream workflow and output; change host-specific runtime boundaries and unavailable paths only. Map Task defaults, Cursor model slugs, and the worker.md kickoff to the `subagent` tool and the Pi role map. Explanations lead with the surrounding workflow, one concrete example, and no coined phase name.",
+      "reason": "Preserve upstream workflow and output; change host-specific runtime boundaries and unavailable paths only. Map Task defaults, Cursor model slugs, and the worker.md kickoff to the `subagent` tool and the Pi role map.",
       "transforms": [
         {
           "find": "description: poteto's agent style for concise, detailed responses, deliberate subagents, unslopped prose, simple code, and verified work. Use for poteto, /poteto-mode, or requests to work in this style.\ndisable-model-invocation:",
@@ -1089,11 +1084,6 @@
         {
           "find": "Resume an existing subagent only when the work needs state that lives in it and is costly to move: its checkout, its uncommitted changes, or a process it still runs.\n",
           "replace": "Resume an existing subagent with `subagent_resume` and its `session-path` only when the work needs state that lives in it and is costly to move: its checkout, its uncommitted changes, or a process it still runs.\n\n## Host boundary\n\nInvoke bundled skills with `/skill:<name>` or read their installed files. The parent owns orchestration, forge actions, root todos, runtime probes for read-only children, and integration. Missing surface access blocks verification. No persistent background wake or nested resume is promised. Send live stop or cancellation only if exposed; confirm exit and reconcile artifacts before reusing writable scope. Children never resume or delegate. Missing delegation requires local work with a separate review pass and disclosure of lost independence.\n",
-          "count": 1
-        },
-        {
-          "find": "Lead with what changes for the user.",
-          "replace": "Lead with what changes for the user. **The reader is not in this code.** When a reply explains a behavior, a finding, or a design choice, lead with the surrounding workflow: who acts, in what order, and what someone watching would see. Then one concrete example. Use a failure example when the point is a bug, a race, or an edge. Keep file and function names as places to look. Those names are not the explanation. Do not invent a short name for a phase. Use a name only if the code, the docs, or the user already use it, and say what it is the first time.",
           "count": 1
         },
         {
@@ -1278,13 +1268,8 @@
       "source": "skills/poteto-mode/playbooks/investigation.md",
       "destination": "skills/poteto-mode/playbooks/investigation.md",
       "expectedBlob": "854d56f69388e24d0d9262cb6b545e1484873ca1",
-      "reason": "Explanations lead with the surrounding workflow, a concrete failure example, and no coined phase name.",
+      "reason": "Drop the babysit gate and the unslop step: merge gates and prose routes go.",
       "transforms": [
-        {
-          "find": "3. Produce the output (Overview / Key Concepts / How It Works / Where Things Live / Gotchas), or a recommendation with a tradeoffs table if the request is a decision between alternatives.\n4. Apply the **unslop** skill to the reply.",
-          "replace": "3. Produce the output (Overview / Key Concepts / How It Works / Where Things Live / Gotchas), or a recommendation with a tradeoffs table if the request is a decision between alternatives. The reader is not in the weeds of this codebase. Lead with the surrounding workflow: who acts, in what order, and what someone watching would see. Then one concrete example. Use a failure example when the point is a bug, a race, or an edge. Keep file and function names as places to look. Those names are not the explanation. Do not invent a short name for a phase. Use a name only if the code, the docs, or the user already use it, and say what it is the first time.\n4. Apply the **unslop** skill to the reply.",
-          "count": 1
-        },
         {
           "find": "\n4. Apply the **unslop** skill to the reply.",
           "replace": "",
@@ -4266,7 +4251,7 @@
     {
       "kind": "transform",
       "source": "skills/teach/SKILL.md",
-      "reason": "Parent-owned research and available visual tools. The person is not in this code: workflow and one example first, then anchors, and no coined phase name.",
+      "reason": "Parent-owned research and available visual tools.",
       "destination": "skills/teach/SKILL.md",
       "expectedBlob": "6146b65c4543af52c2693e844fc0ac4e4c010fae",
       "transforms": [
@@ -4278,11 +4263,6 @@
         {
           "find": ", don't settle for describing it in words",
           "replace": " with an available parent image tool, don't settle for describing it in words. If no image tool is available, draw the same progressive picture with ASCII or an allowed parent SVG/HTML output and state the limitation; do not change the target code",
-          "count": 1
-        },
-        {
-          "find": "Listing functions and constants is reference, not teaching.",
-          "replace": "Listing functions and constants is reference, not teaching. The reader is not in the weeds of this codebase. Lead with the surrounding workflow: who acts, in what order, and what someone watching would see. Then one concrete example. Use a failure example when the point is a bug, a race, or an edge. Keep file and function names as places to look. Those names are not the explanation. Do not invent a short name for a phase. Use a name only if the code, the docs, or the user already use it, and say what it is the first time.",
           "count": 1
         }
       ]
@@ -4340,18 +4320,9 @@
       ]
     },
     {
-      "kind": "transform",
+      "kind": "copy",
       "source": "skills/why/SKILL.md",
-      "destination": "skills/why/SKILL.md",
-      "expectedBlob": "99397830ddc11c8d7118272a4a3b2e59c8803891",
-      "reason": "Present the answer as a workflow and one concrete example before the evidence. Do not coin a phase name.",
-      "transforms": [
-        {
-          "find": "and say what the record does not answer.\n",
-          "replace": "and say what the record does not answer.\n\nThe reader is not in the weeds of this codebase. Lead with the surrounding workflow: who acts, in what order, and what someone watching would see. Then one concrete example. Use a failure example when the point is a bug, a race, or an edge. Keep file and function names as places to look. Those names are not the explanation. Do not invent a short name for a phase. Use a name only if the code, the docs, or the user already use it, and say what it is the first time. Then the evidence. Keep its confidence wording.\n",
-          "count": 1
-        }
-      ]
+      "destination": "skills/why/SKILL.md"
     }
   ]
 }
