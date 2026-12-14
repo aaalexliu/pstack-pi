@@ -1168,10 +1168,10 @@
       "source": "skills/reflect/SKILL.md",
       "blob": "e7bcc3aa18174a4103fdafdf947c8098cc0d8e16",
       "mode": "100644",
-      "adaptationSha256": "832c320d48e068bcee0e1ba364a59afccd5d3c69bdc7a4cacb7c174119718e4e",
+      "adaptationSha256": "b540c4d4bccecbe80fe14f0848a98c7cdc81c9075376f1bf1a0fc6c3e3aceee4",
       "output": {
         "destination": "skills/reflect/SKILL.md",
-        "sha256": "f0a4e7627ace3f0efc42f20f7ba4b9dcae8b94a262f6f98acd57abc541fd3765",
+        "sha256": "fd79e610f38b5b8dbcb72148b629877cd2de55a8e61a2b45254907ccffbc5b90",
         "mode": "100644"
       }
     },

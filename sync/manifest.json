@@ -1939,7 +1939,7 @@
       "source": "skills/reflect/SKILL.md",
       "destination": "skills/reflect/SKILL.md",
       "expectedBlob": "e7bcc3aa18174a4103fdafdf947c8098cc0d8e16",
-      "reason": "Use the active Pi transcript and Pi skill locations instead of Cursor paths; route pstack-pi edits to source.",
+      "reason": "Use the active Pi transcript and Pi skill locations instead of Cursor paths; route pstack-pi edits to source, and general working-style findings to the user's own instructions.",
       "transforms": [
         {
           "find": "Read the whole transcript.",
@@ -1953,7 +1953,7 @@
         },
         {
           "find": "Read that skill first and drop what it already says clearly.",
-          "replace": "Read that skill first and drop what it already says clearly. A finding about how the user likes to work in general, such as how to reply, explain, or when to ask, is not about that skill. Route it to the user's own instructions, such as their `AGENTS.md` or memory files, never into a skill, where it would reach only sessions that load that skill.",
+          "replace": "Read that skill first and drop what it already says clearly. A finding about how the user likes to work in general, such as how to reply, explain, or when to ask, belongs in no skill, because a skill reaches only sessions that load it. Keep it anyway, and route it to the user's own `AGENTS.md` or memory file, with the same approval as a skill edit.",
           "count": 1
         }
       ]

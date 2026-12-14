@@ -57,7 +57,7 @@ The manifest contains the exact ordered `find`, `replace`, and `count` values fo
 | `skills/poteto-mode/playbooks/runtime-forensics.md` | Use available surface-control tools instead of assuming a control skill; parse large artifacts in a bounded leaf task. |
 | `skills/poteto-mode/playbooks/trace-forensics.md` | Rewrite `subagent (` phrasing to a bounded leaf task so the content gate stays clean. |
 | `skills/poteto-mode/playbooks/visual-parity.md` | Use available surface-control tools and an explicit local loop instead of control-skill and `/loop`. |
-| `skills/reflect/SKILL.md` | Use the active Pi transcript, Pi skill paths, and source edits for bundled skills instead of Cursor paths and installed-package edits. Route a finding about the user's general working style to the user's own `AGENTS.md` or memory, not into a skill: a session's lesson once landed in poteto-mode, where only poteto-mode sessions saw it. |
+| `skills/reflect/SKILL.md` | Use the active Pi transcript, Pi skill paths, and source edits for bundled skills instead of Cursor paths and installed-package edits. Keep a finding about the user's general working style, and route it to the user's own `AGENTS.md` or memory with the same approval as a skill edit, not into a skill: a session's lesson once landed in poteto-mode, where only poteto-mode sessions saw it. |
 | `skills/correct/SKILL.md` | Pi skill command only. |
 | `skills/principle-attack-the-premise/SKILL.md` | Drop `disable-model-invocation: true` so the model can load it by itself. |
 | `skills/principle-boundary-discipline/SKILL.md` | Drop `disable-model-invocation: true` so the model can load it by itself. |

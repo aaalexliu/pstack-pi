@@ -370,7 +370,7 @@
       "installed package": "Never edit an installed Pi package skill.",
       "bundled source": "a pstack-pi source edit in `sync/manifest.json` or `additions/skills/`",
       "other skills": "a copy in `.pi/skills/<skill>/` or `~/.pi/agent/skills/<skill>/`",
-      "general style to user instructions": "Route it to the user's own instructions, such as their `AGENTS.md` or memory files, never into a skill"
+      "general style to user instructions": "Keep it anyway, and route it to the user's own `AGENTS.md` or memory file, with the same approval as a skill edit."
     }
   },
   "skills/setup-pstack/SKILL.md": {
