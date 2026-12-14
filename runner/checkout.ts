@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { Config, Repo } from './runner.ts';
@@ -24,6 +24,30 @@ const succeeds = (cmd: string, args: string[], cwd: string) => must(cmd, args, c
 
 /** While this file exists, the runner and leads make linked worktrees instead of copies. It holds the link to the ticket that says why. */
 export const copyOff = (config: Pick<Config, 'worktreeRoot'>) => path.join(config.worktreeRoot, 'copy-on-write-off');
+
+/**
+ * Whether copies are off: `copy-on-write-off` exists and names a ticket that is not Done or Canceled, or names none, or
+ * Linear could not say. Once every ticket it names is closed, it deletes the file, so copies come back without anyone
+ * having to remember to (ALE-1064). A ticket's state alone counts, since a ticket filed by hand may not be delegated to the runner.
+ */
+export async function copiesOff(config: Pick<Config, 'worktreeRoot'>, closed: (key: string) => Promise<boolean>): Promise<boolean> {
+  const file = copyOff(config);
+  if (!existsSync(file)) return false;
+  const text = readFileSync(file, 'utf8');
+  const keys = [...new Set(text.match(/\b[A-Z][A-Z0-9]*-[1-9]\d*\b/g))];
+  if (!keys.length) return true;
+  for (const key of keys) {
+    const done = await closed(key).catch((error) => { console.error(`${file} names ${key}, and Linear could not say if it is closed, so copies stay off`, error); return false; });
+    if (!done) return true;
+  }
+  // A lead may write a new reason while Linear answers: check that one instead. A reason written between this read and
+  // the delete is lost, as one written just after a start found no file always was. That costs one copy attempt at most:
+  // a copy that fails falls back to a linked worktree, and its lead hears to write the file again.
+  if (existsSync(file) && readFileSync(file, 'utf8') !== text) return copiesOff(config, closed);
+  rmSync(file, { force: true });
+  console.log(`Deleted ${file}: ${keys.join(', ')} closed, so copies are on again`);
+  return false;
+}
 
 /** Whether a `package-lock.json` anywhere in the repo differs between two commits, so installed dependencies are stale. */
 const locksChanged = async (dir: string, from: string, to: string) => !await succeeds('git', ['diff', '--quiet', from, to, '--', ':(glob)**/package-lock.json'], dir);

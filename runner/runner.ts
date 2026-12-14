@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { copyCheckout, copyOff, refreshSeed } from './checkout.ts';
+import { copiesOff, copyCheckout, copyOff, refreshSeed } from './checkout.ts';
 import { createDueRoutines, parseSchedule, ROUTINE_MARK, startHold, type Routine } from './routines.ts';
 
 /**
@@ -250,13 +250,13 @@ export function linearClient(config: Config, fetchFn: typeof fetch) {
       }
       return nodes.sort((a, b) => b.state.type.localeCompare(a.state.type) || a.createdAt.localeCompare(b.createdAt));
     },
-    /** Whether the ticket with this key is Done, Canceled or no longer delegated to the runner. Throws when Linear has no such ticket. */
-    async closed(key: string): Promise<boolean> {
+    /** Whether the ticket with this key is Done or Canceled, and whether it is delegated to the runner. Throws when Linear has no such ticket. */
+    async ticket(key: string): Promise<{ closed: boolean; delegated: boolean }> {
       const { issue } = await gql<{ issue: { state: { type: string }; delegate: { name: string } | null } | null }>(
         'query IssueByKey($key: String!) { issue(id: $key) { state { type } delegate { name } } }', { key },
       );
       if (!issue) throw new Error(`Linear has no ticket ${key}`);
-      return ['completed', 'canceled'].includes(issue.state.type) || issue.delegate?.name !== config.runnerUser;
+      return { closed: ['completed', 'canceled'].includes(issue.state.type), delegated: issue.delegate?.name === config.runnerUser };
     },
     /**
      * The events and the runner's comments since `since` on the ticket and its sub-issues, or null when Linear finds
@@ -519,18 +519,18 @@ async function react(ctx: Ctx, events: Event[]) {
 
 const repoLocks = new Map<string, Promise<unknown>>();
 /** Runs one repo's checkout setup at a time: starts share its seed, and two worktree starts would fight over `.git/config.lock`. */
-function checkout(config: Config, repo: Repo, w: Work) {
-  const next = (repoLocks.get(repo.path) ?? Promise.resolve()).catch(() => {}).then(() => makeCheckout(config, repo, w));
+function checkout(ctx: Ctx, repo: Repo, w: Work) {
+  const next = (repoLocks.get(repo.path) ?? Promise.resolve()).catch(() => {}).then(() => makeCheckout(ctx, repo, w));
   repoLocks.set(repo.path, next);
   return next;
 }
 
 /**
  * Gives the ticket its checkout: a copy-on-write copy of the repo's seed, or a linked worktree while `copy-on-write-off`
- * exists or when the copy fails. Returns why it fell back, for the lead to report. It reuses the ticket's folder when it
+ * turns copies off or when the copy fails. Returns why it fell back, for the lead to report. It reuses the ticket's folder when it
  * exists, and never removes a checkout or resets a branch.
  */
-async function makeCheckout(config: Config, repo: Repo, w: Work): Promise<string | undefined> {
+async function makeCheckout({ config, linear }: Ctx, repo: Repo, w: Work): Promise<string | undefined> {
   let fellBack: string | undefined;
   if (existsSync(w.dir)) {
     // A lead may check out its PR branch, so any branch is fine; only a folder with another origin is refused.
@@ -538,7 +538,7 @@ async function makeCheckout(config: Config, repo: Repo, w: Work): Promise<string
     const top = await run('git', ['rev-parse', '--show-toplevel'], w.dir);
     const ours = top.code === 0 && realpathSync(top.out.trim()) === realpathSync(w.dir) && (await origin(w.dir)) === (await origin(repo.path));
     if (!ours) throw new Error(`${w.dir} exists but is not a worktree or copy of ${repo.path}, so the runner left it alone.`);
-  } else if (!existsSync(copyOff(config))) {
+  } else if (!await copiesOff(config, async (key) => (await linear.ticket(key)).closed)) {
     try {
       // Keyed by the repo's label, which the config keeps unique; two repos may share a folder name.
       const seed = path.join(path.dirname(w.dir), '.seeds', encodeURIComponent(w.repo));
@@ -672,7 +672,7 @@ function envScript(ctx: Ctx, w: Work, name: string, failed: string) {
 
 async function launch(ctx: Ctx, w: Work, events: Event[], running: Work[], seen: string) {
   let fellBack: string | undefined;
-  if (w.repo) fellBack = await checkout(ctx.config, ctx.config.repos[w.repo], w); else mkdirSync(rf(w, ''), { recursive: true });
+  if (w.repo) fellBack = await checkout(ctx, ctx.config.repos[w.repo], w); else mkdirSync(rf(w, ''), { recursive: true });
   if (!sessionId(w)) put(rf(w, 'session-id'), randomUUID());
   put(rf(w, 'input.md'), startMessage(ctx, w, events, running, fellBack));
   // The heartbeat reads the ticket from here, so it needs no Linear call and survives a runner restart.
@@ -877,7 +877,8 @@ async function reapClosed(ctx: Ctx, open: Issue[]) {
   for (const { key: name, dir } of await leadSessions()) {
     if (keys.has(name) || ['takeover', 'held'].some((m) => existsSync(path.join(dir, '.runner', m)))) continue;
     try {
-      if (await ctx.linear.closed(name)) await run(bin('tmux'), ['kill-session', '-t', session(name)], process.cwd());
+      const ticket = await ctx.linear.ticket(name);
+      if (ticket.closed || !ticket.delegated) await run(bin('tmux'), ['kill-session', '-t', session(name)], process.cwd());
     } catch (error) {
       console.error(`${name}: could not confirm the ticket is closed, so its session stays`, error);
     }

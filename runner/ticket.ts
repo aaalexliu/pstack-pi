@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { copyCheckout, copyOff } from './checkout.ts';
+import { copiesOff, copyCheckout, copyOff } from './checkout.ts';
 import { configFile, linearClient, loadConfig, repoLabels, type Config, type Work } from './runner.ts';
 
 const USAGE = `usage: ticket show [KEY]
@@ -267,7 +267,7 @@ export async function ticket(argv: string[], o: { cwd: string; session?: string;
     if (existsSync(dir)) return `${dir} already exists; use it as it is.`;
     let fellBack = '';
     // A linked worktree's `.git` is a file naming the repo's worktree entry, so a copy of it would share that entry.
-    if (existsSync(copyOff(config))) fellBack = `${copyOff(config)} exists`;
+    if (await copiesOff(config, async (key) => (await linear.ticket(key)).closed)) fellBack = `${copyOff(config)} exists`;
     else if (!statSync(path.join(work.dir, '.git')).isDirectory()) fellBack = `${work.dir} is a linked worktree, not a copy`;
     else {
       try { await copyCheckout(work.dir, dir, branch, repo.base); } catch (error) {
