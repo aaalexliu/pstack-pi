@@ -1067,11 +1067,6 @@
           "count": 1
         },
         {
-          "find": "**No is an acceptable answer.**",
-          "replace": "**Live design discussion.** When the user is iterating with you on a design in real time, keep the main thread fast. Before a widespread edit, such as a rename across docs or a batch of screenshots, confirm it or hand it to a subagent. When the user asks why you are doing something, stop that work and answer before you continue.\n\n**No is an acceptable answer.**",
-          "count": 1
-        },
-        {
           "find": "**Use `subagent_type: \"poteto-agent\"` for any subagent you spawn directly inside a playbook step.** The chat that receives `/poteto-mode` runs the playbook itself. Routed workflow skills (`interrogate`, `swarm`) set their own `subagent_type`. Respect it.",
           "replace": "**Use `subagent` with `agent: \"poteto-agent\"` for any subagent that writes inside a playbook step, and `general-purpose` for read-only exploration and review.** The chat that receives `/skill:poteto-mode` runs the playbook itself. Routed workflow skills (`interrogate`, `swarm`) set their own agent and role. Respect it.",
           "count": 1
@@ -1138,32 +1133,22 @@
         },
         {
           "find": "(`off`, `minimal`, `low`, `medium`, `high`, or `xhigh`), which overrides the role's level.",
-          "replace": "(`off`, `minimal`, `low`, `medium`, or `high`), which overrides the role's level. Never pass a level above `high`. A role that starts above `high` runs at `high`.",
+          "replace": "(`off`, `minimal`, `low`, `medium`, or `high`), which overrides the role's level. Nothing runs above `high`: a role, panel seat, or verification run that starts higher runs at `high`.",
           "count": 1
         },
         {
           "find": "Raise any other role one step, up to xhigh,",
-          "replace": "Raise any other role one step, up to `high`,",
+          "replace": "Raise any other role one step",
           "count": 1
         },
         {
-          "find": "No role runs above xhigh.",
-          "replace": "No step raises reasoning above `high`.",
+          "find": "No role runs above xhigh. ",
+          "replace": "",
           "count": 1
         },
         {
           "find": "two Opus 5.5 xhigh runs of the same brief",
           "replace": "two Opus 5.5 `high` runs of the same brief",
-          "count": 1
-        },
-        {
-          "find": "Panel seats keep their configured level.",
-          "replace": "Panel seats keep their configured level, up to `high`.",
-          "count": 1
-        },
-        {
-          "find": "Verification always runs on the `swarm-worker` role at its starting level.",
-          "replace": "Verification always runs on the `swarm-worker` role at its starting level, up to `high`.",
           "count": 1
         },
         {
@@ -1964,6 +1949,11 @@
         {
           "find": "Never edit a skill under `plugins/cache/`. Before approval, show its destination, `.cursor/skills/<skill>/` or `~/.cursor/skills/<skill>/`. After approval, copy the skill folder there and edit the copy. Never open a PR or push.",
           "replace": "Never edit an installed Pi package skill. Before approval, show the destination: a pstack-pi source edit in `sync/manifest.json` or `additions/skills/` for a bundled skill, or a copy in `.pi/skills/<skill>/` or `~/.pi/agent/skills/<skill>/` for another skill. After approval, edit the pstack-pi source in a PR, or copy the other skill there and edit the copy. Check that `/skill:<skill>` loads the copy. Do not open a PR or push for a copied skill.",
+          "count": 1
+        },
+        {
+          "find": "Read that skill first and drop what it already says clearly.",
+          "replace": "Read that skill first and drop what it already says clearly. A finding about how the user likes to work in general, such as how to reply, explain, or when to ask, is not about that skill. Route it to the user's own instructions, such as their `AGENTS.md` or memory files, never into a skill, where it would reach only sessions that load that skill.",
           "count": 1
         }
       ]
