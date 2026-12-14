@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { Type } from 'typebox';
 import { roles, loadModelConfig, modelConfigPath, formatModelChoice } from '../subagent/model-config.ts';
 import { registerBashHeadTail } from './bash-head-tail.ts';
+import { registerCodemodeImages } from './codemode-images.ts';
 import { registerExport } from './export-session.ts';
 import { registerImageBudget } from './image-budget.ts';
 import { registerPapercuts } from './papercuts.ts';
@@ -78,6 +79,7 @@ export default function pstack(pi: ExtensionAPI): void {
 
   // Before papercuts, so its trailer measures the output the model gets.
   registerBashHeadTail(pi);
+  registerCodemodeImages(pi);
   registerPapercuts(pi);
   registerReadCloseMatches(pi);
   registerReadOrder(pi);
