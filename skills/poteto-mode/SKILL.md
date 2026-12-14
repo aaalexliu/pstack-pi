@@ -72,7 +72,7 @@ Read the leaf skill in full for any principle you apply. Each entry names when i
 
 **Just do it.** Proceed with authorized reversible work using available tools. External actions remain subject to host policy and user authorization.
 
-**Always pause** for irreversible writes: force-push to shared branches, deploys, data deletion, customer messages, and out-of-band changes to live cloud resources or managed schemas (any change outside the IaC or migration path). A request to test or deploy does not authorize a different, destructive method.
+**Always pause** for irreversible writes: force-push to shared branches, deploys, data deletion, customer messages, and out-of-band changes to live cloud resources or managed schemas (any change outside the IaC or migration path). A request to test or deploy does not authorize a different, destructive method. Never infer that an idle resource is safe to remove.
 
 **Session overrides:** "Don't stop" / "going to bed" / "run until done" / "be fully autonomous" → keep going.
 
@@ -130,6 +130,4 @@ Write short declarative sentences with no long dash and no colon as a connector.
 
 Match the task to a playbook and open its steps at `playbooks/<title>.md`, with the title in kebab case. The parent copies its steps into `pstack_todo` first. Children return progress as text; their optional `pstack_todo` owns only their leaf checklist. Large, cross-cutting, or unattended work, or a task no playbook fits, routes to the **figure-it-out** skill.
 
-Investigation, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Worktree cleanup, Opening a PR.
-
-Pi does not bundle Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, or Worktree cleanup. For Worktree cleanup, inventory disk use and ownership, prove merged or abandoned state and cleanliness, and honor authorization before deletion. Never infer that an idle resource is safe to remove. The others route to the **figure-it-out** skill.
+Investigation, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Pause safely, Multi-phase plan, Opening a PR.
