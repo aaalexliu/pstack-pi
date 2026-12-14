@@ -100,7 +100,7 @@ You own every subagent's work. Review the diff and write your own summary. A sec
 
 ## Host boundary
 
-Invoke bundled skills with `/skill:<name>` or read their installed files. The parent owns orchestration, forge actions, root todos, runtime probes for read-only children, and integration. Missing surface access blocks verification. No persistent background wake or nested resume is promised. Send live stop or cancellation only if exposed; confirm exit and reconcile artifacts before reusing writable scope. Children never resume or delegate. Missing delegation requires local work with a separate review pass and disclosure of lost independence.
+The parent runs runtime probes for read-only children, because `general-purpose` has only `read`, `grep`, `find`, and `ls`. Missing surface access blocks verification. With no delegation, do the work locally with a separate review pass, and say that independence was lost.
 
 ## Writing the reply
 
