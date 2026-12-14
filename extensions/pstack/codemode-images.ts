@@ -47,26 +47,25 @@ export function registerCodemodeImages(pi: ExtensionAPI): void {
 
     const printed = new Set<ReadImage>();
     let content = event.content.map((item) => item.type === 'text' ? { ...item, text: stripImageData(item.text, images, printed) } : item);
+    // When Pi cut the output to its cap, it saved all of it to this file, where an image printed
+    // in the cut middle still shows up.
+    const fullOutputPath = (event.details as { fullOutputPath?: string } | undefined)?.fullOutputPath;
+    const full = fullOutputPath ? await readFile(fullOutputPath, 'utf8').then((text) => stripImageData(text, images, printed), () => undefined) : undefined;
     if (printed.size === 0) return;
 
-    // Pi cut the output to its cap and saved all of it to this file. Without the image data it
-    // may fit in the room the cut output took, so put it back whole; else make the file cheap to read.
-    const fullOutputPath = (event.details as { fullOutputPath?: string } | undefined)?.fullOutputPath;
-    if (fullOutputPath) {
-      try {
-        const full = stripImageData(await readFile(fullOutputPath, 'utf8'), images, printed);
-        const notice = `[Full output: ${fullOutputPath} (read with offset/limit)]`;
-        const index = event.content.findIndex((item) => item.type === 'text' && item.text.includes(notice));
-        // The cut output, with its image data, filled the room up to the notice.
-        const room = index === -1 ? -1 : (event.content[index] as TextContent).text.indexOf(notice) + notice.length;
-        const item = content[index] as TextContent | undefined;
-        if (item && full.length <= room) {
-          content = content.map((other, position) => position === index ? { ...item, text: full + item.text.slice(item.text.indexOf(notice) + notice.length) } : other);
-        } else {
-          await writeFile(fullOutputPath, full);
-        }
-      } catch {
-        // The cut output stays, without image data.
+    // Without the image data the full output may fit in the room the cut output took, so put it
+    // back whole; else make the file cheap to read.
+    if (fullOutputPath && full !== undefined) {
+      const notice = `[Full output: ${fullOutputPath} (read with offset/limit)]`;
+      const index = event.content.findIndex((item) => item.type === 'text' && item.text.includes(notice));
+      // The cut output, with its image data, filled the room up to the notice.
+      const room = index === -1 ? -1 : (event.content[index] as TextContent).text.indexOf(notice) + notice.length;
+      const item = content[index] as TextContent | undefined;
+      if (item && full.length <= room) {
+        content = content.map((other, position) => position === index ? { ...item, text: full + item.text.slice(item.text.indexOf(notice) + notice.length) } : other);
+      } else {
+        // On failure the cut output stays, without image data.
+        await writeFile(fullOutputPath, full).catch(() => undefined);
       }
     }
 

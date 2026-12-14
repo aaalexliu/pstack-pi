@@ -60,6 +60,24 @@ test('a script that shows its read images only with image() is left alone', asyn
   assert.equal(await run.script([{ type: 'text', text: '[Image saved to /tmp/x.png]' }, shot]), undefined);
 });
 
+test('an image printed only in the cut middle is found in the full-output file, which comes back whole once it fits', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'codemode-images-'));
+  try {
+    const shot = image();
+    const run = extension();
+    await run.read('shot.png', shot);
+    const path = join(root, 'full.txt');
+    await writeFile(path, `head\n${printed(shot)}\ntail`);
+    const notice = `[Full output: ${path} (read with offset/limit)]`;
+    const cut = `Warning: truncated output\n\nhead${' '.repeat(300)}…truncated…${' '.repeat(300)}tail\n\n${notice}`;
+    const result = await run.script([{ type: 'text', text: cut }], { fullOutputPath: path });
+    assert.equal(result.content[1].text, `head\n${printed({ ...shot, data: '[image data of shot.png: the image follows the output]' })}\ntail`);
+    assert.deepEqual(result.content.filter((/** @type {any} */ item) => item.type === 'image'), [shot]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('output still over the cap without image data stays cut, and its full-output file loses the base64', async () => {
   const root = await mkdtemp(join(tmpdir(), 'codemode-images-'));
   try {
