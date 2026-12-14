@@ -102,8 +102,7 @@
     "pi": {
       "bounded Pi reader": "spawn one `general-purpose` `subagent` with `wait: true` and a finite `timeoutMs`",
       "narrow in session": "For a narrow question, such as how one function or small utility works, skip the subagent: answer in this session",
-      "outside product": "the parent reads its documentation alongside the code, gives the reader bounded extracts, and separates documented guarantees from assumptions.",
-      "workflow first": "Lead with the surrounding workflow: who acts, in what order, and what someone watching would see. Then one concrete example."
+      "outside product": "the parent reads its documentation alongside the code, gives the reader bounded extracts, and separates documented guarantees from assumptions."
     }
   },
   "skills/maintain-verification-skill/SKILL.md": {
@@ -188,7 +187,6 @@
       "fan out up to ten": "Hand work to subagents when the pieces are independent. Keep small or coupled work yourself. Up to ten run at once, and one message holds at most ten parallel `subagent` calls with `wait: true`. If the work needs more than ten, ask the user first.",
       "no speed knob": "Pi has no fast mode, so there is no speed to pick.",
       "resume by session": "Resume an existing subagent with `subagent_resume` and its `session-path` only when",
-      "reader not in the code": "**The reader is not in this code.**",
       "root todos": "The parent copies its steps into `pstack_todo` first.",
       "unbundled playbooks": "Pi does not bundle Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, or Worktree cleanup.",
       "cleanup ownership and cleanliness": "prove merged or abandoned state and cleanliness"
@@ -261,9 +259,7 @@
       "output shape": "Overview / Key Concepts / How It Works / Where Things Live / Gotchas",
       "real judgment": "include your real judgment with reasons"
     },
-    "pi": {
-      "reader not in the code": "The reader is not in the weeds of this codebase."
-    }
+    "pi": {}
   },
   "skills/poteto-mode/playbooks/multi-phase-plan.md": {
     "upstream": {
@@ -458,7 +454,7 @@
       "reply": "**Reply:** the explanation itself, never a report about what you did or delivered."
     },
     "pi": {
-      "reader not in the code": "The reader is not in the weeds of this codebase."
+      "parent research": "The parent owns both workflows and external searches."
     }
   },
   "skills/unslop/SKILL.md": {
@@ -553,17 +549,6 @@
     "pi": {
       "area-colon title": "PR title: area, colon, then a plain sentence",
       "four sections": "`Why`, `What changed`, `Scope`, `Verification`."
-    }
-  },
-  "skills/why/SKILL.md": {
-    "upstream": {
-      "record not code": "Answer from the record, not the code",
-      "inferences": "mark your own inferences as inferences, and say what the record does not answer."
-    },
-    "pi": {
-      "workflow first": "Lead with the surrounding workflow: who acts, in what order, and what someone watching would see. Then one concrete example.",
-      "no coined names": "Do not invent a short name for a phase.",
-      "evidence after": "Then the evidence. Keep its confidence wording."
     }
   },
   "skills/architect/SKILL.md": {

@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # How
 
-Explore the codebase to answer "how does X work?" questions. The reader is not in the weeds of this codebase. Lead with the surrounding workflow: who acts, in what order, and what someone watching would see. Then one concrete example. Use a failure example when the point is a bug, a race, or an edge. Keep file and function names as places to look. Those names are not the explanation. Do not invent a short name for a phase. Use a name only if the code, the docs, or the user already use it, and say what it is the first time.
+Explore the codebase to answer "how does X work?" questions.
 
 If the scope is ambiguous, state your interpretation and explore. The user can redirect. When the answer depends on an outside product, the parent reads its documentation alongside the code, gives the reader bounded extracts, and separates documented guarantees from assumptions.
 
