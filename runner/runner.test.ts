@@ -1698,16 +1698,38 @@ test('a seed copy is not raced by git maintenance that the seed\'s fetch started
   assert.ok(!t.leads()[0].input.includes('copy-on-write'), 'the lead hears of no fallback');
 });
 
-test('while copy-on-write-off exists, tickets get linked worktrees, no seed, and no note', async (c) => {
-  const t = setup([issue(1)]);
+test('copy-on-write-off keeps copies off until every ticket it names is Done or Canceled, then the next start deletes it and makes a copy', async (c) => {
+  // The file names the tickets that turned copies off. Neither is delegated to the runner, so only their state counts.
+  const [why8, why9] = [issue(8, { state: 'Done', delegate: null }), issue(9, { state: 'In Progress', delegate: null })];
+  const t = setup([issue(1), why8, why9], { maxLeads: 3 });
   const tools = fakeTools(t.root);
   c.after(tools.restore);
+  writeFileSync(path.join(t.repo, 'package-lock.json'), '{"v":1}\n');
+  writeFileSync(path.join(t.repo, '.gitignore'), 'node_modules/\n');
+  git(t.repo, 'add', '-A');
+  git(t.repo, '-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'lockfile');
+  git(t.repo, 'push', '-q', 'origin', 'main');
+  const off = path.join(t.config.worktreeRoot, 'copy-on-write-off');
   mkdirSync(t.config.worktreeRoot, { recursive: true });
-  writeFileSync(path.join(t.config.worktreeRoot, 'copy-on-write-off'), 'https://linear.app/x/issue/ALE-9\n');
+  writeFileSync(off, 'ALE-8 https://linear.app/x/issue/ALE-8\nhttps://linear.app/x/issue/ALE-9/copies-break\n');
+  const isCopy = (n: number) => git(t.dirOf(n), 'rev-parse', '--git-common-dir') === '.git';
   await t.run('--once');
-  assert.notEqual(git(t.dirOf(1), 'rev-parse', '--git-common-dir'), '.git');
-  assert.ok(!existsSync(path.join(t.config.worktreeRoot, '.seeds')));
-  assert.ok(!t.leads()[0].input.includes('copy-on-write'));
+  assert.ok(!isCopy(1), 'ALE-9 is open, so ALE-1 gets a linked worktree');
+  assert.ok(existsSync(off));
+  assert.ok(!existsSync(path.join(t.config.worktreeRoot, '.seeds')), 'and no seed');
+  assert.ok(!t.leads()[0].input.includes('copy-on-write'), 'the lead hears of no fallback');
+  why9.state = 'Canceled';
+  t.addIssue(issue(2));
+  await t.run('--once');
+  assert.ok(!existsSync(off), 'both tickets are closed, so the start deleted the file');
+  assert.ok(isCopy(2), 'and ALE-2 is a copy with its own .git');
+  assert.ok(existsSync(path.join(t.dirOf(2), 'node_modules', 'installed')), 'with the seed\'s dependencies');
+  // A file that names no ticket keeps copies off: nothing says when its reason is gone.
+  writeFileSync(off, 'copies break on this Mac\n');
+  t.addIssue(issue(3));
+  await t.run('--once');
+  assert.ok(!isCopy(3));
+  assert.ok(existsSync(off));
 });
 
 test('a repo with its own worktreeRoot gets its ticket worktrees there and finds them again; state, running.json and other repos stay under the top-level root', async () => {
