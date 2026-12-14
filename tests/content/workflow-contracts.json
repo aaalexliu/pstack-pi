@@ -187,6 +187,9 @@
       "fan out up to ten": "Hand work to subagents when the pieces are independent. Keep small or coupled work yourself. Up to ten run at once, and one message holds at most ten parallel `subagent` calls with `wait: true`. If the work needs more than ten, ask the user first.",
       "no speed knob": "Pi has no fast mode, so there is no speed to pick.",
       "resume by session": "Resume an existing subagent with `subagent_resume` and its `session-path` only when",
+      "parent probes for read-only children": "The parent runs runtime probes for read-only children, because `general-purpose` has only `read`, `grep`, `find`, and `ls`.",
+      "missing surface blocks verification": "Missing surface access blocks verification.",
+      "no delegation keeps a review pass": "With no delegation, do the work locally with a separate review pass, and say that independence was lost.",
       "root todos": "The parent copies its steps into `pstack_todo` first.",
       "pause before removing idle resources": "Never infer that an idle resource is safe to remove."
     }
