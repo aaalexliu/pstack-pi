@@ -188,8 +188,7 @@
       "no speed knob": "Pi has no fast mode, so there is no speed to pick.",
       "resume by session": "Resume an existing subagent with `subagent_resume` and its `session-path` only when",
       "root todos": "The parent copies its steps into `pstack_todo` first.",
-      "unbundled playbooks": "Pi does not bundle Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, or Worktree cleanup.",
-      "cleanup ownership and cleanliness": "prove merged or abandoned state and cleanliness"
+      "pause before removing idle resources": "Never infer that an idle resource is safe to remove."
     }
   },
   "skills/poteto-mode/playbooks/authoring-a-skill.md": {

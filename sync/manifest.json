@@ -1102,8 +1102,8 @@
           "count": 1
         },
         {
-          "find": "Session pickup, Pause safely, Multi-phase plan, Worktree cleanup, Opening a PR.\n",
-          "replace": "Session pickup, Pause safely, Multi-phase plan, Worktree cleanup, Opening a PR.\n\nPi does not bundle Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, or Worktree cleanup. For Worktree cleanup, inventory disk use and ownership, prove merged or abandoned state and cleanliness, and honor authorization before deletion. Never infer that an idle resource is safe to remove. The others route to the **figure-it-out** skill.\n",
+          "find": "Eval, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Worktree cleanup, Opening a PR.",
+          "replace": "Eval, Pause safely, Multi-phase plan, Opening a PR.",
           "count": 1
         },
         {
@@ -1144,6 +1144,11 @@
         {
           "find": "deploys, data deletion, customer messages.",
           "replace": "deploys, data deletion, customer messages, and out-of-band changes to live cloud resources or managed schemas (any change outside the IaC or migration path). A request to test or deploy does not authorize a different, destructive method.",
+          "count": 1
+        },
+        {
+          "find": "does not authorize a different, destructive method.",
+          "replace": "does not authorize a different, destructive method. Never infer that an idle resource is safe to remove.",
           "count": 1
         }
       ]

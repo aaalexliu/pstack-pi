@@ -114,8 +114,8 @@ test('small reference repairs leave every other upstream byte intact', async () 
   }
 });
 
-// Alex cut these from poteto-mode on 2026-11-28 (ALE-385); his own rules replace them.
-test('poteto-mode routes to no merge gate, prose skill, or ../ path', async () => {
+// Alex cut these from poteto-mode on 2026-11-28 (ALE-385) and the unbundled playbook names on 2026-12-13 (ALE-1044).
+test('poteto-mode routes to no merge gate, prose skill, or ../ path, and lists no unbundled playbook', async () => {
   const files = ['SKILL.md', 'worker.md', ...(await readdir(new URL('../../skills/poteto-mode/playbooks/', import.meta.url))).map((name) => `playbooks/${name}`)];
   for (const file of files) {
     const text = await read(`skills/poteto-mode/${file}`);
@@ -123,6 +123,7 @@ test('poteto-mode routes to no merge gate, prose skill, or ../ path', async () =
       assert.doesNotMatch(text, cut, `${file} still has ${cut}`);
     }
   }
+  assert.doesNotMatch(await read('skills/poteto-mode/SKILL.md'), /Autonomous run|Autopilot|Session pickup|Worktree cleanup/iu);
 });
 
 test('the PR playbook keeps only the four agreed body sections, in order', async () => {
