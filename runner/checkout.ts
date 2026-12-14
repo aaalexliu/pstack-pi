@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { Config, Repo } from './runner.ts';
@@ -33,13 +33,23 @@ export const copyOff = (config: Pick<Config, 'worktreeRoot'>) => path.join(confi
 export async function copiesOff(config: Pick<Config, 'worktreeRoot'>, closed: (key: string) => Promise<boolean>): Promise<boolean> {
   const file = copyOff(config);
   if (!existsSync(file)) return false;
-  const keys = [...new Set(readFileSync(file, 'utf8').match(/\b[A-Z][A-Z0-9]*-[1-9]\d*\b/g))];
+  const text = readFileSync(file, 'utf8');
+  const keys = [...new Set(text.match(/\b[A-Z][A-Z0-9]*-[1-9]\d*\b/g))];
   if (!keys.length) return true;
   for (const key of keys) {
     const done = await closed(key).catch((error) => { console.error(`${file} names ${key}, and Linear could not say if it is closed, so copies stay off`, error); return false; });
     if (!done) return true;
   }
-  rmSync(file, { force: true });
+  // A lead may write a new reason while Linear answers. Move the file aside, and delete it only if it still holds what was
+  // checked; otherwise put it back, unless a newer one is already in place, and check again.
+  const aside = `${file}.${process.pid}`;
+  try { renameSync(file, aside); } catch { return copiesOff(config, closed); }
+  if (readFileSync(aside, 'utf8') !== text) {
+    try { linkSync(aside, file); } catch { /* a newer reason is in place */ }
+    rmSync(aside);
+    return copiesOff(config, closed);
+  }
+  rmSync(aside);
   console.log(`Deleted ${file}: ${keys.join(', ')} closed, so copies are on again`);
   return false;
 }

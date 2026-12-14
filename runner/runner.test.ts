@@ -8,6 +8,7 @@ import { format } from 'node:util';
 import { createHmac } from 'node:crypto';
 import { commands, deploy, loadConfig, main, nextMove, put, readState, renderStatus, serve, signed, startBlock, type Config, type Ticket } from './runner.ts';
 import { ticket as ticketCommand } from './ticket.ts';
+import { copiesOff } from './checkout.ts';
 
 type FakeComment = { id: string; body: string; url?: string; createdAt: string; user: { name: string } | null; botActor?: { name: string } | null; parentId?: string; reactions?: { emoji: string; user: { name: string } }[] };
 /** A history entry: who changed what. Linear returns every field the query names, null when unset. */
@@ -1737,6 +1738,20 @@ test('copy-on-write-off keeps copies off until every ticket it names is Done or 
   await t.run('--once');
   assert.ok(!isCopy(3));
   assert.ok(existsSync(off));
+});
+
+test('copiesOff keeps a reason a lead writes while Linear answers about the old one', async () => {
+  const worktreeRoot = mkdtempSync(path.join(os.tmpdir(), 'copies-off-'));
+  const off = path.join(worktreeRoot, 'copy-on-write-off');
+  writeFileSync(off, 'https://linear.app/x/issue/ALE-8\n');
+  // ALE-8 is Done, and while Linear answers that, a lead writes in its own open ALE-9.
+  const closed = async (key: string) => {
+    if (key === 'ALE-8') writeFileSync(off, 'https://linear.app/x/issue/ALE-9\n');
+    return key === 'ALE-8';
+  };
+  assert.equal(await copiesOff({ worktreeRoot }, closed), true, 'copies stay off');
+  assert.equal(readFileSync(off, 'utf8'), 'https://linear.app/x/issue/ALE-9\n', 'the new reason stays');
+  assert.deepEqual(readdirSync(worktreeRoot), ['copy-on-write-off'], 'and nothing else is left behind');
 });
 
 test('a repo with its own worktreeRoot gets its ticket worktrees there and finds them again; state, running.json and other repos stay under the top-level root', async () => {
