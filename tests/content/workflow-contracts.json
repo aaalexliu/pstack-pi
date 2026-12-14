@@ -181,10 +181,7 @@
       "principle sibling leaves": "Those leaves are sibling skills next to this directory, for example `/skill:principle-prove-it-works`. They are not under `principles/` here.",
       "no model ids": "Pi ships no model ids.",
       "reasoning level per spawn": "Pass it as the `subagent` `thinking` field (`off`, `minimal`, `low`, `medium`, or `high`), which overrides the role's level.",
-      "effort stops at high": "Never pass a level above `high`. A role that starts above `high` runs at `high`.",
-      "no raise past high": "No step raises reasoning above `high`.",
-      "panel seats capped": "Panel seats keep their configured level, up to `high`.",
-      "verification capped": "Verification always runs on the `swarm-worker` role at its starting level, up to `high`.",
+      "effort stops at high": "Nothing runs above `high`: a role, panel seat, or verification run that starts higher runs at `high`.",
       "panels approved": "The user approved `swarm`, `arena` and `interrogate` inside this mode. That answers any rule to ask before a large swarm, so start one when a step calls for it, without asking first or arguing its cost.",
       "one level deep": "The parent alone orchestrates, one level deep: it starts every subagent, swarm and panel, and no child starts one.",
       "pause for out-of-band changes": "out-of-band changes to live cloud resources or managed schemas (any change outside the IaC or migration path). A request to test or deploy does not authorize a different, destructive method.",
@@ -372,7 +369,8 @@
       "current transcript": "from this session's `$PI_SESSION_FILE`",
       "installed package": "Never edit an installed Pi package skill.",
       "bundled source": "a pstack-pi source edit in `sync/manifest.json` or `additions/skills/`",
-      "other skills": "a copy in `.pi/skills/<skill>/` or `~/.pi/agent/skills/<skill>/`"
+      "other skills": "a copy in `.pi/skills/<skill>/` or `~/.pi/agent/skills/<skill>/`",
+      "general style to user instructions": "Keep it anyway, and route it to the user's own `AGENTS.md` or memory file, with the same approval as a skill edit."
     }
   },
   "skills/setup-pstack/SKILL.md": {
