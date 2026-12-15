@@ -12,8 +12,9 @@
 # file that the command and its children inherit, as in screen-lock, so the slot stays held while any of them runs
 # and frees itself when the last one ends, however it ends. A detached watcher waits for that lock, then stops and
 # deletes the clone. Whoever takes a slot first deletes a clone that slot left behind, so a reboot or a killed
-# watcher leaves nothing for long either. A VM started outside vm-slot still counts, so a run with a slot waits until
-# fewer than two VMs run on the VM host, or fewer than vmLocalFallbackSlots here. The lock file names its last
+# watcher leaves nothing for long either. A macOS VM started outside vm-slot still counts, so a run with a slot waits
+# until fewer than two macOS VMs run on the VM host, or fewer than vmLocalFallbackSlots here. Linux VMs, such as
+# ci-runners on alex-m5, do not count: macOS limits only macOS guests. The lock file names its last
 # holder. VM_SLOT_DIR (default /tmp) holds the lock files and each clone's `tart run` log.
 if [ $# -lt 4 ] || [ "$1" != run ]; then
   echo 'usage: vm-slot run KEY [tart set flags...] -- <command> [args...]' >&2
@@ -185,7 +186,12 @@ while :; do
   fi
   # A list that failed, as on a host gone silent, says nothing of which VMs run, so check the host again.
   list=$(tart list --source local) || continue
-  running=$(echo "$list" | awk -v vm="$vm" 'NR > 1 && $NF == "running" && $2 != vm { print $2 }' | paste -sd ' ' -)
+  # A VM whose `tart get` fails counts, so a failed call costs a wait, never a third macOS VM.
+  running=
+  for v in $(echo "$list" | awk -v vm="$vm" 'NR > 1 && $NF == "running" && $2 != vm { print $2 }'); do
+    [ "$(tart get "$v" 2> /dev/null | awk 'NR == 2 { print $1 }')" = linux ] || running="$running $v"
+  done
+  running=${running# }
   if [ "$(echo "$running" | wc -w)" -ge "$limit" ]; then
     [ -n "$said" ] || echo "vm-slot: $key holds slot $slot and waits for a running VM to stop: $running" >&2
     said=1
