@@ -39,7 +39,8 @@ const opts = { skip: !existsSync('/usr/bin/lockf') && 'vm-slot needs the macOS l
  * The host's `pmset` says it runs on battery while the file `battery` exists, and its `vm_stat` reports the swap-ins
  * in the file `swapins` (0 when missing) over its sample. Its `caffeinate` logs the command it wraps to `calls`.
  *
- * The fake `tart` keeps its VMs as files in the test folder and enforces macOS's limit of two running VMs.
+ * The fake `tart` keeps its VMs as files in the test folder and enforces macOS's limit of two running macOS VMs. A VM
+ * whose folder holds `<name>.linux` is a Linux guest, which `tart get` reports and the limit skips.
  * `tart list` waits while the file `hold-list` exists.
  * A VM runs while its `tart run` process lives, as a real one does, so killing that process stops it.
  * `tart exec` runs its command on the host, and only once the VM has booted, `boot` seconds after `tart run`.
@@ -111,11 +112,16 @@ list)
   done ;;
 clone) [ -e "$d/$2.vm" ] && [ ! -e "$d/$3.vm" ] && : > "$d/$3.vm" ;;
 set) [ -e "$d/$2.vm" ] ;;
+get)
+  [ -e "$d/$2.vm" ] || exit 1
+  if [ -e "$d/$2.linux" ]; then os=linux; else os=darwin; fi
+  echo 'OS CPU Memory Disk DiskFormat Size Display MACAddress State'
+  echo "$os 4 6144 50 GB asif 41 GB 1440x900 a2:f4:9b:b0:a0:68 stopped" ;;
 run)
   [ -e "$d/$last.vm" ] || exit 1
   up=0
-  for f in "$d"/*.vm; do n=$(basename "$f" .vm); alive "$n" && up=$((up + 1)); done
-  if [ $up -ge 2 ]; then echo 'Error: The number of VMs exceeds the system limit' >&2; exit 1; fi
+  for f in "$d"/*.vm; do n=$(basename "$f" .vm); alive "$n" && [ ! -e "$d/$n.linux" ] && up=$((up + 1)); done
+  if [ ! -e "$d/$last.linux" ] && [ $up -ge 2 ]; then echo 'Error: The number of VMs exceeds the system limit' >&2; exit 1; fi
   rm -f "$d/$last.up"
   echo $$ > "$d/$last.pid"
   sleep ${boot}
@@ -173,8 +179,10 @@ esac
   const step = (key: string, body: string) =>
     run('run', key, '--', 'sh', '-c', `tart exec "$TART_VM" true && echo "${key} start $TART_VM" >> "$0"; ${body}; echo "${key} end" >> "$0"`, log);
   /** Starts a VM the way a lead did before vm-slot: `tart run` with nobody's slot. */
-  const startOutside = (name: string, on = tart) => {
-    writeFileSync(path.join(on === tart ? vms : localVms, `${name}.vm`), '');
+  const startOutside = (name: string, on = tart, os: 'darwin' | 'linux' = 'darwin') => {
+    const folder = on === tart ? vms : localVms;
+    writeFileSync(path.join(folder, `${name}.vm`), '');
+    if (os === 'linux') writeFileSync(path.join(folder, `${name}.linux`), '');
     const child = spawn(on, ['run', '--no-graphics', name], { detached: true, stdio: 'ignore' });
     groups.add(child.pid!);
   };
@@ -321,6 +329,23 @@ test('two VMs started outside vm-slot make a run wait, and it starts when one st
   execFileSync(t.tart, ['stop', 'ale243-vm']);
   assert.equal((await run.done).code, 0);
   assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-1 end']);
+});
+
+test('a Linux VM running on the VM host leaves both slots free to boot macOS VMs at once', opts, async () => {
+  const t = setup();
+  t.startOutside('ci-runners', t.tart, 'linux');
+  await until(() => t.list().includes('ci-runners running'));
+  const hold = (key: string) => t.step(key, `until [ -e ${key} ]; do sleep 0.05; done`);
+  const first = hold('ALE-1');
+  await until(() => t.lines().includes('ALE-1 start vm-slot-1'));
+  const second = hold('ALE-2');
+  await until(() => t.lines().includes('ALE-2 start vm-slot-2') || second.stderr().includes('waits'));
+  assert.equal(second.stderr(), 'vm-slot: ALE-2 boots vm-slot-2 on alex-m5-agent, the VM host\n');
+  assert.deepEqual(t.list(), ['bao-vm stopped', 'ci-runners running', 'vm-slot-1 running', 'vm-slot-2 running']);
+  t.release('ALE-1');
+  t.release('ALE-2');
+  const results = await Promise.all([first.done, second.done]);
+  assert.deepEqual(results.map((r) => r.code), [0, 0]);
 });
 
 test('a clone that a slot left behind, such as after a reboot, is replaced', opts, async () => {
