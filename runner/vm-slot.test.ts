@@ -381,6 +381,29 @@ test('two runs started together both boot: neither lists the VM host\'s VMs whil
   assert.deepEqual(results.map((r) => r.code), [0, 0]);
 });
 
+test('a boot that a tart list from outside vm-slot breaks boots again, and a run whose second boot breaks too exits 1', opts, async () => {
+  const t = setup();
+  writeFileSync(path.join(t.dir, 'start-window'), '1');
+  const once = t.step('ALE-1', 'true');
+  await until(() => /^tart run /m.test(t.calls()));
+  t.list();
+  const result = await once.done;
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stderr, /\nvm-slot: ALE-1: tart run vm-slot-1 stopped with VZErrorDomain Code=1, as when a tart list or tart get reads its disk as it starts, so it boots again\n$/);
+  assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-1 end']);
+  await until(() => t.list().length === 1);
+
+  // A list every 20 ms breaks each boot.
+  const always = t.step('ALE-2', 'true');
+  let ended = false;
+  always.done.then(() => { ended = true; });
+  while (!ended) { t.list(); await setTimeout(20); }
+  const failed = await always.done;
+  assert.equal(failed.code, 1);
+  assert.match(failed.stderr, /\nvm-slot: ALE-2: tart run vm-slot-1 stopped: Error Domain=VZErrorDomain Code=1 /);
+  assert.equal(t.calls().match(/^tart run .*vm-slot-1$/gm)?.length, 4, 'the two runs did not boot twice each');
+});
+
 test('a clone that a slot left behind, such as after a reboot, is replaced', opts, async () => {
   const t = setup();
   writeFileSync(path.join(t.dir, 'vms', 'vm-slot-1.vm'), '');
