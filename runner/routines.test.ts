@@ -139,7 +139,8 @@ test('nothing new before the due time', async (t) => {
 });
 
 test('a Linear call that hangs times out, so the poll goes on to tickets', async (t) => {
-  capture(t, ['Routine audit: failed; the next poll tries again DOMException [TimeoutError]: The operation was aborted due to timeout']);
+  // The 50 ms limit covers the token command too, and on a loaded Mac starting `/bin/sh` can take longer, so either timeout may fire first.
+  capture(t, [/^Routine audit: failed; the next poll tries again (DOMException \[TimeoutError\]: The operation was aborted due to timeout|.*spawnSync \/bin\/sh ETIMEDOUT)$/]);
   const hang = ((_url: string, init: { signal: AbortSignal }) => new Promise((_resolve, reject) => {
     init.signal?.addEventListener('abort', () => reject(init.signal.reason));
   })) as unknown as typeof fetch;
