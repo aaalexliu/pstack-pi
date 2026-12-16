@@ -270,8 +270,9 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       if ('assigneeId' in v.input) find(v.id).assignee = v.input.assigneeId === 'user-alex' ? ALEX : null;
       const assignee = !('assigneeId' in v.input) ? {} : v.input.assigneeId ? { toAssignee: { name: ALEX } } : was ? { fromAssignee: { name: was } } : {};
       find(v.id).history.push({ createdAt: new Date().toISOString(), actor: { name: RUNNER }, ...(v.input.stateId ? { toState: { name: v.input.stateId.slice(6) } } : {}), ...assignee });
-      return data({ issueUpdate: { success: true } });
+      return data({ issueUpdate: { success: true, issue: { description: find(v.id).description } } });
     }
+    if (op === 'Description') return data({ issue: { description: find(v.id).description } });
     if (op === 'TreeComments') {
       // Linear's comment filter on the issue or its parent: the ticket's comments, then its sub-issues'.
       const tree = issues.filter((x) => x.id === v.id || x.parent === v.id);
@@ -707,6 +708,7 @@ test('ticket edit replaces the description of the ticket or a sub-issue, or a ru
   t.addIssue(sub);
   const text = path.join(t.root, 'text.md');
   writeFileSync(text, 'Goal: count 4.\n');
+  for (const key of ['ALE-1', 'ALE-50']) await t.ticket(t.dirOf(1), 'show', key);
   assert.equal(await t.ticket(t.dirOf(1), 'edit', text, 'ALE-50'), 'Replaced the description of ALE-50.');
   assert.equal(await t.ticket(t.dirOf(1), 'edit', '-', 'ALE-1'), 'Replaced the description of ALE-1.');
   assert.deepEqual([sub.description, sub.assignee, job.description, job.assignee], ['Goal: count 4.\n', null, 'From standard input.\n', null]);
@@ -722,6 +724,29 @@ test('ticket edit replaces the description of the ticket or a sub-issue, or a ru
   assert.deepEqual([alexs.body, t.issue('ALE-2')!.description], ['Counted?', 'Make it work.'], 'never someone else\'s comment or another ticket');
   await t.run('--once');
   assert.equal(t.leads().length, 1, 'a lead\'s own edit is no event');
+});
+
+test('ticket edit replaces only a description the agent read with show, refuses one someone changed since, and two edits at once take turns, so neither overwrites the other', async () => {
+  const job = issue(1, { description: '- [ ] row A\n- [ ] row B\n' });
+  const t = setup([job]);
+  await t.run('--once');
+  const [a, b] = ['lead-a', 'lead-b'].map((name) => ({ cwd: t.dirOf(1), session: path.join(t.root, `${name}.jsonl`) }));
+  const file = (name: string, text: string) => { writeFileSync(path.join(t.root, name), text); return path.join(t.root, name); };
+  await assert.rejects(t.ticket(a, 'edit', file('a.md', '- [x] row A\n- [ ] row B\n'), 'ALE-1'), /run ticket\.ts show ALE-1 first/);
+  assert.equal(job.description, '- [ ] row A\n- [ ] row B\n');
+  await t.ticket(a, 'show');
+  await t.ticket(b, 'show');
+  const [first, second] = await Promise.allSettled([t.ticket(a, 'edit', path.join(t.root, 'a.md'), 'ALE-1'), t.ticket(b, 'edit', file('b.md', '- [ ] row A\n- [x] row B\n'), 'ALE-1')]);
+  assert.deepEqual(first, { status: 'fulfilled', value: 'Replaced the description of ALE-1.' });
+  assert.equal(second.status, 'rejected');
+  assert.match(String((second as PromiseRejectedResult).reason), /ALE-1's description changed since you last read it, so edit wrote nothing; run ticket\.ts show ALE-1 and edit again/);
+  assert.equal(job.description, '- [x] row A\n- [ ] row B\n', 'the second edit did not overwrite the first');
+  assert.equal(await t.ticket(a, 'edit', file('a.md', '- [x] row A, 3 found\n- [ ] row B\n'), 'ALE-1'), 'Replaced the description of ALE-1.', 'its own edit is what it last read');
+  await t.ticket(b, 'show');
+  assert.equal(await t.ticket(b, 'edit', file('b.md', '- [x] row A, 3 found\n- [x] row B\n'), 'ALE-1'), 'Replaced the description of ALE-1.');
+  job.description = '- [x] row A, 3 found\n- [x] row B\n- [ ] row C, added by Alex\n';
+  await assert.rejects(t.ticket(b, 'edit', file('b.md', '- [x] row A, 3 found\n- [x] row B, 2 found\n'), 'ALE-1'), /ALE-1's description changed since you last read it/);
+  assert.equal(job.description, '- [x] row A, 3 found\n- [x] row B\n- [ ] row C, added by Alex\n');
 });
 
 test('ticket cancel with no key, or the ticket\'s own key, comments the reason on the ticket and cancels it', async () => {
