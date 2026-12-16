@@ -10,6 +10,7 @@ export const osascriptHint = '`osascript` sends Apple Events, so macOS asks the 
 export const stashHint = 'This repo has linked worktrees, and all of them share one stash list, so another agent\'s `git stash` between your push and pop swaps their changes with yours. Keep your changes out of the stash: make a temp commit (`git commit -m wip`, later `git reset HEAD~`), use a throwaway branch or `git worktree add`, or save a patch with `git diff --binary > /tmp/NAME.patch` and restore it with `git apply /tmp/NAME.patch`. `git stash list` and `git stash show` still run. This is a routine redirect, not a papercut.';
 export const backgroundListHint = '`&` after an `&&` or `||` list sends the whole list to a background subshell, not just its last command. The call returns before the earlier steps finish and never shows if they failed, and Pi then closes the output, so the list dies the first time a step prints: `nohup` never starts and its log never grows. Run the steps before it in one call joined with `&&`, then start the job in its own call: `nohup JOB > LOG 2>&1 & echo $!`. This is a routine redirect, not a papercut.';
 export const publishHint = '`git push`, `gh pr merge` and `ticket.ts done` publish, and here one follows `;`, `&` or a line break, so it runs even when the step before it failed: a push lands on the old head, or a sub-issue goes Done with its PR unmerged. Join it to the steps before it with `&&`, as in `git commit -m MSG && git push`. Keep `;` for steps that may fail on purpose. This is a routine redirect, not a papercut.';
+export const pipeHint = 'A pipeline exits with its last command\'s status, so the pipe hides the exit of the steps that feed it, and here `git push`, `gh pr merge` or `ticket.ts done` follows `&&` after one: `gh pr merge 1 | tail -2 && ticket.ts done ALE-1` closes the sub-issue even when the merge failed. Drop the pipe, as in `gh pr merge 1 --squash && ticket.ts done ALE-1`, or end the call at the pipe and publish in a call of its own once the output shows the steps before it worked. This is a routine redirect, not a papercut.';
 export const mergeHint = 'JOB_RUNNER_NO_MERGE is set, so Alex merges this repo\'s PRs, never an agent. Once every check on the head passed and the latest review names it with `verdict: clean`, ask him to merge with `ticket.ts ask`: the PR link, the review verdict, and "comment here once merged", since a merge on GitHub does not wake you. Then leave the ticket In Review and end. A sub-lead ends its turn with the PR ready instead.';
 // `program` is the base name of the command's program, or of the script a shell runs, such as `migrate.sh` in `sh scripts/migrate.sh staging`.
 export type SharedWrite = { program: string; target: string };
@@ -28,8 +29,8 @@ const maxFindDepth = 3;
 type Word = { text: string; quoted: boolean; quotedStart: boolean };
 // A child runs in its own shell: a subshell, substitution, pipeline member, or background job. Its `cd` stays inside it.
 // `follows` is the separator before the command's pipeline: '' at the start, or `;`, `&&`, a line break and the like.
-// `backgroundsList` marks the last command of an `&&` or `||` list that ends in `&`.
-type Item = { kind: 'command'; words: Word[]; child: boolean; follows: string; backgroundsList: boolean } | { kind: 'child'; items: Item[] };
+// `backgroundsList` marks the last command of an `&&` or `||` list that ends in `&`. `pipes` marks a command whose output goes into `|` or `|&`.
+type Item = { kind: 'command'; words: Word[]; child: boolean; follows: string; backgroundsList: boolean; pipes: boolean } | { kind: 'child'; items: Item[] };
 type Parsed = { items: Item[]; end: number };
 
 const prefixWords = new Set(['!', '{', '}', 'if', 'then', 'elif', 'else', 'do', 'while', 'until', 'time', 'command', 'builtin', 'exec', 'nohup']);
@@ -94,7 +95,7 @@ function parseScript(command: string, start: number, closer?: ')' | '`'): Parsed
     // A line break after `&&`, `||` or `|`, or on a line with no command, continues the list.
     if (!words.length && (separator === '\n' || separator === '')) return;
     const pipes = separator === '|' || separator === '|&';
-    if (words.length) items.push({ kind: 'command', words, child: piped || pipes || separator === '&', follows, backgroundsList: separator === '&' && andOr });
+    if (words.length) items.push({ kind: 'command', words, child: piped || pipes || separator === '&', follows, backgroundsList: separator === '&' && andOr, pipes });
     words = [];
     piped = pipes;
     if (pipes) return;
@@ -383,6 +384,9 @@ export function searchGuardReason(command: string, cwd: string, home: string = h
     let current = start;
     let earlier = false;
     let opened = false;
+    let pipedIn = false;
+    // A pipe earlier in this `&&` or `||` list hid the exit of the steps that fed it.
+    let hidden = false;
     for (const item of items) {
       if (item.kind === 'child') {
         const reason = visit(item.items, current);
@@ -395,6 +399,10 @@ export function searchGuardReason(command: string, cwd: string, home: string = h
       const head = words[0];
       const guarded = opened || blockOpeners.has(item.words[0].text);
       const runsAfterFailure = earlier && unconditional.has(item.follows) && !guarded;
+      if (!pipedIn && item.follows !== '&&' && item.follows !== '||') hidden = false;
+      const runsAfterHiddenFailure = hidden && !pipedIn && item.follows === '&&';
+      pipedIn = item.pipes;
+      hidden ||= item.pipes;
       earlier = true;
       opened = !head && blockOpeners.has(item.words[item.words.length - 1].text);
       if (!head) continue;
@@ -423,6 +431,7 @@ export function searchGuardReason(command: string, cwd: string, home: string = h
       }
       const publishes = (name === 'git' && args[gitSubcommand(args)]?.text === 'push') || (name === 'gh' && ghMerges(args)) || (name === 'ticket.ts' && args[0]?.text === 'done');
       if (publishes && runsAfterFailure) return publishHint;
+      if (publishes && runsAfterHiddenFailure) return pipeHint;
     }
     return undefined;
   };

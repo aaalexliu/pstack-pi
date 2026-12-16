@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { backgroundListHint, findHint, grepHint, heavySlotCommand, mergeHint, notRunNote, osascriptHint, publishHint, registerSearchGuard, searchGuardReason, sharedWrites, sharedWriteHint } from '../../extensions/pstack/search-guard.ts';
+import { backgroundListHint, findHint, grepHint, heavySlotCommand, mergeHint, notRunNote, osascriptHint, pipeHint, publishHint, registerSearchGuard, searchGuardReason, sharedWrites, sharedWriteHint } from '../../extensions/pstack/search-guard.ts';
 
 const home = '/Users/someone';
 const repo = '/Users/someone/dev/app';
@@ -236,6 +236,26 @@ test('blocks a publishing step that follows ; & or a line break, since it runs e
   assert.match(publishHint, /&&/u, 'the hint names the fix');
 });
 
+test('blocks a publishing step joined with && after a pipe, since the pipe hides the exit of the steps that feed it', () => {
+  for (const command of [
+    'gh pr merge 1 --squash 2>&1 | tail -2 && ticket.ts done ALE-1',
+    'git push 2>&1 | tail -1 && ticket.ts done ALE-1',
+    'gh pr merge 7 --squash 2>&1 | tail -2 && git fetch && ticket.ts done ALE-1',
+    'git push |& tee push.log && ticket.ts done ALE-1',
+    'git commit -m x | tail -1 && git push',
+    'npm test 2>&1 | tail -5 && git rebase main && git push --force-with-lease',
+    'bash -c "gh pr merge 1 | tail -2 && ticket.ts done ALE-1"',
+  ]) assert.equal(reason(command), pipeHint, command);
+  for (const command of [
+    'gh pr merge 1 --squash && ticket.ts done ALE-1',
+    'git log | head -5 && git status',
+    'gh pr merge 1 --squash 2>&1 | tail -2',
+    'git log | head -5\ngit commit -m x && git push',
+    'git diff | head; git commit -m x && git push',
+  ]) assert.equal(reason(command), undefined, command);
+  assert.match(pipeHint, /pipe.*hides.*exit/u, 'the hint says the pipe hides the publishing step\'s exit');
+});
+
 test('blocks git stash only in a repo with a linked worktree', (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'stash-guard-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -305,6 +325,7 @@ test('the tool_call hook blocks only bash calls that trip the guard', async () =
   assert.deepEqual(await call('bash', { command: `osascript -e 'quit app "App"'` }), blocked(osascriptHint));
   assert.deepEqual(await call('bash', { command: 'git add -A && git commit -m x && nohup ./run.sh > log 2>&1 &' }), blocked(backgroundListHint));
   assert.deepEqual(await call('bash', { command: 'git commit -m x; git push' }), blocked(publishHint));
+  assert.deepEqual(await call('bash', { command: 'gh pr merge 1 --squash 2>&1 | tail -2 && ticket.ts done ALE-1' }), blocked(pipeHint));
   assert.equal(await call('bash', { command: 'rg -n foo' }), undefined);
   assert.equal(await call('bash', { command: 'gh pr merge 7' }), undefined);
   process.env.JOB_RUNNER_NO_MERGE = '1';
