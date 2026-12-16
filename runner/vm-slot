@@ -178,6 +178,7 @@ booting=$dir/vm-slot-boot-${where:-local}.lock
 exec 6>>"$booting" || exit 73
 said=
 cloned=
+retried=
 while :; do
   # Picking the host just checked it, so check again only on a retry.
   [ -z "$cloned" ] || wait_host
@@ -218,6 +219,13 @@ while :; do
     if ! kill -0 "$pid" 2> /dev/null; then
       # Another VM started between the check and the run.
       grep -q 'exceeds the system limit' "$log" && continue 2
+      # A tart list or tart get from outside vm-slot, such as one run by hand on the host, can still land in the
+      # start. It leaves the clone unharmed, so the run boots it once more.
+      if [ -z "$retried" ] && grep -q 'VZErrorDomain Code=1 ' "$log"; then
+        echo "vm-slot: $key: tart run $vm stopped with VZErrorDomain Code=1, as when a tart list or tart get reads its disk as it starts, so it boots again" >&2
+        retried=1
+        continue 2
+      fi
       echo "vm-slot: $key: tart run $vm stopped: $(tail -n 3 "$log")" >&2
       exit 1
     fi
