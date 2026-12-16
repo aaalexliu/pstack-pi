@@ -81,6 +81,7 @@ busy() {
     out=$(sh -c "$probe" 2>&1)
   fi
   case $out in *"'Battery Power'"*) echo "$name runs on battery"; return ;; esac
+  [ -z "$2" ] || return
   swap=$(echo "$out" | awk '/swapins/ { for (i = 1; i <= NF; i++) if ($i == "swapins") c = i } END {
     v = $c; m = v ~ /K$/ ? 1e3 : v ~ /M$/ ? 1e6 : v ~ /G$/ ? 1e9 : 1; sub(/[KMG]$/, "", v); printf "%d", v * m * 6 }')
   [ "${swap:-0}" -gt "$max" ] && echo "$name swaps $swap pages a minute back in, over the $max limit"
