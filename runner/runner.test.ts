@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -1186,9 +1186,6 @@ test('a pass stops what leads left running in the checkouts of tickets Linear co
   for (const dir of [done, sub, path.join(held, '.runner'), backlog, unknown, t.dirOf(1)]) mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(held, '.runner', 'takeover'), '');
   writeFileSync(path.join(done, 'server.log'), '');
-  const tmux = path.join(t.root, 'tmux-server', 'tmux');
-  mkdirSync(path.dirname(tmux));
-  symlinkSync(execFileSync('sh', ['-c', 'command -v sleep'], { encoding: 'utf8' }).trim(), tmux);
   const pids: number[] = [];
   ctx.after(() => { for (const pid of pids) try { process.kill(pid, 'SIGKILL'); } catch {} });
   /** Starts `command` in `cwd` the way a lead's background job ends up: in a session of its own with no terminal, its parent gone. */
@@ -1199,7 +1196,7 @@ test('a pass stops what leads left running in the checkouts of tickets Linear co
     child.on('close', () => { pids.push(Number(out)); resolve(Number(out)); });
   });
   const stopped = [await orphan(done, 'sleep 300'), await orphan(sub, 'sleep 301'), await orphan(os.tmpdir(), `tail -f ${realpathSync(done)}/server.log`)];
-  const kept = [await orphan(t.dirOf(1), 'sleep 303'), await orphan(held, 'sleep 304'), await orphan(done, `${tmux} 305`), await orphan(os.tmpdir(), 'sleep 306'), await orphan(backlog, 'sleep 308'), await orphan(unknown, 'sleep 309')];
+  const kept = [await orphan(t.dirOf(1), 'sleep 303'), await orphan(held, 'sleep 304'), await orphan(done, `bash -c 'exec -a tmux sleep 305'`), await orphan(os.tmpdir(), 'sleep 306'), await orphan(backlog, 'sleep 308'), await orphan(unknown, 'sleep 309')];
   // A person's shell in the checkout: `script` gives it a terminal, and the test finds its pid by its unique argument.
   if (process.platform === 'darwin') {
     await orphan(os.tmpdir(), `script -q /dev/null sh -c 'cd ${done} && sleep 307'`);
@@ -1209,7 +1206,7 @@ test('a pass stops what leads left running in the checkouts of tickets Linear co
     kept.push(shell);
   }
   const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-  assert.ok([...stopped, ...kept].every(alive), 'every process started');
+  assert.deepEqual([...stopped, ...kept].filter((pid) => !alive(pid)), [], 'every process started');
   t.printed.expectErrors = true;
   await t.run('--once');
   await new Promise((r) => setTimeout(r, 200));
