@@ -331,10 +331,11 @@ export async function ticket(argv: string[], o: { cwd: string; session?: string;
     // ([ALE-1257](https://linear.app/aaalexliu/issue/ALE-1257)).
     const key = `${config.team}-\\d+`;
     const [title, text] = [args[0], body(args[1]).replace(new RegExp(`^Ignore ${key}\\n?`, 'gim'), '').trimEnd()];
-    // One kind per issue, so the last PR's `Part of KEY` and `Fixes KEY` close KEY. Any team's key counts here, so `tied`
-    // refuses one the Ignore lines below would not cover.
+    // One kind per issue, so the last PR's `Part of KEY` and `Fixes KEY` close KEY.
     const kinds = new Map<string, 'closes' | 'contributes'>();
     for (const m of text.matchAll(/^(Fixes|Part of):? +\[?([A-Z][A-Z0-9]*-\d+)(?!\d)/gim)) {
+      // The Ignore lines below cover only this team's keys.
+      if (!new RegExp(`^${key}$`, 'i').test(m[2])) throw new Error(`${m[2]} is not in team ${config.team}; a PR names only ${config.team} issues on its Fixes and Part of lines`);
       if (kinds.get(m[2].toUpperCase()) !== 'closes') kinds.set(m[2].toUpperCase(), /^f/i.test(m[1]) ? 'closes' : 'contributes');
     }
     if (!kinds.size) throw new Error(`the body names no issue on a \`Fixes <key>\` or \`Part of <key>\` line, so Linear would not show the PR`);
