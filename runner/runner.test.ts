@@ -720,10 +720,28 @@ test('ticket edit replaces the description of the ticket or a sub-issue, or a ru
   const status = job.comments.find((c) => c.body.startsWith('**Runner:**'))!;
   await assert.rejects(t.ticket(t.dirOf(1), 'edit', text, status.id), /is the runner's status comment, which only the runner edits/);
   assert.match(status.body, /^\*\*Runner:\*\* Lead running/);
-  await assert.rejects(t.ticket(t.dirOf(1), 'edit', text, 'ALE-2'), /ALE-2 is not ALE-1 or one of its sub-issues/);
+  await assert.rejects(t.ticket(t.dirOf(1), 'edit', text, 'ALE-2'), /ALE-2 is not ALE-1, one of its sub-issues, a ticket linked to it, or a key its description names/);
   assert.deepEqual([alexs.body, t.issue('ALE-2')!.description], ['Counted?', 'Make it work.'], 'never someone else\'s comment or another ticket');
   await t.run('--once');
   assert.equal(t.leads().length, 1, 'a lead\'s own edit is no event');
+});
+
+test('ticket edit KEY replaces the description of a follow-up the lead filed or a ticket its description names, and refuses any other key', async () => {
+  const other = (n: number, fields: Partial<FakeIssue> = {}) => issue(n, { delegate: null, createdAt: '2026-01-09T00:00:00Z', ...fields });
+  const t = setup([issue(1, { description: 'Then tick our row in https://linear.app/x/issue/ALE-71/rollout.' }), other(2), other(7), other(71, { description: '- [ ] ALE-1\n- [ ] ALE-3\n' })]);
+  await t.run('--once');
+  const followUp = (await t.ticket(t.dirOf(1), 'follow-up', 'Pack test times out', '-')).split(' ')[0];
+  const text = path.join(t.root, 'text.md');
+  for (const [key, fixed] of [[followUp, 'Pack test times out in 2 of 40 runs.\n'], ['ALE-71', '- [x] ALE-1\n- [ ] ALE-3\n']]) {
+    await t.ticket(t.dirOf(1), 'show', key);
+    writeFileSync(text, fixed);
+    assert.equal(await t.ticket(t.dirOf(1), 'edit', text, key), `Replaced the description of ${key}.`);
+    assert.deepEqual([t.issue(key)!.description, t.issue(key)!.assignee], [fixed, null], key);
+  }
+  for (const key of ['ALE-2', 'ALE-7']) {
+    await assert.rejects(t.ticket(t.dirOf(1), 'edit', text, key), new RegExp(`${key} is not ALE-1, one of its sub-issues, a ticket linked to it, or a key its description names`));
+    assert.equal(t.issue(key)!.description, 'Make it work.', `never ${key}, nor one whose key starts a key the description names`);
+  }
 });
 
 test('ticket edit replaces only a description the agent read with show, refuses one someone changed since, and two edits at once take turns, so neither overwrites the other', async () => {
