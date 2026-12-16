@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { copiesOff, copyCheckout, copyOff } from './checkout.ts';
 import { configFile, linearClient, loadConfig, repoLabels, type Config, type Work } from './runner.ts';
@@ -20,6 +22,7 @@ const USAGE = `usage: ticket show [KEY]
 A KEY for show or comment is the ticket, one of its sub-issues, a ticket linked to it
 (a follow-up it filed is one), or a key its description names. A KEY for edit, done or cancel is
 the ticket or one of its sub-issues; edit replaces its description, or the body of a comment the runner posted.
+edit refuses a description that changed since you last read it with show KEY.
 A repo label may also be its repo's folder, the last part of its path in the runner config. A <file> of - reads standard input.`;
 
 class Usage extends Error {}
@@ -67,6 +70,24 @@ function repoLabel(config: Config, name: string) {
   return found[0];
 }
 
+/**
+ * Runs `step` while no other `ticket.ts` on this Mac runs its own: every lead runs here, so two leads' reads and writes
+ * of one description take turns. The lock is SQLite's on one file in $TMPDIR, which the system drops when its process
+ * dies, so a killed edit leaves nothing to clean up. Edits take a second, so one lock for every issue is enough.
+ */
+async function locked<T>(step: () => Promise<T>): Promise<T> {
+  const file = path.join(os.tmpdir(), 'job-runner-edits.sqlite');
+  const db = new DatabaseSync(file);
+  try {
+    for (const until = Date.now() + 120_000; ;) {
+      try { db.exec('BEGIN EXCLUSIVE'); break; } catch (error) { if ((error as { errcode?: number }).errcode !== 5) throw error; }
+      if (Date.now() > until) throw new Error(`another edit has held the lock on ${file} for two minutes; try again`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return await step();
+  } finally { db.close(); }
+}
+
 /** A Linear time in this Mac's time zone, with its name: `Nov 17, 6:18 PM EST`. */
 const local = (at: string) => new Date(at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
 
@@ -97,6 +118,15 @@ export async function ticket(argv: string[], o: { cwd: string; session?: string;
   };
   /** The ticket or one of its sub-issues. */
   const own = async (key: string) => key === work.key ? work.id : await child(key);
+  /**
+   * The file that keeps the description this agent last read of an issue, so `edit` can tell when someone else changed it
+   * since: one folder per Pi session, or per checkout when no session runs the command.
+   */
+  const seen = (id: string) => path.join(work.dir, '.runner', 'seen', o.session ? path.basename(o.session, '.jsonl') : (work.sub ?? work.key), id);
+  const remember = (id: string, description: string | null) => {
+    mkdirSync(path.dirname(seen(id)), { recursive: true });
+    writeFileSync(seen(id), description ?? '');
+  };
   /**
    * The one comment on the ticket or a sub-issue that a comment id names: whole, its first 8 characters as events and
    * Linear's links give it, or such a link.
@@ -134,7 +164,9 @@ export async function ticket(argv: string[], o: { cwd: string; session?: string;
     throw new Error(`${key} is not ${work.key}, one of its sub-issues, a ticket linked to it, or a key its description names`);
   };
   if (command === 'show') {
-    const i = await read(args[0] === undefined ? work.id : await tied(args[0]));
+    const id = args[0] === undefined ? work.id : await tied(args[0]);
+    const i = await read(id);
+    remember(id, i.description);
     const comments = [...i.comments.nodes].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     return [
       `${i.identifier}: ${i.title} (${i.state.name}, ${i.assignee ? `assigned to ${i.assignee.name}` : 'unassigned'})`, i.url, '', i.description ?? '', '',
@@ -163,11 +195,21 @@ export async function ticket(argv: string[], o: { cwd: string; session?: string;
     // assigned him the issue.
     const [text, target] = [body(args[0]), args[1]];
     if (/^[A-Z]+-\d+$/.test(target)) {
-      const { issueUpdate } = await linear.gql<{ issueUpdate: { success: boolean } }>(
-        'mutation Update($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }', { id: await own(target), input: { description: text } },
-      );
-      if (!issueUpdate.success) throw new Error(`Linear did not replace the description of ${target}`);
-      return `Replaced the description of ${target}.`;
+      // The whole description goes, so a lead's file holds every line it read. A line someone changed since would be lost:
+      // edit refuses then, and the lead reads it again.
+      const id = await own(target);
+      if (!existsSync(seen(id))) throw new Error(`run ticket.ts show ${target} first: edit replaces only a description you have read`);
+      return locked(async () => {
+        const now = (await linear.gql<{ issue: { description: string | null } }>('query Description($id: String!) { issue(id: $id) { description } }', { id })).issue.description;
+        if ((now ?? '') !== readFileSync(seen(id), 'utf8')) throw new Error(`${target}'s description changed since you last read it, so edit wrote nothing; run ticket.ts show ${target} and edit again from what it prints`);
+        const { issueUpdate } = await linear.gql<{ issueUpdate: { success: boolean; issue: { description: string | null } | null } }>(
+          'mutation Update($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { description } } }', { id, input: { description: text } },
+        );
+        if (!issueUpdate.success || !issueUpdate.issue) throw new Error(`Linear did not replace the description of ${target}`);
+        // As Linear stores it, which may tidy the Markdown, so the next edit compares like with like.
+        remember(id, issueUpdate.issue.description);
+        return `Replaced the description of ${target}.`;
+      });
     }
     const found = await findComment(target);
     if (found.user?.name !== config.runnerUser) throw new Error(`comment ${found.id.slice(0, 8)} on ${found.issue.identifier} is not the runner's; reply in its thread with ticket.ts comment`);
