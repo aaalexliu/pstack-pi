@@ -80,7 +80,7 @@ const args = process.argv.slice(2);
 const at = args.find((a) => a.startsWith('@'));
 fs.appendFileSync(${JSON.stringify(file('pi.log'))}, JSON.stringify({
   input: at ? fs.readFileSync(at.slice(1), 'utf8') : '', model: args[args.indexOf('--model') + 1], session: args[args.indexOf('--session-id') + 1],
-  cwd: process.cwd(), extension: args[args.indexOf('-e') + 1], autoExit: process.env.PI_SUBAGENT_AUTO_EXIT, token: process.env.LINEAR_TOKEN, ghToken: process.env.GH_TOKEN, noMerge: process.env.JOB_RUNNER_NO_MERGE,
+  cwd: process.cwd(), extension: args[args.indexOf('-e') + 1], autoExit: process.env.PI_SUBAGENT_AUTO_EXIT, token: process.env.LINEAR_TOKEN, ghToken: process.env.GH_TOKEN, noMerge: process.env.JOB_RUNNER_NO_MERGE, heavySlot: process.env.JOB_RUNNER_HEAVY_SLOT,
   piVars: Object.keys(process.env).filter((k) => /^(PI|PSTACK|CMUX)_/.test(k)).sort(),
 }) + '\\n');
 `, { mode: 0o755 });
@@ -1799,6 +1799,19 @@ test('a merge: false repo tells its lead that Alex merges and sets JOB_RUNNER_NO
   assert.equal(lead(1).noMerge, undefined, 'a default repo merges as before');
   assert.ok(!lead(1).input.includes('Alex merges'));
   assert.ok(t.tmux().some((a) => a.join(' ') === 'set-environment -t =ALE-1 -r JOB_RUNNER_NO_MERGE'));
+});
+
+test('a lead, and its tmux session, get the command that runs a step in the heavy slot under its key', async () => {
+  const t = setup([issue(1)]);
+  await t.run('--once');
+  const slot = t.leads()[0].heavySlot;
+  assert.ok(t.tmux().some((a) => a.join(' ') === `set-environment -t =ALE-1 JOB_RUNNER_HEAVY_SLOT ${slot}`), 'subagent windows and sub-leads get it too');
+  // heavy-slot needs the macOS lockf, so on Linux CI the test stops at the mirror.
+  if (!existsSync('/usr/bin/lockf')) return;
+  const lock = path.join(mkdtempSync(path.join(os.tmpdir(), 'heavy-slot-')), 'lock');
+  const out = execFileSync('sh', ['-c', `${slot} -- sh -c 'echo "$HEAVY_SLOT"'`], { env: { ...process.env, HEAVY_SLOT: '', HEAVY_SLOT_LOCK: lock }, encoding: 'utf8' });
+  assert.equal(out, 'ALE-1\n', 'the step ran inside the slot, under the ticket key');
+  assert.match(readFileSync(lock, 'utf8'), /^ALE-1 since /);
 });
 
 test('loadConfig refuses a repo merge that is not true or false, and a repo worktreeRoot that is not an absolute path', () => {

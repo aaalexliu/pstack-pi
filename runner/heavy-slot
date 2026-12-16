@@ -5,7 +5,8 @@
 # long it has held the slot; with --wait it waits SECONDS first, plus up to 2 s as it polls once a second. Only the caller
 # knows its bash timeout and how long its run takes, so it sets the wait: an open-ended wait outlasted reviewers' 30-minute
 # timeouts with no test run (ALE-803).
-# The command sees HEAVY_SLOT=KEY, so a load tool can refuse to start burners outside the slot.
+# The command sees HEAVY_SLOT=KEY, so a load tool can refuse to start burners outside the slot, and a heavy-slot run
+# inside it runs at once.
 # The slot is a kernel file lock (lockf) on an open file that the command and its children inherit, as in screen-lock:
 # it stays held while any of them runs and frees itself when the last one ends, however it ends, so no slot goes stale.
 # The lock file names its last holder. HEAVY_SLOT_LOCK overrides its path, for tests.
@@ -24,6 +25,9 @@ if [ "$1" = --wait ]; then
 fi
 [ $# -ge 2 ] && [ "$1" = -- ] || usage
 shift
+# A run inside the slot already, such as a step of a call pstack's bash guard wrapped whole, holds the lock through its
+# parent; taking it again would wait on itself.
+[ -z "$HEAVY_SLOT" ] || exec "$@"
 lock=${HEAVY_SLOT_LOCK:-/tmp/heavy-slot.lock}
 exec 9>>"$lock" || exit 73
 # The holder writes the lock file when it takes the slot and a waiter never does, so its mtime is when the holder took it.

@@ -667,6 +667,8 @@ function envScript(ctx: Ctx, w: Work, name: string, failed: string) {
     ...[...keep, ...tokens.map(([env]) => env)].map((env) => `${tmuxEnv} ${env} "$${env}"`),
     // pstack's bash guard refuses `gh pr merge` while this is set, in the lead, its subagents and its sub-leads.
     alexMerges(ctx.config, w) ? `export JOB_RUNNER_NO_MERGE=1; ${tmuxEnv} JOB_RUNNER_NO_MERGE 1` : `unset JOB_RUNNER_NO_MERGE; ${tmuxEnv} -r JOB_RUNNER_NO_MERGE`,
+    // pstack's bash guard runs their test suites through this, so they wait their turn on the heavy slot.
+    `export JOB_RUNNER_HEAVY_SLOT=${sh(`${sh(path.join(RUNNER, 'heavy-slot'))} run ${sh(w.key)}`)}; ${tmuxEnv} JOB_RUNNER_HEAVY_SLOT "$JOB_RUNNER_HEAVY_SLOT"`,
   ];
 }
 
