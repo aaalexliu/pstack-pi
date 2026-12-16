@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { existsSync, linkSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { copiesOff, copyCheckout, copyOff } from './checkout.ts';
 import { configFile, linearClient, loadConfig, repoLabels, type Config, type Work } from './runner.ts';
@@ -71,26 +71,21 @@ function repoLabel(config: Config, name: string) {
 }
 
 /**
- * Runs `step` while no other `ticket.ts` on this Mac runs it for the same issue: every lead runs here, so two leads'
- * reads and writes of one description take turns. A lock whose process is gone is a killed edit's, and goes.
+ * Runs `step` while no other `ticket.ts` on this Mac runs its own: every lead runs here, so two leads' reads and writes
+ * of one description take turns. The lock is SQLite's on one file in $TMPDIR, which the system drops when its process
+ * dies, so a killed edit leaves nothing to clean up. Edits take a second, so one lock for every issue is enough.
  */
-async function locked<T>(id: string, step: () => Promise<T>): Promise<T> {
-  const lock = path.join(os.tmpdir(), 'job-runner-edits', id);
-  // The lock appears whole, holding its process id, as a hard link to a file written first.
-  const mine = `${lock}.${process.pid}.${randomUUID()}`;
-  mkdirSync(path.dirname(lock), { recursive: true });
-  writeFileSync(mine, String(process.pid));
+async function locked<T>(step: () => Promise<T>): Promise<T> {
+  const file = path.join(os.tmpdir(), 'job-runner-edits.sqlite');
+  const db = new DatabaseSync(file);
   try {
     for (const until = Date.now() + 120_000; ;) {
-      try { linkSync(mine, lock); break; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
-      let holder: number;
-      try { holder = Number(readFileSync(lock, 'utf8')); } catch { continue; }
-      try { process.kill(holder, 0); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') { rmSync(lock, { force: true }); continue; } }
-      if (Date.now() > until) throw new Error(`process ${holder} has held the edit lock ${lock} for two minutes; try again once it ends`);
+      try { db.exec('BEGIN EXCLUSIVE'); break; } catch (error) { if ((error as { errcode?: number }).errcode !== 5) throw error; }
+      if (Date.now() > until) throw new Error(`another edit has held the lock on ${file} for two minutes; try again`);
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-  } finally { rmSync(mine, { force: true }); }
-  try { return await step(); } finally { rmSync(lock, { force: true }); }
+    return await step();
+  } finally { db.close(); }
 }
 
 /** A Linear time in this Mac's time zone, with its name: `Nov 17, 6:18 PM EST`. */
@@ -204,7 +199,7 @@ export async function ticket(argv: string[], o: { cwd: string; session?: string;
       // edit refuses then, and the lead reads it again.
       const id = await own(target);
       if (!existsSync(seen(id))) throw new Error(`run ticket.ts show ${target} first: edit replaces only a description you have read`);
-      return locked(id, async () => {
+      return locked(async () => {
         const now = (await linear.gql<{ issue: { description: string | null } }>('query Description($id: String!) { issue(id: $id) { description } }', { id })).issue.description;
         if ((now ?? '') !== readFileSync(seen(id), 'utf8')) throw new Error(`${target}'s description changed since you last read it, so edit wrote nothing; run ticket.ts show ${target} and edit again from what it prints`);
         const { issueUpdate } = await linear.gql<{ issueUpdate: { success: boolean; issue: { description: string | null } | null } }>(

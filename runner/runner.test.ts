@@ -749,6 +749,31 @@ test('ticket edit replaces only a description the agent read with show, refuses 
   assert.equal(job.description, '- [x] row A, 3 found\n- [x] row B\n- [ ] row C, added by Alex\n');
 });
 
+test('ticket edit waits while another process holds the edit lock, and goes on once that process is killed, with one of two waiting edits landing', async () => {
+  const job = issue(1, { description: '- [ ] row A\n- [ ] row B\n' });
+  const t = setup([job]);
+  await t.run('--once');
+  const [a, b] = ['lead-a', 'lead-b'].map((name) => ({ cwd: t.dirOf(1), session: path.join(t.root, `${name}.jsonl`) }));
+  for (const who of [a, b]) await t.ticket(who, 'show');
+  // A ticket.ts edit between its read and its write, as README.md's "The ticket command" names its lock.
+  const holder = spawn(process.execPath, ['-e', `const db = new (require('node:sqlite').DatabaseSync)(require('node:path').join(require('node:os').tmpdir(), 'job-runner-edits.sqlite')); db.exec('BEGIN EXCLUSIVE'); console.log('held'); setInterval(() => {}, 1000);`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((resolve) => holder.stdout.once('data', resolve));
+  const rows = { a: '- [x] row A\n- [ ] row B\n', b: '- [ ] row A\n- [x] row B\n' };
+  const edits = Promise.allSettled(Object.entries(rows).map(([name, text]) => {
+    writeFileSync(path.join(t.root, `${name}.md`), text);
+    return t.ticket(name === 'a' ? a : b, 'edit', path.join(t.root, `${name}.md`), 'ALE-1');
+  }));
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(job.description, '- [ ] row A\n- [ ] row B\n', 'no edit writes while the lock is held');
+  } finally { holder.kill('SIGKILL'); }
+  const results = await edits;
+  const landed = results.findIndex((r) => r.status === 'fulfilled');
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  assert.match(String((results[1 - landed] as PromiseRejectedResult).reason), /changed since you last read it, so edit wrote nothing/);
+  assert.equal(job.description, Object.values(rows)[landed]);
+});
+
 test('ticket cancel with no key, or the ticket\'s own key, comments the reason on the ticket and cancels it', async () => {
   for (const argv of [['-'], ['ALE-1', '-']]) {
     const job = issue(1, { assignee: ALEX });
