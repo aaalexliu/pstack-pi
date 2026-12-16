@@ -675,8 +675,10 @@ test('ticket pr opens the PR with an Ignore line for each key the branch, title 
   rmSync(path.join(t.root, 'gh.log'));
   writeFileSync(pr, 'Adds the command.\n\nSee ALE-50.\n');
   await assert.rejects(t.ticket(t.dirOf(1), 'pr', 'Runner: add the command', pr), /the body names no issue on a `Fixes <key>` or `Part of <key>` line/);
-  writeFileSync(pr, 'Fixes ALE-2\n');
-  await assert.rejects(t.ticket(t.dirOf(1), 'pr', 'Runner: add the command', pr), /ALE-2 is not ALE-1, one of its sub-issues/);
+  for (const other of ['ALE-2', 'ENG-42']) {
+    writeFileSync(pr, `Fixes ALE-50\nFixes ${other}\n`);
+    await assert.rejects(t.ticket(t.dirOf(1), 'pr', 'Runner: add the command', pr), new RegExp(`${other} is not ALE-1, one of its sub-issues`), 'another ticket, or another team\'s');
+  }
   assert.ok(!existsSync(path.join(t.root, 'gh.log')), 'nothing reached GitHub');
 });
 
