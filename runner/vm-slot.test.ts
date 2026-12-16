@@ -42,6 +42,9 @@ const opts = { skip: !existsSync('/usr/bin/lockf') && 'vm-slot needs the macOS l
  * The fake `tart` keeps its VMs as files in the test folder and enforces macOS's limit of two running macOS VMs. A VM
  * whose folder holds `<name>.linux` is a Linux guest, which `tart get` reports and the limit skips.
  * `tart list` waits while the file `hold-list` exists.
+ * While the file `start-window` exists, a VM's `tart run` spends the seconds it names starting, and fails with
+ * VZErrorDomain Code=1 if a `tart list`, or a `tart get` of that VM, came in that time: on alex-m5 both run
+ * `diskutil image info` on the VM's disk, and a VM whose disk diskutil holds as it starts fails so.
  * A VM runs while its `tart run` process lives, as a real one does, so killing that process stops it.
  * `tart exec` runs its command on the host, and only once the VM has booted, `boot` seconds after `tart run`.
  * It logs every call to `calls`.
@@ -107,6 +110,7 @@ list)
   echo 'Source Name Disk Size Accessed State'
   for f in "$d"/*.vm; do
     n=$(basename "$f" .vm)
+    [ -e "$d/$n.starting" ] && : > "$d/$n.broken"
     if alive "$n"; then s=running; else s=stopped; fi
     echo "local $n 50 GB 41 GB 1 second ago $s"
   done ;;
@@ -114,6 +118,7 @@ clone) [ -e "$d/$2.vm" ] && [ ! -e "$d/$3.vm" ] && : > "$d/$3.vm" ;;
 set) [ -e "$d/$2.vm" ] ;;
 get)
   [ -e "$d/$2.vm" ] || exit 1
+  [ -e "$d/$2.starting" ] && : > "$d/$2.broken"
   if [ -e "$d/$2.linux" ]; then os=linux; else os=darwin; fi
   echo 'OS CPU Memory Disk DiskFormat Size Display MACAddress State'
   echo "$os 4 6144 50 GB asif 41 GB 1440x900 a2:f4:9b:b0:a0:68 stopped" ;;
@@ -122,8 +127,18 @@ run)
   up=0
   for f in "$d"/*.vm; do n=$(basename "$f" .vm); alive "$n" && [ ! -e "$d/$n.linux" ] && up=$((up + 1)); done
   if [ ! -e "$d/$last.linux" ] && [ $up -ge 2 ]; then echo 'Error: The number of VMs exceeds the system limit' >&2; exit 1; fi
-  rm -f "$d/$last.up"
+  rm -f "$d/$last.up" "$d/$last.broken"
   echo $$ > "$d/$last.pid"
+  if [ -e '${dir}/start-window' ]; then
+    : > "$d/$last.starting"
+    sleep "$(cat '${dir}/start-window')"
+    rm -f "$d/$last.starting"
+    if [ -e "$d/$last.broken" ]; then
+      rm -f "$d/$last.pid"
+      echo 'Error Domain=VZErrorDomain Code=1 "The virtual machine failed to start." UserInfo={NSLocalizedFailure=Internal Virtualization error., NSLocalizedFailureReason=The virtual machine failed to start.}' >&2
+      exit 1
+    fi
+  fi
   sleep ${boot}
   : > "$d/$last.up"
   until [ -e "$d/$last.stop" ]; do sleep 0.05; done
@@ -342,6 +357,24 @@ test('a Linux VM running on the VM host leaves both slots free to boot macOS VMs
   await until(() => t.lines().includes('ALE-2 start vm-slot-2') || second.stderr().includes('waits'));
   assert.equal(second.stderr(), 'vm-slot: ALE-2 boots vm-slot-2 on alex-m5-agent, the VM host\n');
   assert.deepEqual(t.list(), ['bao-vm stopped', 'ci-runners running', 'vm-slot-1 running', 'vm-slot-2 running']);
+  t.release('ALE-1');
+  t.release('ALE-2');
+  const results = await Promise.all([first.done, second.done]);
+  assert.deepEqual(results.map((r) => r.code), [0, 0]);
+});
+
+test('two runs started together both boot: neither lists the VM host\'s VMs while the other\'s VM starts', opts, async () => {
+  const t = setup(3);
+  writeFileSync(path.join(t.dir, 'start-window'), '2');
+  const hold = (key: string) => t.step(key, `until [ -e ${key} ]; do sleep 0.05; done`);
+  const first = hold('ALE-1');
+  await until(() => /^tart run /m.test(t.calls()));
+  const second = hold('ALE-2');
+  let ended = 0;
+  for (const run of [first, second]) run.done.then(() => ended++);
+  await until(() => t.lines().length === 2 || ended > 0);
+  assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-2 start vm-slot-2'], first.stderr() + second.stderr());
+  assert.equal(second.stderr(), 'vm-slot: ALE-2 boots vm-slot-2 on alex-m5-agent, the VM host\nvm-slot: ALE-2 holds slot 2 and waits: ALE-1 boots vm-slot-1\n');
   t.release('ALE-1');
   t.release('ALE-2');
   const results = await Promise.all([first.done, second.done]);

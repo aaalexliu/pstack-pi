@@ -14,8 +14,11 @@
 # deletes the clone. Whoever takes a slot first deletes a clone that slot left behind, so a reboot or a killed
 # watcher leaves nothing for long either. A macOS VM started outside vm-slot still counts, so a run with a slot waits
 # until fewer than two macOS VMs run on the VM host, or fewer than vmLocalFallbackSlots here. Linux VMs, such as
-# ci-runners on alex-m5, do not count: macOS limits only macOS guests. The lock file names its last
-# holder. VM_SLOT_DIR (default /tmp) holds the lock files and each clone's `tart run` log.
+# ci-runners on alex-m5, do not count: macOS limits only macOS guests. Runs on one host boot one at a time: `tart list`
+# and `tart get` run `diskutil image info` on each VM's disk, and a VM whose disk diskutil holds in the first second
+# of its `tart run` fails with VZErrorDomain Code=1 ("Internal Virtualization error"), so a run lists that host's VMs
+# only once no other run's VM there is still booting. The lock file names its last holder. VM_SLOT_DIR (default
+# /tmp) holds the lock files and each clone's `tart run` log.
 if [ $# -lt 4 ] || [ "$1" != run ]; then
   echo 'usage: vm-slot run KEY [tart set flags...] -- <command> [args...]' >&2
   exit 64
@@ -170,6 +173,9 @@ alone='setpgrp or die "vm-slot: setpgrp: $!\n"; exec { $ARGV[0] } @ARGV or die "
   exec perl -e "$alone" sh -c "until lockf -s -t 0 8; do sleep 1; done; $clean" sh "$vm"
 ) < /dev/null > /dev/null 2>&1 &
 
+# The boot lock for the host, on fd 6, held from the list of its VMs until this VM answers.
+booting=$dir/vm-slot-boot-${where:-local}.lock
+exec 6>>"$booting" || exit 73
 said=
 cloned=
 while :; do
@@ -184,6 +190,13 @@ while :; do
     fi
     cloned=1
   fi
+  until lockf -s -t 0 6; do
+    why=$(cat "$booting")
+    say "${why:-another run boots a VM}"
+    sleep 1
+  done
+  held=
+  echo "$key boots $vm" > "$booting"
   # A list that failed, as on a host gone silent, says nothing of which VMs run, so check the host again.
   list=$(tart list --source local) || continue
   # A VM whose `tart get` fails counts, so a failed call costs a wait, never a third macOS VM.
@@ -198,7 +211,7 @@ while :; do
     sleep 2
     continue
   fi
-  (trap '' HUP INT; exec perl -e "$alone" tart run --no-graphics "$vm") 9>&- < /dev/null > "$log" 2>&1 &
+  (trap '' HUP INT; exec perl -e "$alone" tart run --no-graphics "$vm") 9>&- 6>&- < /dev/null > "$log" 2>&1 &
   pid=$!
   deadline=$(($(date +%s) + 300))
   until tart exec "$vm" true > /dev/null 2>&1; do
@@ -216,5 +229,6 @@ while :; do
   done
   break
 done
+exec 6>&-
 export TART_VM=$vm
 exec "$@"
