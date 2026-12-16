@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copiesOff, copyCheckout, copyOff, refreshSeed } from './checkout.ts';
+import { checkouts, reap } from './reap.ts';
 import { createDueRoutines, parseSchedule, ROUTINE_MARK, startHold, type Routine } from './routines.ts';
 
 /**
@@ -870,7 +871,7 @@ async function swapInsPerMinute(): Promise<number> {
 
 /**
  * Kills the tmux session of a ticket the runner started that is no longer open: Done, Canceled, or no longer
- * delegated to the runner. The only time the runner kills a lead. It kills only a session the runner tagged with
+ * delegated to the runner, then the processes left in that ticket's checkouts. The only time the runner kills a lead. It kills only a session the runner tagged with
  * `@job-runner` when it made it, never one a person took over, and only after Linear confirms that one ticket is
  * closed; on any doubt it leaves it.
  */
@@ -885,6 +886,11 @@ async function reapClosed(ctx: Ctx, open: Issue[]) {
       console.error(`${name}: could not confirm the ticket is closed, so its session stays`, error);
     }
   }
+  // Then what its lead left running: any checkout of a ticket that is not open, has no live lead and nobody took over.
+  const live = new Set((await leadSessions()).map((s) => s.key));
+  const closed = checkouts([ctx.config.worktreeRoot, ...Object.values(ctx.config.repos).map((r) => r.worktreeRoot ?? ctx.config.worktreeRoot)])
+    .filter(({ key, dir }) => !keys.has(key) && !live.has(key) && !['takeover', 'held'].some((m) => existsSync(path.join(dir, '.runner', m))));
+  for (const p of await reap(closed.map((c) => c.dir))) console.log(`Stopped ${p.pid}, left in ${p.dir} after its ticket closed: ${p.command.slice(0, 160)}`);
 }
 
 /**
