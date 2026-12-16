@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copiesOff, copyCheckout, copyOff, refreshSeed } from './checkout.ts';
+import { checkouts, reap } from './reap.ts';
 import { createDueRoutines, parseSchedule, ROUTINE_MARK, startHold, type Routine } from './routines.ts';
 
 /**
@@ -870,7 +871,7 @@ async function swapInsPerMinute(): Promise<number> {
 
 /**
  * Kills the tmux session of a ticket the runner started that is no longer open: Done, Canceled, or no longer
- * delegated to the runner. The only time the runner kills a lead. It kills only a session the runner tagged with
+ * delegated to the runner, then the processes left in that ticket's checkouts. The only time the runner kills a lead. It kills only a session the runner tagged with
  * `@job-runner` when it made it, never one a person took over, and only after Linear confirms that one ticket is
  * closed; on any doubt it leaves it.
  */
@@ -885,6 +886,12 @@ async function reapClosed(ctx: Ctx, open: Issue[]) {
       console.error(`${name}: could not confirm the ticket is closed, so its session stays`, error);
     }
   }
+  // Then what its lead left running: in a checkout of a ticket not in the open list, with no live lead and no take over, once Linear confirms the ticket closed.
+  const live = new Set((await leadSessions()).map((s) => s.key));
+  const left = checkouts([ctx.config.worktreeRoot, ...Object.values(ctx.config.repos).map((r) => r.worktreeRoot ?? ctx.config.worktreeRoot)])
+    .filter(({ key, dir }) => !keys.has(key) && !live.has(key) && !['takeover', 'held'].some((m) => existsSync(path.join(dir, '.runner', m))));
+  const closed = (key: string) => ctx.linear.ticket(key).then((t) => t.closed || !t.delegated, (error) => { console.error(`${key}: could not confirm the ticket is closed, so what its lead left runs on`, error); return false; });
+  for (const p of await reap(left, closed)) console.log(`Stopped ${p.pid}, left in ${p.dir} after its ticket closed: ${p.command.slice(0, 160)}`);
 }
 
 /**

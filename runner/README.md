@@ -9,7 +9,7 @@ The runner keeps process only where a stopped or absent model cannot act for its
 1. **Start or resume the lead** on any event since its last start.
 2. **Ask you** when the lead stopped with nothing handed in and no ask is open: one comment that mentions you.
 
-Around those two moves the runner makes 26 kinds of write and process start, across Linear, tmux, the disk and an optional health check. The [mechanism ledger](#mechanism-ledger) lists each one, the PR that added it, and how often it has fired.
+Around those two moves the runner makes 27 kinds of write and process start, across Linear, tmux, the disk and an optional health check. The [mechanism ledger](#mechanism-ledger) lists each one, the PR that added it, and how often it has fired.
 
 Linear is an event log. An event is anything in Linear on the ticket or its sub-issues: a comment, a state, delegate, assignee, label, title or description change. Only events by someone other than `runnerUser` count, and not those of integrations such as GitHub or Slack. Leads post with the runner's token, so the runner's own moves and its leads' never wake anyone.
 
@@ -100,6 +100,14 @@ lead start .. quiet stretch 1 .. (lead may write) .. quiet stretch 2 .. quiet st
 A quiet stretch is `stallMinutes` with no write to any log and `toolQuietMinutes` with no write to a busy one. The runner counts stretches per lead run in the ticket's state file, and a new lead start resets the count. The first stretch gets Escape in the lead's pane (closing any selector, or stopping a hung tool or wait) and one nudge: check each subagent, take any finished result, close the ones that are done, then continue or end. The second, whether or not the lead wrote in between, starts one investigator: `pi -p` with [prompts/stall.md](prompts/stall.md) in the tmux session `KEY-stall`, on the lead model, run from `.runner` so its own log never counts as the lead's heartbeat. After that the runner does nothing more for that run. The investigator reads the lead's session, its subagents' panes and sessions, the ticket and the PRs, changes nothing, and posts its findings as one comment, asking you only if you must act. It takes no lead slot. Neither step happens while `.runner/takeover` or `.runner/held` exists.
 
 The runner kills a ticket's tmux session only when it started that session (it tags each session it creates with the tmux option `@job-runner`), nobody holds it through `.runner/takeover` or `.runner/held`, and Linear, asked about that one ticket, says it is Done, Canceled, or no longer delegated to `runnerUser`. On any Linear error it leaves the session alone. Sessions started by a runner older than this tag are never reaped; stop them by hand with `tmux kill-session -t '=KEY'`.
+
+A lead's background jobs outlive it. Pi runs each bash call in its own process group, so a dev server, a database or a test browser a lead starts with `&` or `nohup` survives the lead's exit and the tmux session's end, reparented to launchd. On 2026-12-15 such leftovers of Done tickets (next dev servers, pglite servers, Playwright and agent-browser processes up to 16 days old) held about 3.3 GB on alex-m1 and pushed swap past `maxSwapInsPerMinute`, which held up new leads ([ALE-1177](https://linear.app/aaalexliu/issue/ALE-1177)). So after the sessions, each full pass ([reap.ts](reap.ts)) kills with SIGKILL every process of this user whose working folder or command line is in a `job-<key>-*` checkout, a sub-lead's included, of a ticket that is not in its open list, has no live lead session, and has no `.runner/takeover` or `.runner/held`, once Linear, asked about that one ticket, says it is Done, Canceled or no longer delegated to `runnerUser`, as for sessions. It asks only about tickets with leftovers, so a pass with none costs no Linear call, and on a Linear error the processes stay. It logs `Stopped <pid>, left in <checkout> after its ticket closed: <command>`. A full pass runs when the runner starts, within 30 s of a lead's exit, and every 10 minutes. It reads processes with `ps` and working folders with `lsof`, and spares:
+
+- any process with a terminal up its parent chain: a person's shell in the checkout, a live Pi and what its tools run;
+- the runner and its own parents and children;
+- tmux, whose server keeps the folder of the first session it ran, and OrbStack or Docker, which a `docker` call starts in its own folder and every session then shares.
+
+SIGKILL, not SIGTERM: the ticket is closed, so nothing needs a clean exit, and a grace period would be one more timer. Folders a lead makes outside its checkout, such as a reviewer's `git worktree add` in `/tmp`, are not covered.
 
 A ticket marked Done or Canceled, or with its delegate cleared, is no longer the runner's. `In Review` still is: Linear's GitHub link moves a ticket there when the lead opens its first PR, long before the work is done.
 
@@ -299,7 +307,7 @@ If any step fails, the runner removes the half-made copy and makes a linked work
 
 ## Mechanism ledger
 
-Every mechanism in `runner.ts`, `routines.ts` and `checkout.ts`: 26 writes and processes, 27 facts, 20 config fields, 12 other inputs and 16 timers. [ledger.test.ts](ledger.test.ts) fails when the ledger misses a config field, a state file, a Linear mutation or a tmux command the code has, or names a config field or function the code no longer has. It cannot check the timers, the "Paid for by" column or the "Fired" column; a person fills those in.
+Every mechanism in `runner.ts`, `routines.ts`, `checkout.ts` and `reap.ts`: 27 writes and processes, 27 facts, 20 config fields, 12 other inputs and 16 timers. [ledger.test.ts](ledger.test.ts) fails when the ledger misses a config field, a state file, a Linear mutation or a tmux command the code has, or names a config field or function the code no longer has. It cannot check the timers, the "Paid for by" column or the "Fired" column; a person fills those in.
 
 The last column counts fires on the one live host from 2026-11-14 to 2026-11-17 10:00 EST. It has three sources:
 
@@ -323,6 +331,7 @@ The runner does not log a Linear write, a webhook delivery or a pass, so those r
 | tmux: `kill-session` on a leftover session of the same name, before a start | `launch` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). None found | Log does not show it |
 | tmux: `set-option @job-runner`, and `kill-session` if the tag fails | `launch` | [#78](https://github.com/aaalexliu/pstack-pi/pull/78): the review of [#74](https://github.com/aaalexliu/pstack-pi/pull/74) found the reaper could kill a session a person made | Tag: each start since [#78](https://github.com/aaalexliu/pstack-pi/pull/78). Failed tag: log does not show it |
 | tmux: `kill-session` on a closed ticket's session | `reapClosed` | [#74](https://github.com/aaalexliu/pstack-pi/pull/74), [#78](https://github.com/aaalexliu/pstack-pi/pull/78) | Log does not show it; 0 failed checks |
+| Process: `ps` and `lsof`, then SIGKILL to processes left in the checkouts of tickets Linear confirms closed | `reapClosed`, `reap`, `leftovers`, `checkouts` | [ALE-1177](https://linear.app/aaalexliu/issue/ALE-1177): dev servers, pglite and test browsers of Done tickets held about 3.3 GB on 2026-12-15 and held up new leads | New, no history |
 | tmux: `set-environment`, so subagent windows match the lead, `JOB_RUNNER_NO_MERGE` and `JOB_RUNNER_HEAVY_SLOT` included | `envScript`, `alexMerges` | [#74](https://github.com/aaalexliu/pstack-pi/pull/74). [#164](https://github.com/aaalexliu/pstack-pi/pull/164): the no-merge guard must reach subagents and sub-leads. [#81](https://github.com/aaalexliu/pstack-pi/pull/81): `CMUX_*` from another session broke the `subagent` tool | Each start (15) |
 | tmux: `send-keys` Escape, the nudge, Enter | `checkStall` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105): a lead sat idle for 21 hours | 1, on 2026-11-16 (session logs) |
 | tmux: `send-keys` a person's event, then Enter, into a live lead | `pass`, `eventText` | [#112](https://github.com/aaalexliu/pstack-pi/pull/112): a running lead did not hear a comment or a closed sub-issue until it exited | New, no history |
