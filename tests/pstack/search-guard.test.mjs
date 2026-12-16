@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { backgroundListHint, findHint, grepHint, heavySlotCommand, mergeHint, notRunNote, osascriptHint, pipeHint, publishHint, registerSearchGuard, searchGuardReason, sharedWrites, sharedWriteHint } from '../../extensions/pstack/search-guard.ts';
+import { backgroundListHint, findHint, grepHint, heavySlotCommand, mergeHint, notRunNote, prHint, osascriptHint, pipeHint, publishHint, registerSearchGuard, searchGuardReason, sharedWrites, sharedWriteHint } from '../../extensions/pstack/search-guard.ts';
 
 const home = '/Users/someone';
 const repo = '/Users/someone/dev/app';
@@ -182,6 +182,28 @@ test('blocks a PR merge while JOB_RUNNER_NO_MERGE is set, and only then', () => 
     'echo "gh pr merge 7"',
     'git merge origin/main',
   ]) assert.equal(searchGuardReason(command, repo, home, noMerge), undefined, command);
+});
+
+test('in a runner lead\'s session, blocks gh opening a PR or setting its title or body, and sends it to ticket.ts pr', () => {
+  const lead = { JOB_RUNNER_HEAVY_SLOT: '/runner/heavy-slot run ALE-7' };
+  for (const command of [
+    'gh pr create --title T --body-file pr.md',
+    'gh -R owner/app pr create --fill',
+    'git push -u origin HEAD && gh pr create --title T --body B',
+    'gh pr edit 7 --body-file pr.md',
+    'gh pr edit 7 -t "New title"',
+    'gh pr edit --body=B',
+    'bash -c "gh pr create --fill"',
+  ]) {
+    assert.equal(searchGuardReason(command, repo, home, lead), prHint, command);
+    assert.equal(searchGuardReason(command, repo, home, {}), undefined, `fine outside a lead: ${command}`);
+  }
+  for (const command of [
+    'gh pr view 7 --json body',
+    'gh pr edit 7 --add-label ready',
+    'gh pr list --head job/ale-7-x --state all',
+    'ticket.ts pr "Title" pr.md',
+  ]) assert.equal(searchGuardReason(command, repo, home, lead), undefined, command);
 });
 
 test('blocks an && or || list that ends in &, since the shell sends the whole list to the background', () => {
