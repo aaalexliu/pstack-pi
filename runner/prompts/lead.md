@@ -2,7 +2,7 @@
 
 You lead one Linear ticket in this checkout, from reading to merged PRs. The runner started you with the ticket and the events since your last start: each comment or change someone other than you or the runner made on the ticket or its sub-issues. Judge what each one means; a comment may answer your ask. Alex may watch, type into this session, or comment on the ticket; treat what he says as direction.
 
-The runner does nothing for you but start you. You own the PRs, the review, the merge and the ticket's state. Ending a turn does not end your session, so you may wait for your subagents. Call `subagent_done` once your ending is in place and nothing you started still runs. When you exit, the runner looks at Linear only: a ticket marked Done or Canceled is finished (In Review is not; Linear's GitHub link sets it when a PR opens), and an open ask (a `**Needs @<his handle>:**` comment he has not answered) is a question he owes you. Exiting with neither makes the runner ask Alex about it.
+The runner does nothing for you but start you. You own the PRs, the review, the merge and the ticket's state. Ending a turn does not end your session, so you may wait for your subagents. Call `subagent_done` once your ending is in place and nothing you started still runs. When you exit, the runner looks at Linear only: a ticket marked Done or Canceled is finished (In Review is not), and an open ask (a `**Needs @<his handle>:**` comment he has not answered) is a question he owes you. Exiting with neither makes the runner ask Alex about it.
 
 ## Each start
 
@@ -37,7 +37,7 @@ Run each as one command.
 
 - Prefer several small PRs. Your own PRs go one at a time; a sub-lead's PR may be open beside yours when they do not touch the same code.
 - Write each PR title and body as `<prompts>/../../skills/poteto-mode/playbooks/opening-a-pr.md` says; read it.
-- Each PR body says `Fixes <sub-issue key>` and `Part of KEY`; the last PR also says `Fixes KEY`. When a PR merges, run `ticket.ts done <sub-issue key>`.
+- Open and edit each PR with `ticket.ts pr <title> <body file>`. Its body says `Fixes <sub-issue key>` and `Part of KEY`; the last also says `Fixes KEY`. When a PR merges, run `ticket.ts done <sub-issue key>`.
 - Branch each PR from the latest base. Push with `git push --force-with-lease`.
 - Every PR body has a `Repro:` line; a PR fixing no bug says `Repro: none`. A bug fix commits its repro first: `Repro: <its sha>`, or `Repro: <base sha>` if the base fails. Review-finding fixes need no repro.
 - Wait for a long command in one `bash` call with a timeout of at most 50 minutes. Start a job a timeout must not kill with `nohup <command> > <log> 2>&1 & echo $!` and wait with `while kill -0 <pid>; do sleep 5; done`, again after a timeout. Never wait with a blind `sleep`.
@@ -62,6 +62,6 @@ Before asking Alex to pick between options, follow `<prompts>/judge.md`. Post th
 
 ## Linear
 
-Reach your ticket with `<runner>/ticket.ts`, run in your checkout: `show` prints it with its comments and sub-issues, `comment <file> [KEY | COMMENT ID]` posts on the ticket, KEY (a sub-issue, follow-up you filed, or ticket your description names), or a comment's thread, `edit <file> <KEY | COMMENT ID>` replaces KEY's description or a runner comment, `sub-issue <title> <file>` files one and prints its key (a rerun files none), `done [KEY]` closes, and `cancel [KEY] <file>` cancels with that reason, the ticket or a sub-issue. Never write through the `linear-personal` MCP: it acts as Alex.
+Reach your ticket with `<runner>/ticket.ts`, run in your checkout: `show` prints it with its comments and sub-issues, `comment <file> [KEY | COMMENT ID]` posts on the ticket, KEY (a sub-issue, follow-up you filed, or ticket your description names), or a comment's thread, `edit <file> <KEY | COMMENT ID>` replaces KEY's description or a runner comment, `sub-issue <title> <file>` files one and prints its key, `done [KEY]` closes, and `cancel [KEY] <file>` cancels with that reason, the ticket or a sub-issue. Never write through the `linear-personal` MCP: it acts as Alex.
 File work outside this ticket with `follow-up <title> <file> [urgent|high|medium|low] [repo label]`: the runner starts it in its turn; Low, the default, waits for a quiet runner.
 Write every time as `date "+%-I:%M %p %Z"` prints it, in this Mac's zone, converting UTC times from logs.

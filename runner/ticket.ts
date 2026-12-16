@@ -19,11 +19,14 @@ const USAGE = `usage: ticket show [KEY]
        ticket ask <file>
        ticket label <repo label>
        ticket checkout <SUB-ISSUE KEY>
+       ticket pr <title> <body file>
 A KEY for show, comment or edit is the ticket, one of its sub-issues, a ticket linked to it
 (a follow-up it filed is one), or a key its description names. A KEY for done or cancel is the ticket
 or one of its sub-issues. edit replaces a KEY's description, or the body of a comment the runner posted;
 it refuses a description that changed since you last read it with show KEY.
-A repo label may also be its repo's folder, the last part of its path in the runner config. A <file> of - reads standard input.`;
+A repo label may also be its repo's folder, the last part of its path in the runner config. A <file> of - reads standard input.
+pr opens a PR from the branch checked out here, or replaces the title and body of its open PR, so that Linear's
+GitHub link, which assigns Alex, does not link it; then it links the PR to each issue a Fixes or Part of line names.`;
 
 class Usage extends Error {}
 /** Linear's priority numbers by name: 1 is Urgent, 4 is Low. */
@@ -97,7 +100,7 @@ const local = (at: string) => new Date(at).toLocaleString('en-US', { month: 'sho
  */
 export async function ticket(argv: string[], o: { cwd: string; session?: string; config?: Config; fetchFn?: typeof fetch; stdin?: () => string }): Promise<string> {
   const [command, ...args] = argv;
-  const arity: Record<string, number[]> = { show: [0, 1], comment: [1, 2], edit: [2], 'sub-issue': [2], 'follow-up': [2, 3, 4], 'in-review': [0], done: [0, 1], cancel: [1, 2], ask: [1], label: [1], checkout: [1] };
+  const arity: Record<string, number[]> = { show: [0, 1], comment: [1, 2], edit: [2], 'sub-issue': [2], 'follow-up': [2, 3, 4], 'in-review': [0], done: [0, 1], cancel: [1, 2], ask: [1], label: [1], checkout: [1], pr: [2] };
   if (!command || !arity[command]?.includes(args.length)) throw new Usage(USAGE);
   const body = (file: string) => {
     const text = file === '-' ? (o.stdin ?? (() => readFileSync(0, 'utf8')))() : readFileSync(file, 'utf8');
@@ -321,6 +324,41 @@ export async function ticket(argv: string[], o: { cwd: string; session?: string;
     execFileSync('git', ['fetch', '-q', 'origin', repo.base], { cwd: work.dir, stdio: 'ignore' });
     execFileSync('git', ['worktree', 'add', '-q', '-b', branch, dir, `origin/${repo.base}`], { cwd: work.dir, stdio: 'ignore' });
     return `Made ${dir} on ${branch} as a linked worktree, which shares your stash and branches, since ${fellBack}`;
+  }
+  if (command === 'pr') {
+    // `gh` runs as Alex, so Linear's GitHub link assigns him an unassigned issue that the PR's branch, title or a magic word
+    // such as `Fixes` names. An `Ignore <key>` line stops that link for its key, and the runner app's link assigns no one
+    // ([ALE-1257](https://linear.app/aaalexliu/issue/ALE-1257)).
+    const key = `${config.team}-\\d+`;
+    const [title, text] = [args[0], body(args[1]).replace(new RegExp(`^Ignore ${key}\\n?`, 'gim'), '').trimEnd()];
+    // One kind per issue, so the last PR's `Part of KEY` and `Fixes KEY` close KEY.
+    const kinds = new Map<string, 'closes' | 'contributes'>();
+    for (const m of text.matchAll(new RegExp(`^(Fixes|Part of):? +\\[?(${key})(?!\\d)`, 'gim'))) {
+      if (kinds.get(m[2].toUpperCase()) !== 'closes') kinds.set(m[2].toUpperCase(), /^f/i.test(m[1]) ? 'closes' : 'contributes');
+    }
+    if (!kinds.size) throw new Error(`the body names no issue on a \`Fixes <key>\` or \`Part of <key>\` line, so Linear would not show the PR`);
+    // Each key must be the ticket's own, or one tied to it, before anything reaches GitHub.
+    const links = await Promise.all([...kinds].map(async ([k, kind]) => ({ key: k, kind, id: await tied(k) })));
+    const branch = execFileSync('git', ['branch', '--show-current'], { cwd: o.cwd, encoding: 'utf8' }).trim();
+    if (!branch) throw new Error(`${o.cwd} has no branch checked out; check out the PR's branch and push it first`);
+    // A sub-lead's branch ends in `-<sub-issue key>`, so a key may follow a dash.
+    const keys = [branch, title, text].flatMap((s) => [...s.matchAll(new RegExp(`(?<![a-z\\d])${key}(?!\\d)`, 'gi'))].map((m) => m[0].toUpperCase()));
+    const full = `${text}\n\n${[...new Set(keys)].map((k) => `Ignore ${k}`).join('\n')}\n`;
+    const gh = (...a: string[]) => execFileSync('gh', a, { cwd: o.cwd, encoding: 'utf8', input: full, stdio: ['pipe', 'pipe', 'inherit'] }).trim();
+    const open = gh('pr', 'list', '--head', branch, '--state', 'open', '--json', 'url', '--jq', '.[0].url // ""');
+    const url = open ? (gh('pr', 'edit', open, '--title', title, '--body-file', '-'), open) : gh('pr', 'create', '--head', branch, '--title', title, '--body-file', '-').split('\n').at(-1)!;
+    for (const { id, kind } of links) {
+      // Linear keeps one link per URL on an issue, so a rerun keeps a link of the right kind and replaces one of another.
+      const { issue } = await linear.gql<{ issue: { attachments: { nodes: { id: string; metadata: { linkKind?: string } }[] } } }>(
+        'query PRLinks($id: String!, $url: String!) { issue(id: $id) { attachments(filter: { url: { eq: $url } }) { nodes { id metadata } } } }', { id, url },
+      );
+      const found = issue.attachments.nodes[0];
+      if (found?.metadata.linkKind === kind) continue;
+      if (found) await linear.gql('mutation UnlinkPR($id: String!) { attachmentDelete(id: $id) { success } }', { id: found.id });
+      await linear.gql('mutation LinkPR($issueId: String!, $url: String!, $kind: GitLinkKind!) { attachmentLinkGitHubPR(issueId: $issueId, url: $url, linkKind: $kind) { success } }', { issueId: id, url, kind });
+    }
+    const linked = links.map(({ key: k, kind }) => `${k} (${kind})`);
+    return `${open ? 'Edited' : 'Opened'} ${url}, linked to ${linked.join(' and ')} by the runner, so no one is assigned.`;
   }
   if (command === 'label') {
     // Only a label the runner maps to a repo: the lead picks it, and the runner then starts a lead in that repo's worktree.
