@@ -140,8 +140,8 @@ ticket.ts comment <file> [KEY | ID]  post a comment on the ticket, or on the sub
                             with KEY, on that tied ticket; with a comment ID (the full id, its first
                             8 characters, or a Linear link ending in #comment-<id>), a reply in that comment's thread
                             on the ticket or sub-issue that holds it
-ticket.ts edit <file> <KEY | ID>  replace the description of the ticket or one of its sub-issues, or the body of a
-                            comment the runner posted on them (ID as for comment). It assigns no one: leads used the
+ticket.ts edit <file> <KEY | ID>  replace the description of a tied ticket (below), or the body of a comment the
+                            runner posted on the ticket or a sub-issue (ID as for comment). It assigns no one: leads used the
                             linear-personal MCP for this, which writes as you and assigned you the issue. It replaces
                             only a description the agent read with show KEY, and refuses, writing nothing, when the
                             description changed since (see below)
@@ -164,7 +164,7 @@ ticket.ts checkout <KEY>    make a sub-lead's checkout at <lead's checkout>-<KEY
                             when the lead's checkout is itself a linked worktree
 ```
 
-A tied ticket is the ticket, one of its sub-issues, a ticket a Linear relation links to it either way (each `follow-up` is one), or a key its description names. `show` and `comment` reach only those, so a lead can note a result on a follow-up it filed or a ticket its body names, as the runner's app user and not as you, and still cannot write to the rest of the team. To reach another running lead's ticket, link the two in Linear first.
+A tied ticket is the ticket, one of its sub-issues, a ticket a Linear relation links to it either way (each `follow-up` is one), or a key its description names. `show`, `comment` and `edit` reach only those, so a lead can note a result on a follow-up it filed or a ticket its body names, fix a mistake in a follow-up's description, or update its own row in a ticket its body names, as the runner's app user and not as you, and still cannot write to the rest of the team. Why `edit` too: leads found wrong counts in follow-ups they had just filed and could only post a correction beside them, and a coordination ticket asked each lead to tick its row in that ticket's description ([ALE-1221](https://linear.app/aaalexliu/issue/ALE-1221)). To reach another running lead's ticket, link the two in Linear first.
 
 `edit` replaces the whole description, so a line someone changed after the agent read it would be lost. `show` keeps the description it printed under `.runner/seen/` in the lead's checkout, one folder per Pi session (`$PI_SESSION_FILE`), and `edit` refuses until the agent has read the description that way, and when Linear's copy differs from the one kept. The agent then reads it again and redoes its edit. A lock makes two edits at once take turns between that check and the write: every lead runs on one Mac, and `edit` holds an exclusive SQLite transaction on `$TMPDIR/job-runner-edits.sqlite`, which the system drops when its process dies, so a killed edit leaves no lock behind. One lock serves every issue, since an edit takes a second. After a write, `edit` keeps the description as Linear stored it. Why: several leads update their own rows in one coordination ticket's description, and the last whole-description write would drop the others' rows ([ALE-1221](https://linear.app/aaalexliu/issue/ALE-1221)).
 

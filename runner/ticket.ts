@@ -19,10 +19,10 @@ const USAGE = `usage: ticket show [KEY]
        ticket ask <file>
        ticket label <repo label>
        ticket checkout <SUB-ISSUE KEY>
-A KEY for show or comment is the ticket, one of its sub-issues, a ticket linked to it
-(a follow-up it filed is one), or a key its description names. A KEY for edit, done or cancel is
-the ticket or one of its sub-issues; edit replaces its description, or the body of a comment the runner posted.
-edit refuses a description that changed since you last read it with show KEY.
+A KEY for show, comment or edit is the ticket, one of its sub-issues, a ticket linked to it
+(a follow-up it filed is one), or a key its description names. A KEY for done or cancel is the ticket
+or one of its sub-issues. edit replaces a KEY's description, or the body of a comment the runner posted;
+it refuses a description that changed since you last read it with show KEY.
 A repo label may also be its repo's folder, the last part of its path in the runner config. A <file> of - reads standard input.`;
 
 class Usage extends Error {}
@@ -148,7 +148,7 @@ export async function ticket(argv: string[], o: { cwd: string; session?: string;
     return matches[0];
   };
   /**
-   * A ticket next to this one that a lead may read and comment on: the ticket, a sub-issue, an issue a Linear relation
+   * A ticket next to this one that a lead may read, comment on and edit: the ticket, a sub-issue, an issue a Linear relation
    * ties to it either way (`follow-up` links each one it files), or a key its description names. Never any other ticket.
    */
   const tied = async (key: string) => {
@@ -197,7 +197,7 @@ export async function ticket(argv: string[], o: { cwd: string; session?: string;
     if (/^[A-Z]+-\d+$/.test(target)) {
       // The whole description goes, so a lead's file holds every line it read. A line someone changed since would be lost:
       // edit refuses then, and the lead reads it again.
-      const id = await own(target);
+      const id = await tied(target);
       if (!existsSync(seen(id))) throw new Error(`run ticket.ts show ${target} first: edit replaces only a description you have read`);
       return locked(async () => {
         const now = (await linear.gql<{ issue: { description: string | null } }>('query Description($id: String!) { issue(id: $id) { description } }', { id })).issue.description;
