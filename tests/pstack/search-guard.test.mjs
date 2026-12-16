@@ -316,6 +316,29 @@ test('the tool_call hook blocks only bash calls that trip the guard', async () =
   assert.equal(await call('read', { path: 'grep -r' }), undefined);
 });
 
+const heavySlot = '/runner/heavy-slot run ALE-7';
+
+test('the tool_call hook patches a runner lead\'s test suite into the heavy slot and runs it', async () => {
+  /** @type {Map<string, (event: any, ctx: any) => any>} */
+  const handlers = new Map();
+  registerSearchGuard(/** @type {any} */ ({ on(/** @type {string} */ name, /** @type {any} */ fn) { handlers.set(name, fn); } }));
+  const onToolCall = handlers.get('tool_call');
+  assert.ok(onToolCall);
+  process.env.JOB_RUNNER_HEAVY_SLOT = heavySlot;
+  const saved = process.env.HEAVY_SLOT;
+  delete process.env.HEAVY_SLOT;
+  try {
+    const input = { command: 'npx vitest run', timeout: 900 };
+    assert.equal(await onToolCall({ type: 'tool_call', toolCallId: 'call', toolName: 'bash', input }, { cwd: repo }), undefined);
+    assert.equal(input.command, `${heavySlot} --wait 450 -- bash -c 'npx vitest run'`);
+    const blocked = { command: 'grep -r vitest . && npm test' };
+    assert.deepEqual(await onToolCall({ type: 'tool_call', toolCallId: 'call', toolName: 'bash', input: blocked }, { cwd: repo }), { block: true, reason: `${notRunNote} ${grepHint}` });
+  } finally {
+    delete process.env.JOB_RUNNER_HEAVY_SLOT;
+    if (saved !== undefined) process.env.HEAVY_SLOT = saved;
+  }
+});
+
 test('finds each program run against a shared environment named as its own word or after =', () => {
   for (const [command, writes] of /** @type {[string, [string, string][]][]} */ ([
     ['sh scripts/migrate.sh staging', [['migrate.sh', 'staging']]],
