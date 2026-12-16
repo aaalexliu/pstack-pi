@@ -33,7 +33,7 @@ test('the lead and review prompts name a heavy-slot command that runs as written
     const named = read(prompt).match(/`((?:<runner>\/)?heavy-slot run KEY -- <command>)`/)?.[1];
     assert.ok(named, `runner/${prompt.slice(2)} names \`heavy-slot run KEY -- <command>\``);
     const command = named.replace('<runner>', import.meta.dirname).replace('KEY', 'ALE-1').replace('<command>', `sh -c 'echo $HEAVY_SLOT'`);
-    const r = spawnSync('sh', ['-c', command], { encoding: 'utf8', env: { ...process.env, PATH: `${import.meta.dirname}:${process.env.PATH}`, HEAVY_SLOT_LOCK: lock } });
+    const r = spawnSync('sh', ['-c', command], { encoding: 'utf8', env: { ...process.env, PATH: `${import.meta.dirname}:${process.env.PATH}`, HEAVY_SLOT: '', HEAVY_SLOT_LOCK: lock } });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout, 'ALE-1\n');
   }
