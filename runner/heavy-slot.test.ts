@@ -127,6 +127,14 @@ test('a killed heavy run does not block the next', { skip }, async () => {
   assert.deepEqual(t.lines().slice(-2), ['ALE-2 start', 'ALE-2 end']);
 });
 
+test('a heavy-slot run inside the slot runs at once, while the slot stays busy for others (ALE-1177)', { skip }, async () => {
+  const t = setup();
+  const outer = t.step('ALE-1', `"${HEAVY_SLOT}" run ALE-1 -- sh -c 'echo "inner $HEAVY_SLOT" >> "$0"' "$0"; exec sleep 120`);
+  await until(() => t.lines().includes('inner ALE-1'));
+  assert.equal((await t.run('run', 'ALE-2', '--', 'true').done).code, 75);
+  await stop(outer);
+});
+
 test('the command sees HEAVY_SLOT set to its key', { skip }, async () => {
   const t = setup();
   const run = await t.step('ALE-1', 'echo "slot $HEAVY_SLOT" >> "$0"').done;

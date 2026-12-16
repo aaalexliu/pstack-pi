@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { backgroundListHint, findHint, grepHint, mergeHint, notRunNote, osascriptHint, publishHint, registerSearchGuard, searchGuardReason, sharedWrites, sharedWriteHint } from '../../extensions/pstack/search-guard.ts';
+import { backgroundListHint, findHint, grepHint, heavySlotCommand, mergeHint, notRunNote, osascriptHint, publishHint, registerSearchGuard, searchGuardReason, sharedWrites, sharedWriteHint } from '../../extensions/pstack/search-guard.ts';
 
 const home = '/Users/someone';
 const repo = '/Users/someone/dev/app';
@@ -317,6 +317,78 @@ test('the tool_call hook blocks only bash calls that trip the guard', async () =
 });
 
 const heavySlot = '/runner/heavy-slot run ALE-7';
+const lead = { JOB_RUNNER_HEAVY_SLOT: heavySlot };
+
+test('a runner lead\'s test suites run in the heavy slot, waiting half the call\'s timeout', () => {
+  for (const command of [
+    'npm test',
+    'npm t',
+    'npm run test:fast',
+    'npm run testAll',
+    'npm run checkAll',
+    'npm run check',
+    'npm run-script check-types',
+    'npm --prefix wp-poc run check',
+    'npx vitest run',
+    'npx --yes vitest run src/a.test.ts',
+    'npm exec vitest',
+    'pnpm test',
+    'pnpm exec vitest',
+    'yarn vitest',
+    'bun test',
+    'vitest run',
+    './node_modules/.bin/vitest run',
+    'jest --ci',
+    '.agents/verify',
+    'sh .agents/verify',
+    'cd wp-poc && npm test 2>&1 | tail -20',
+    'CI=1 npx vitest run',
+    'timeout 600 npm test',
+    "bash -lc 'npm test'",
+    'nohup npm test > /tmp/t.log 2>&1 & echo $!',
+    '/runner/heavy-slot run ALE-7 -- npm test && npm test',
+  ]) assert.equal(heavySlotCommand(command, 1200, lead)?.startsWith(`${heavySlot} --wait 600 -- bash -c '`), true, command);
+  assert.equal(heavySlotCommand('npm test', undefined, lead), `${heavySlot} --wait 1800 -- bash -c 'npm test'`, 'no timeout: 30 minutes');
+  assert.equal(heavySlotCommand('npm test', 1, lead), `${heavySlot} --wait 1 -- bash -c 'npm test'`);
+});
+
+test('leaves a call alone outside a runner lead, inside the slot, with its suite already under heavy-slot, or running no suite', () => {
+  assert.equal(heavySlotCommand('npm test', 600, {}), undefined, 'not a runner lead');
+  assert.equal(heavySlotCommand('npm test', 600, { ...lead, HEAVY_SLOT: 'ALE-7' }), undefined, 'already in the slot');
+  for (const command of [
+    '/runner/heavy-slot run ALE-7 --wait 60 -- npm test',
+    'heavy-slot run ALE-7 -- npx vitest run',
+    'npm ci',
+    'npm run build',
+    'npm run lint',
+    'npm install vitest',
+    'node --test runner/budget.test.ts',
+    'echo "npm test"',
+    'rg -n vitest package.json',
+    'git commit -m "npm test passes"',
+  ]) assert.equal(heavySlotCommand(command, 600, lead), undefined, command);
+});
+
+test('the wrapped call runs the same shell steps inside the heavy slot', { skip: !existsSync('/usr/bin/lockf') && 'heavy-slot needs the macOS lockf' }, () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'heavy-slot-guard-')));
+  try {
+    const run = `'${join(import.meta.dirname, '../../runner/heavy-slot')}' run ALE-7`;
+    const command = `cd /tmp && echo "it's $HEAVY_SLOT in $(pwd)" | tr a-z A-Z; npm test --version >/dev/null 2>&1 || true`;
+    const wrapped = heavySlotCommand(command, 60, { JOB_RUNNER_HEAVY_SLOT: run });
+    assert.ok(wrapped);
+    /** @type {NodeJS.ProcessEnv} */
+    const env = { ...process.env, HEAVY_SLOT_LOCK: join(dir, 'lock') };
+    delete env.HEAVY_SLOT;
+    assert.equal(execFileSync('bash', ['-c', wrapped], { env, encoding: 'utf8' }), execFileSync('bash', ['-c', command], { env: { ...env, HEAVY_SLOT: 'ALE-7' }, encoding: 'utf8' }));
+    assert.match(readFileSync(join(dir, 'lock'), 'utf8'), /^ALE-7 since /);
+    // A chain with its own slotted step and a suite outside it: both run in the slot, and the inner heavy-slot does not wait on the outer.
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'demo', scripts: { test: 'echo "suite in slot $HEAVY_SLOT"' } }));
+    const chain = `cd ${dir} && ${run} -- sh -c 'echo "step in slot $HEAVY_SLOT"' && npm test --silent`;
+    assert.equal(execFileSync('bash', ['-c', heavySlotCommand(chain, 60, { JOB_RUNNER_HEAVY_SLOT: run }) ?? 'false'], { env, encoding: 'utf8' }), 'step in slot ALE-7\nsuite in slot ALE-7\n');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('the tool_call hook patches a runner lead\'s test suite into the heavy slot and runs it', async () => {
   /** @type {Map<string, (event: any, ctx: any) => any>} */

@@ -429,6 +429,55 @@ export function searchGuardReason(command: string, cwd: string, home: string = h
   return visit(parseScript(command, 0).items, cwd);
 }
 
+const suiteRunners = new Set(['vitest', 'jest']);
+const packageManagers = new Set(['npm', 'pnpm', 'yarn', 'bun']);
+const packageRunners = new Set(['npx', 'pnpx', 'bunx']);
+const packageValueFlags = new Set(['--prefix', '-C', '--dir', '--cwd', '--workspace', '-w', '--filter', '-F']);
+
+// Whether a command runs a test suite: vitest or jest however started, a package script whose name starts with test or
+// check (`test:fast`, `checkAll` and the like), or the repo's `.agents/verify`.
+function runsSuite(words: Word[]): boolean {
+  const [head, ...args] = words;
+  const name = base(head.text);
+  if (suiteRunners.has(name) || head.text.endsWith('.agents/verify')) return true;
+  const plain = args.filter((arg, index) => !arg.text.startsWith('-') && !packageValueFlags.has(args[index - 1]?.text ?? '')).map((arg) => arg.text);
+  if (shells.has(name)) return plain[0]?.endsWith('.agents/verify') ?? false;
+  if (packageRunners.has(name)) return suiteRunners.has(base(plain[0] ?? ''));
+  if (!packageManagers.has(name)) return false;
+  if (['exec', 'x', 'dlx'].includes(plain[0])) return suiteRunners.has(base(plain[1] ?? ''));
+  const script = ['run', 'run-script'].includes(plain[0]) ? plain[1] ?? '' : plain[0] ?? '';
+  return script === 't' || suiteRunners.has(script) || /^(?:test|check)/u.test(script);
+}
+
+/**
+ * The command to run in place of a runner lead's test suite, so that suite takes its turn on the Mac's one heavy slot
+ * and waits while another run holds it. `lead.sh` sets JOB_RUNNER_HEAVY_SLOT to `<runner>/heavy-slot run KEY` for the
+ * lead, its subagents and the reviewers it starts. The wait is half the call's timeout, so the suite keeps the other half,
+ * or 30 minutes with no timeout. A suite that is an argument of the call's own `heavy-slot` is not a command here, so
+ * `heavy-slot run KEY -- npm test` stays as it is; a chain that also runs a suite outside it is wrapped whole, and the
+ * inner `heavy-slot` then runs at once, since it sees HEAVY_SLOT. A call inside the slot already stays as it is.
+ */
+export function heavySlotCommand(command: string, timeout?: number, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const run = env.JOB_RUNNER_HEAVY_SLOT;
+  if (!run || env.HEAVY_SLOT) return undefined;
+  let suite = false;
+  const visit = (items: Item[]): void => {
+    for (const item of items) {
+      if (item.kind === 'child') { visit(item.items); continue; }
+      const words = stripPrefixes(item.words);
+      if (!words[0]) continue;
+      const name = base(words[0].text);
+      const flag = shells.has(name) ? words.findIndex((word) => /^-[a-z]*c[a-z]*$/u.test(word.text)) : -1;
+      if (flag !== -1) visit(parseScript(words[flag + 1]?.text ?? '', 0).items);
+      else if (runsSuite(words)) suite = true;
+    }
+  };
+  visit(parseScript(command, 0).items);
+  if (!suite) return undefined;
+  const wait = timeout && timeout > 0 ? Math.max(1, Math.floor(timeout / 2)) : 1800;
+  return `${run} --wait ${wait} -- bash -c '${command.replaceAll("'", "'\\''")}'`;
+}
+
 export function sharedWrites(command: string): SharedWrite[] {
   const writes: SharedWrite[] = [];
   const visit = (items: Item[]): void => {
@@ -489,9 +538,13 @@ export function registerSearchGuard(pi: ExtensionAPI): void {
     const reason = searchGuardReason(event.input.command, ctx.cwd);
     if (reason) return { block: true, reason: `${notRunNote} ${reason}` };
     const writes = sharedWrites(event.input.command);
-    if (writes.length === 0) return;
-    const text = callingMessageText(ctx);
-    const unannounced = writes.filter((write) => !announces(text, write));
-    if (unannounced.length) return { block: true, reason: `${notRunNote} ${sharedWriteHint(unannounced)}` };
+    if (writes.length) {
+      const text = callingMessageText(ctx);
+      const unannounced = writes.filter((write) => !announces(text, write));
+      if (unannounced.length) return { block: true, reason: `${notRunNote} ${sharedWriteHint(unannounced)}` };
+    }
+    // Pi runs the call as patched here: a runner lead's test suite waits for the heavy slot (ALE-1177).
+    const slotted = heavySlotCommand(event.input.command, event.input.timeout);
+    if (slotted) event.input.command = slotted;
   });
 }
