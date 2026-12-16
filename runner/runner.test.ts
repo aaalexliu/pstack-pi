@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -45,6 +45,7 @@ function sessionLog(agent: string, cwd: string, name: string, minutes: number, l
   const at = new Date(Date.now() - minutes * 60000);
   utimesSync(file, at, at);
 }
+const hasLsof = spawnSync('sh', ['-c', 'command -v lsof']).status === 0;
 /** The ticket's state file, and a change to it, as the runner writes it. */
 const stateOf = (config: Config, n: number) => path.join(config.worktreeRoot, '.state', `ALE-${n}.json`);
 const readStateOf = (config: Config, n: number) => JSON.parse(readFileSync(stateOf(config, n), 'utf8'));
@@ -1176,6 +1177,43 @@ test('the runner kills only a session it tagged whose ticket Linear confirms is 
     'Done ALE-2, undelegated ALE-3 and Canceled ALE-4 die; ALE-1 hit a Linear error; Done ALE-5 and ALE-7 are untagged; Linear has no ALE-6; a person holds ALE-8 and is taking over ALE-9; open, foreign and unknown sessions stay');
   await t.run('--once');
   assert.ok(!live().includes('ALE-1'));
+});
+
+test('a pass stops what leads left running in the checkouts of tickets that are not open, and nothing else', { skip: !hasLsof && 'needs lsof' }, async (ctx) => {
+  const t = setup([issue(1)]);
+  const done = path.join(t.config.worktreeRoot, 'job-ale-9-done'), sub = `${done}-ALE-10`, held = path.join(t.config.worktreeRoot, 'job-ale-8-held');
+  for (const dir of [done, sub, path.join(held, '.runner'), t.dirOf(1)]) mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(held, '.runner', 'takeover'), '');
+  writeFileSync(path.join(done, 'server.log'), '');
+  const tmux = path.join(t.root, 'tmux-server', 'tmux');
+  mkdirSync(path.dirname(tmux));
+  symlinkSync(execFileSync('sh', ['-c', 'command -v sleep'], { encoding: 'utf8' }).trim(), tmux);
+  const pids: number[] = [];
+  ctx.after(() => { for (const pid of pids) try { process.kill(pid, 'SIGKILL'); } catch {} });
+  /** Starts `command` in `cwd` the way a lead's background job ends up: in a session of its own with no terminal, its parent gone. */
+  const orphan = (cwd: string, command: string) => new Promise<number>((resolve) => {
+    const child = spawn('sh', ['-c', `${command} >/dev/null 2>&1 </dev/null & echo $!`], { cwd, detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    let out = '';
+    child.stdout.on('data', (chunk) => { out += chunk; });
+    child.on('close', () => { pids.push(Number(out)); resolve(Number(out)); });
+  });
+  const stopped = [await orphan(done, 'sleep 300'), await orphan(sub, 'sleep 301'), await orphan(os.tmpdir(), `tail -f ${realpathSync(done)}/server.log`)];
+  const kept = [await orphan(t.dirOf(1), 'sleep 303'), await orphan(held, 'sleep 304'), await orphan(done, `${tmux} 305`), await orphan(os.tmpdir(), 'sleep 306')];
+  // A person's shell in the checkout: `script` gives it a terminal, and the test finds its pid by its unique argument.
+  if (process.platform === 'darwin') {
+    await orphan(os.tmpdir(), `script -q /dev/null sh -c 'cd ${done} && sleep 307'`);
+    for (let i = 0; i < 50 && !spawnSync('pgrep', ['-x', '-f', 'sleep 307']).stdout.length; i++) await new Promise((r) => setTimeout(r, 20));
+    const shell = Number(spawnSync('pgrep', ['-x', '-f', 'sleep 307'], { encoding: 'utf8' }).stdout.trim());
+    pids.push(shell);
+    kept.push(shell);
+  }
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  assert.ok([...stopped, ...kept].every(alive), 'every process started');
+  await t.run('--once');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual(stopped.filter(alive), [], 'Done ALE-9 and its sub-lead checkout lose theirs, found by cwd or by command line');
+  assert.deepEqual(kept.filter(alive), kept, 'open ALE-1, ALE-8 under takeover, tmux, a process outside every checkout, and one with a terminal stay');
+  assert.ok(t.printed.logs.some((l) => l.startsWith(`Stopped ${stopped[0]}, left in ${realpathSync(done)} after its ticket closed: sleep 300`)), 'each stop is logged');
 });
 
 test('a lead the runner starts carries its tag, so it can be reaped later', async () => {
