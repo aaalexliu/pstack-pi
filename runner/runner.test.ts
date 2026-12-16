@@ -1179,10 +1179,11 @@ test('the runner kills only a session it tagged whose ticket Linear confirms is 
   assert.ok(!live().includes('ALE-1'));
 });
 
-test('a pass stops what leads left running in the checkouts of tickets that are not open, and nothing else', { skip: !hasLsof && 'needs lsof' }, async (ctx) => {
-  const t = setup([issue(1)]);
+test('a pass stops what leads left running in the checkouts of tickets Linear confirms closed, and nothing else', { skip: !hasLsof && 'needs lsof' }, async (ctx) => {
+  const t = setup([issue(1), issue(9, { state: 'Done' }), issue(8, { state: 'Done' }), issue(5, { state: 'Backlog' })]);
   const done = path.join(t.config.worktreeRoot, 'job-ale-9-done'), sub = `${done}-ALE-10`, held = path.join(t.config.worktreeRoot, 'job-ale-8-held');
-  for (const dir of [done, sub, path.join(held, '.runner'), t.dirOf(1)]) mkdirSync(dir, { recursive: true });
+  const backlog = path.join(t.config.worktreeRoot, 'job-ale-5-backlog'), unknown = path.join(t.config.worktreeRoot, 'job-ale-7-unknown');
+  for (const dir of [done, sub, path.join(held, '.runner'), backlog, unknown, t.dirOf(1)]) mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(held, '.runner', 'takeover'), '');
   writeFileSync(path.join(done, 'server.log'), '');
   const tmux = path.join(t.root, 'tmux-server', 'tmux');
@@ -1198,7 +1199,7 @@ test('a pass stops what leads left running in the checkouts of tickets that are 
     child.on('close', () => { pids.push(Number(out)); resolve(Number(out)); });
   });
   const stopped = [await orphan(done, 'sleep 300'), await orphan(sub, 'sleep 301'), await orphan(os.tmpdir(), `tail -f ${realpathSync(done)}/server.log`)];
-  const kept = [await orphan(t.dirOf(1), 'sleep 303'), await orphan(held, 'sleep 304'), await orphan(done, `${tmux} 305`), await orphan(os.tmpdir(), 'sleep 306')];
+  const kept = [await orphan(t.dirOf(1), 'sleep 303'), await orphan(held, 'sleep 304'), await orphan(done, `${tmux} 305`), await orphan(os.tmpdir(), 'sleep 306'), await orphan(backlog, 'sleep 308'), await orphan(unknown, 'sleep 309')];
   // A person's shell in the checkout: `script` gives it a terminal, and the test finds its pid by its unique argument.
   if (process.platform === 'darwin') {
     await orphan(os.tmpdir(), `script -q /dev/null sh -c 'cd ${done} && sleep 307'`);
@@ -1209,10 +1210,12 @@ test('a pass stops what leads left running in the checkouts of tickets that are 
   }
   const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
   assert.ok([...stopped, ...kept].every(alive), 'every process started');
+  t.printed.expectErrors = true;
   await t.run('--once');
   await new Promise((r) => setTimeout(r, 200));
   assert.deepEqual(stopped.filter(alive), [], 'Done ALE-9 and its sub-lead checkout lose theirs, found by cwd or by command line');
-  assert.deepEqual(kept.filter(alive), kept, 'open ALE-1, ALE-8 under takeover, tmux, a process outside every checkout, and one with a terminal stay');
+  assert.deepEqual(kept.filter(alive), kept, 'open ALE-1, Done ALE-8 under takeover, tmux, a process outside every checkout, one with a terminal, Backlog ALE-5 and ALE-7 that Linear cannot find stay');
+  assert.deepEqual(t.errorLines(), ['ALE-7: could not confirm the ticket is closed, so what its lead left runs on Error: Linear 200: [{"message":"Entity not found"}]']);
   assert.ok(t.printed.logs.some((l) => l.startsWith(`Stopped ${stopped[0]}, left in ${realpathSync(done)} after its ticket closed: sleep 300`)), 'each stop is logged');
 });
 

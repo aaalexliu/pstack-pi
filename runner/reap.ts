@@ -59,15 +59,19 @@ export function leftovers(procs: Proc[], dirs: string[], self = process.pid): (P
 }
 
 /**
- * Kills, with SIGKILL, every process left in `dirs`, and returns them. The ticket is closed, so nothing needs a clean
- * exit, and one signal needs no grace period to time.
+ * Kills, with SIGKILL, every process left in a checkout whose ticket `closed` confirms, and returns them. It asks only
+ * about tickets with leftovers, so a pass costs Linear nothing when none are left. The ticket is closed, so nothing
+ * needs a clean exit, and one signal needs no grace period to time.
  */
-export async function reap(dirs: string[]) {
-  const real = dirs.filter(existsSync).map((d) => realpathSync(d));
+export async function reap(candidates: { key: string; dir: string }[], closed: (key: string) => Promise<boolean>) {
+  const real = candidates.filter((c) => existsSync(c.dir)).map((c) => ({ ...c, dir: realpathSync(c.dir) }));
   if (!real.length) return [];
-  const found = leftovers(await processes(), real);
-  for (const p of found) try { process.kill(p.pid, 'SIGKILL'); } catch { /* it already ended */ }
-  return found;
+  const found = leftovers(await processes(), real.map((c) => c.dir)).map((p) => ({ ...p, key: real.find((c) => c.dir === p.dir)!.key }));
+  const confirmed = new Set<string>();
+  for (const key of new Set(found.map((p) => p.key))) if (await closed(key)) confirmed.add(key);
+  const stopped = found.filter((p) => confirmed.has(p.key));
+  for (const p of stopped) try { process.kill(p.pid, 'SIGKILL'); } catch { /* it already ended */ }
+  return stopped;
 }
 
 /** The `job-<key>-*` checkouts under `roots`, each with its ticket key, such as `ALE-12` for `job-ale-12-fix-it-ALE-13`. */

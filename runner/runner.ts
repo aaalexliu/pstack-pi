@@ -886,11 +886,12 @@ async function reapClosed(ctx: Ctx, open: Issue[]) {
       console.error(`${name}: could not confirm the ticket is closed, so its session stays`, error);
     }
   }
-  // Then what its lead left running: any checkout of a ticket that is not open, has no live lead and nobody took over.
+  // Then what its lead left running: in a checkout of a ticket not in the open list, with no live lead and no take over, once Linear confirms the ticket closed.
   const live = new Set((await leadSessions()).map((s) => s.key));
-  const closed = checkouts([ctx.config.worktreeRoot, ...Object.values(ctx.config.repos).map((r) => r.worktreeRoot ?? ctx.config.worktreeRoot)])
+  const left = checkouts([ctx.config.worktreeRoot, ...Object.values(ctx.config.repos).map((r) => r.worktreeRoot ?? ctx.config.worktreeRoot)])
     .filter(({ key, dir }) => !keys.has(key) && !live.has(key) && !['takeover', 'held'].some((m) => existsSync(path.join(dir, '.runner', m))));
-  for (const p of await reap(closed.map((c) => c.dir))) console.log(`Stopped ${p.pid}, left in ${p.dir} after its ticket closed: ${p.command.slice(0, 160)}`);
+  const closed = (key: string) => ctx.linear.ticket(key).then((t) => t.closed || !t.delegated, (error) => { console.error(`${key}: could not confirm the ticket is closed, so what its lead left runs on`, error); return false; });
+  for (const p of await reap(left, closed)) console.log(`Stopped ${p.pid}, left in ${p.dir} after its ticket closed: ${p.command.slice(0, 160)}`);
 }
 
 /**
