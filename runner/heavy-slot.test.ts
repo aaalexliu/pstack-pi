@@ -99,7 +99,7 @@ test('two heavy runs started together take turns: the second, with --wait, waits
   const [a, b] = await Promise.all([first.done, second.done]);
   assert.deepEqual([a.code, b.code], [0, 0]);
   assert.deepEqual(t.lines(), ['ALE-1 start', 'ALE-1 end', 'ALE-2 start', 'ALE-2 end']);
-  assert.match(b.stderr, /^heavy-slot: ALE-2 waits up to 10 s for the heavy slot, held by ALE-1 since \d+:\d\d [AP]M \w+ \(0 min\); /);
+  assert.match(b.stderr, /^heavy-slot: ALE-2 waits up to 10 s for the heavy slot, held by ALE-1 since \d+:\d\d [AP]M \w+ \(0 min\), and is next in line; /);
   assert.equal(a.stderr, '', 'a free slot starts at once, with no message');
 });
 

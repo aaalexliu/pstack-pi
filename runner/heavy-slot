@@ -1,10 +1,11 @@
 #!/bin/sh
 # heavy-slot run KEY [--wait SECONDS] -- <command> [args...]
 # Runs a heavy step (a full test suite, a stress or repeat loop, CPU burners) while it holds this Mac's one heavy slot, so
-# one lead's heavy run never stacks on another's. A run that finds the slot busy exits 75 at once, naming the holder and how
-# long it has held the slot; with --wait it waits SECONDS first, plus up to 2 s as it polls once a second. Only the caller
-# knows its bash timeout and how long its run takes, so it sets the wait: an open-ended wait outlasted reviewers' 30-minute
-# timeouts with no test run (ALE-803).
+# one lead's heavy run never stacks on another's. Runs get the slot in the order they came: a run that finds the slot
+# busy, or others waiting for it, exits 75 at once, naming the holder, how long it has held the slot and the run's place
+# in line; with --wait it waits in line up to SECONDS first, plus up to 2 s as it polls once a second. Only the caller
+# knows its bash timeout and how long its run takes, so it sets the wait: an open-ended wait outlasted reviewers'
+# 30-minute timeouts with no test run (ALE-803).
 # The command sees HEAVY_SLOT=KEY, so a load tool can refuse to start burners outside the slot, and a heavy-slot run
 # inside it runs at once.
 # The slot is a kernel file lock (lockf) on an open file that the command and its children inherit, as in screen-lock:
@@ -29,24 +30,49 @@ shift
 # parent; taking it again would wait on itself.
 [ -z "$HEAVY_SLOT" ] || exec "$@"
 lock=${HEAVY_SLOT_LOCK:-/tmp/heavy-slot.lock}
-exec 9>>"$lock" || exit 73
+queue=$lock.queue
+exec 9>>"$lock" && mkdir -p "$queue" || exit 73
+# The line is a folder of tickets, one per run, named by number and holding the run's key. A run locks its ticket with
+# lockf before it joins the line, under a dot name no one reads, so a ticket in line is unlocked only once its run has
+# died. It joins as one past the highest number in line; ln fails on a name that exists, so two runs never share one.
+me=$queue/.$$
+exec 8>"$me" && lockf -s -t 0 8 && echo "$key" >&8 || exit 73
+n=$(ls "$queue" | sort -n | tail -n 1)
+n=$((${n:-0} + 1))
+until ln "$me" "$queue/$n" 2>/dev/null; do n=$((n + 1)); done
+rm -f "$me"
+# Prints the key of each run in line ahead of this one. A dead run's ticket is unlocked, so lockf takes it and, with no
+# -k, deletes it.
+ahead() {
+  for t in $(ls "$queue" | sort -n); do
+    [ "$t" -lt "$n" ] || break
+    lockf -n -s -t 0 "$queue/$t" true 2>/dev/null || cat "$queue/$t" 2>/dev/null
+  done
+}
 # The holder writes the lock file when it takes the slot and a waiter never does, so its mtime is when the holder took it.
 holder() { echo "$(cat "$lock") ($(( ($(date +%s) - $(stat -f %m "$lock")) / 60 )) min)"; }
+place() {
+  if [ -z "$1" ]; then echo 'next in line'
+  else echo "number $(( $(echo "$1" | wc -l) + 1 )) in line, after $(echo "$1" | paste -sd , - | sed 's/,/, /g')"
+  fi
+}
 busy() {
-  echo "heavy-slot: $key did not start: the heavy slot is busy, held by $(holder). Check the head's CI run instead, or rerun with --wait SECONDS, short enough that the run still fits in your timeout; lsof $lock lists what has it open" >&2
+  rm -f "$queue/$n"
+  echo "heavy-slot: $key did not start: the heavy slot is busy, held by $(holder), and $key is $(place "$1"). Check the head's CI run instead, or rerun with --wait SECONDS, short enough that the run still fits in your timeout; lsof $lock lists what has it open" >&2
   exit 75
 }
-if ! lockf -s -t 0 9; then
-  [ "$wait" -gt 0 ] || busy
-  echo "heavy-slot: $key waits up to $wait s for the heavy slot, held by $(holder); lsof $lock lists what has it open" >&2
-  # date +%s drops the fraction of the second; the + 1 stops a run started at x.9 s giving up a second early (ALE-853).
-  deadline=$(( $(date +%s) + wait + 1 ))
+# date +%s drops the fraction of the second; the + 1 stops a run started at x.9 s giving up a second early (ALE-853).
+deadline=$(( $(date +%s) + wait + 1 ))
+said=
+until line=$(ahead) && [ -z "$line" ] && lockf -s -t 0 9; do
+  [ "$wait" -gt 0 ] && [ "$(date +%s)" -lt "$deadline" ] || busy "$line"
+  [ -n "$said" ] || echo "heavy-slot: $key waits up to $wait s for the heavy slot, held by $(holder), and is $(place "$line"); lsof $lock lists what has it open" >&2
+  said=1
   # macOS lockf busy-loops on flock when it waits on an fd, burning a core, so poll once a second instead.
-  until lockf -s -t 0 9; do
-    [ "$(date +%s)" -lt "$deadline" ] || busy
-    sleep 1
-  done
-fi
+  sleep 1
+done
+rm -f "$queue/$n"
+exec 8>&-
 echo "$key since $(date "+%-I:%M %p %Z")" >"$lock"
 export HEAVY_SLOT="$key"
 exec "$@"
