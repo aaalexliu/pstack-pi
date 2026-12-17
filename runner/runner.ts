@@ -164,7 +164,7 @@ const readOr = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8') 
 
 /** The runner's Linear calls. The lead's `ticket` command makes its calls through this client too. */
 export function linearClient(config: Config, fetchFn: typeof fetch) {
-  let alexHandle: string | undefined;
+  let alex: { id: string; displayName: string } | undefined;
   /**
    * One GraphQL call. The runner and every lead share the app's hourly budgets of requests and complexity. On a
    * 429 the call waits as long as Linear's `Retry-After` says and tries again.
@@ -223,12 +223,20 @@ export function linearClient(config: Config, fetchFn: typeof fetch) {
         .map((h) => ({ at: h.createdAt, what: `${key}: ${h.actor!.name} ${change(h)}`, issue: id })),
     ];
   };
-  const handle = async () => {
-    alexHandle ??= (await gql<{ users: { nodes: { displayName: string }[] } }>('query User($name: String!) { users(filter: { name: { eq: $name } }) { nodes { displayName } } }', { name: config.askAssignee })).users.nodes[0]?.displayName;
-    if (!alexHandle) throw new Error(`Linear has no user ${config.askAssignee}`);
-    return alexHandle;
+  const user = async () => {
+    alex ??= (await gql<{ users: { nodes: { id: string; displayName: string }[] } }>('query User($name: String!) { users(filter: { name: { eq: $name } }) { nodes { id displayName } } }', { name: config.askAssignee })).users.nodes[0];
+    if (!alex) throw new Error(`Linear has no user ${config.askAssignee}`);
+    return alex;
   };
-  const comment = async (issueId: string, body: string, parentId?: string) => void await gql('mutation Comment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }', { input: { issueId, body, ...(parentId ? { parentId } : {}) } });
+  const handle = async () => (await user()).displayName;
+  const assign = async (id: string, assigneeId: string | null) => {
+    const { issueUpdate } = await gql<{ issueUpdate: { success: boolean } }>('mutation Update($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }', { id, input: { assigneeId } });
+    if (!issueUpdate.success) throw new Error(`Linear did not ${assigneeId ? 'assign' : 'unassign'} ${id}`);
+  };
+  const comment = async (issueId: string, body: string, parentId?: string) => {
+    const { commentCreate } = await gql<{ commentCreate: { success: boolean } }>('mutation Comment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }', { input: { issueId, body, ...(parentId ? { parentId } : {}) } });
+    if (!commentCreate.success) throw new Error(`Linear did not post the comment on ${issueId}`);
+  };
   return {
     gql,
     /**
@@ -297,11 +305,8 @@ export function linearClient(config: Config, fetchFn: typeof fetch) {
       const { issueUpdate } = await gql<{ issueUpdate: { success: boolean } }>('mutation Update($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }', { id, input: { stateId, ...(unassign ? { assigneeId: null } : {}) } });
       if (!issueUpdate.success) throw new Error(`Linear did not move ${id} to ${state}`);
     },
-    /** Clears the assignee, such as the PR author Linear's GitHub link assigns when a PR links. */
-    async unassign(id: string) {
-      const { issueUpdate } = await gql<{ issueUpdate: { success: boolean } }>('mutation Update($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }', { id, input: { assigneeId: null } });
-      if (!issueUpdate.success) throw new Error(`Linear did not unassign ${id}`);
-    },
+    /** Clears the assignee: Alex, once his ask is answered. */
+    unassign: (id: string) => assign(id, null),
     comment,
     /** Every comment on one issue, replies too, newest first. */
     async comments(id: string) {
@@ -310,9 +315,12 @@ export function linearClient(config: Config, fetchFn: typeof fetch) {
     },
     /** Alex's Linear handle: `@<handle>` in a comment is a mention, which puts it in his Inbox. */
     handle,
-    /** Posts an ask opening with `**Needs @<Alex's handle>:**` in place of any lead-in. A failed lookup posts nothing. */
+    /** Posts an ask opening with `**Needs @<Alex's handle>:**` in place of any lead-in, then assigns him (ALE-1257). A failed
+     * lookup or post writes nothing, so no assignment reaches him without the ask. */
     async ask(issueId: string, body: string) {
-      await comment(issueId, `**Needs @${await handle()}:** ${body.trim().replace(ASK_LEAD, '')}`);
+      const { id, displayName } = await user();
+      await comment(issueId, `**Needs @${displayName}:** ${body.trim().replace(ASK_LEAD, '')}`);
+      await assign(issueId, id).catch((error) => { throw new Error(`posted the ask, so do not ask again, but Linear did not assign ${config.askAssignee}: ${message(error)}`); });
     },
     /** Puts the runner's 👀 on a comment. */
     async react(commentId: string) {
@@ -928,10 +936,10 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
     const quiet = ctx.quiet.get(w.key), fresh = at > since && quiet?.mark !== mark;
     const seen = fresh ? await linear.events(issue, since) : { events: [], mine: quiet?.mark === mark ? quiet.mine : [] };
     if (fresh && seen && !seen.events.length) ctx.quiet.set(w.key, { mark, mine: seen.mine });
-    // An ask is read from the comments each pass. The runner never assigns Alex: Linear's GitHub link assigns him,
-    // the PR author, when a lead's PR links, so the runner undoes that while a lead runs.
+    // An ask is read from the comments each pass. An ask assigns Alex; once he answers, his comment starts the lead,
+    // and the runner unassigns him while it runs.
     const asking = (issue.asked.nodes[0]?.createdAt ?? '') > (issue.answered.nodes[0]?.createdAt ?? '');
-    if (!dryRun && isLive && issue.assignee?.name === config.askAssignee) await linear.unassign(issue.id);
+    if (!dryRun && isLive && !asking && issue.assignee?.name === config.askAssignee) await linear.unassign(issue.id);
     const ticket = seen && { state: issue.state.type, priority: issue.priority, asking, description: w.description, createdAt: issue.createdAt, children: issue.children.nodes, blockers: blockersOf(issue), ...seen };
     if (isLive) tickets.push({ w, live: true, ticket: ticket && ticket.events.length ? ticket : null });
     else if (ticket) tickets.push({ w, live: false, lost, ticket });

@@ -58,7 +58,7 @@ Run each as one command.
 
 ## Ask Alex
 
-Before asking Alex to pick between options, follow `<prompts>/judge.md`. Post the question with `ticket.ts ask <file>`, which opens it with `**Needs @<his handle>:**`. Write one question, your recommendation first, at most 3 options on one axis, each finishing "Pick this if ...". A new ask restates the old one whole. While it is open, post nothing else. His comment starts you again in this session. When you act on his answer, reply in its thread with what you decided. If he must merge or check something, leave the ticket In Review with an ask, not Done.
+Before asking Alex to pick between options, follow `<prompts>/judge.md`. Post the question with `ticket.ts ask <file>`, which assigns him and opens it with `**Needs @<his handle>:**`. Write one question, your recommendation first, at most 3 options on one axis, each finishing "Pick this if ...". A new ask restates the old one whole. While it is open, post nothing else. His comment starts you again in this session. When you act on his answer, reply in its thread with what you decided. If he must merge or check something, leave the ticket In Review with an ask, not Done.
 
 ## Linear
 

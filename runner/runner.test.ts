@@ -198,7 +198,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       return data({ issues: { nodes: found.map(wire) } });
     }
     if (op === 'State') return data({ workflowStates: { nodes: missingStates.has(v.name) ? [] : [{ id: `state-${v.name}` }] } });
-    if (op === 'User') return data({ users: { nodes: v.name === ALEX ? [{ displayName: HANDLE }] : [] } });
+    if (op === 'User') return data({ users: { nodes: v.name === ALEX ? [{ id: 'user-alex', displayName: HANDLE }] : [] } });
     if (op === 'Ticket') {
       const i = find(v.id);
       const newest = [...i.comments].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -296,6 +296,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       return data({ comments: { nodes: all.slice(from, from + 25), pageInfo: { hasNextPage: from + 25 < all.length, endCursor: String(from + 25) } } });
     }
     if (op === 'Comment') {
+      if (faults.includes('CommentRejected')) { faults.splice(faults.indexOf('CommentRejected'), 1); return data({ commentCreate: { success: false } }); }
       // Like Linear, a reply's parent is a comment on the same issue.
       if (v.input.parentId && !find(v.input.issueId).comments.some((c) => c.id === v.input.parentId)) return Response.json({ errors: [{ message: 'parentId must be a UUID' }] });
       find(v.input.issueId).comments.push({ id: `comment-${++nextId}`, body: v.input.body, createdAt: new Date().toISOString(), user: { name: RUNNER }, parentId: v.input.parentId });
@@ -404,7 +405,7 @@ test('a ticket filed already delegated starts its lead: Linear history has no de
   assert.match(t.asks()[0]?.body ?? '', /the lead stopped with nothing handed in/, 'after that run, nothing new means an ask');
 });
 
-test('NoSpin: a lead that exits with nothing new is not started again; the runner asks once instead, mentioning Alex and assigning no one', async () => {
+test('NoSpin: a lead that exits with nothing new is not started again; the runner asks once instead, mentioning and assigning Alex', async () => {
   const job = issue(1);
   const t = setup([job]);
   await t.run('--once');
@@ -413,8 +414,8 @@ test('NoSpin: a lead that exits with nothing new is not started again; the runne
   assert.equal(t.leads().length, 1);
   assert.equal(t.asks().length, 1, 'one wait, one ask');
   assert.match(t.asks()[0].body, /^\*\*Needs @alex:\*\* the lead stopped with nothing handed in\. /, 'the ask opens with a mention of Alex');
-  assert.equal(job.assignee, null);
-  assert.ok(job.history.every((h) => !h.toAssignee && !h.fromAssignee), 'no assignee write');
+  assert.equal(job.assignee, ALEX);
+  assert.equal(job.history.filter((h) => h.toAssignee || h.fromAssignee).length, 1, 'one assignee write');
 });
 
 test('a token command that fails before Pi starts gets an ask naming the step and quoting its stderr, never its output; the next start clears it', async () => {
@@ -470,7 +471,7 @@ test('a launch moves a Todo ticket to In Progress and changes no assignee', asyn
   assert.equal(started.history.filter((h) => h.actor?.name === RUNNER).length, 0);
 });
 
-test('ticket ask posts one comment that mentions Alex and assigns no one; the runner waits and adds no ask; his reply in the ask\'s thread closes it', async () => {
+test('ticket ask assigns Alex and posts one comment that mentions him; the runner waits and adds no ask; his reply in the ask\'s thread closes it', async () => {
   const job = issue(1);
   const t = setup([job]);
   await t.run('--once');
@@ -478,8 +479,8 @@ test('ticket ask posts one comment that mentions Alex and assigns no one; the ru
   writeFileSync(ask, '**Needs Alex:** Plan A or B?\n\nI recommend A. Pick this if ...\n');
   const before = t.ops.length;
   assert.equal(await t.ticket(t.dirOf(1), 'ask', ask), `Posted the ask on ALE-1, mentioning ${ALEX}.`);
-  assert.deepEqual(t.ops.slice(before).filter((op) => op === 'Update' || op === 'Comment'), ['Comment'], 'no assign');
-  assert.equal(job.assignee, null);
+  assert.deepEqual(t.ops.slice(before).filter((op) => op === 'Update' || op === 'Comment'), ['Comment', 'Update'], 'assigned once the ask is posted');
+  assert.equal(job.assignee, ALEX);
   assert.deepEqual(t.asks().map((c) => [c.body, c.user?.name]), [[`**Needs @alex:** Plan A or B?\n\nI recommend A. Pick this if ...`, RUNNER]], 'his handle replaces the lead-in');
   await t.run('--once');
   await t.run('--once');
@@ -493,6 +494,22 @@ test('ticket ask posts one comment that mentions Alex and assigns no one; the ru
   assert.match(await t.ticket(t.dirOf(1), 'show'), /\(comment h1\):\nA\./);
   assert.equal(await t.ticket(t.dirOf(1), 'comment', '-', 'h1'), `Commented on ALE-1 in the thread of ${t.asks()[0].id}.`, 'his reply is in the ask\'s thread');
   assert.equal(job.comments.at(-1)!.parentId, t.asks()[0].id);
+});
+
+test('ticket ask whose post fails or is refused assigns no one, and one whose assign fails says the ask is posted', async () => {
+  const job = issue(1);
+  const t = setup([job]);
+  await t.run('--once');
+  const before = t.ops.length;
+  t.faults.push('Comment');
+  await assert.rejects(t.ticket(t.dirOf(1), 'ask', '-'), /injected Comment failure/);
+  t.faults.push('CommentRejected');
+  await assert.rejects(t.ticket(t.dirOf(1), 'ask', '-'), /Linear did not post the comment on id-1/);
+  assert.deepEqual([job.assignee, t.asks().length], [null, 0], 'no assignment without the ask');
+  assert.ok(!t.ops.slice(before).includes('Update'), 'no assignee write at all');
+  t.faults.push('Update');
+  await assert.rejects(t.ticket(t.dirOf(1), 'ask', '-'), /posted the ask, so do not ask again, but Linear did not assign Alex Example: .*injected Update failure/);
+  assert.deepEqual([job.assignee, t.asks().length], [null, 1]);
 });
 
 test('ticket comment posts as the runner from the worktree or a folder in it, so it never wakes the lead', async () => {
@@ -1045,11 +1062,19 @@ test('a label or title change by Alex starts the lead; the GitHub integration mo
   assert.match(t.leads().at(-1).input, /ALE-1: Alex Example retitled it "Better name"/);
 });
 
-test('a GitHub-link assign of Alex is undone while a lead runs, open ask or not, and is no event; with no live lead the runner changes no assignee', async () => {
+test('Alex stays assigned while his ask is open; once he answers, the runner unassigns him while a lead runs, a GitHub-link assign too, and that is no event; with no live lead it changes no assignee', async () => {
   const job = issue(1);
   const t = setup([job]);
   await t.run('--once');
   t.setLive('ALE-1');
+  const ask = path.join(t.root, 'ask.md');
+  writeFileSync(ask, 'A or B?\n');
+  await t.ticket(t.dirOf(1), 'ask', ask);
+  await t.run('--once');
+  assert.equal(job.assignee, ALEX, 'an open ask keeps him assigned, the lead live or not');
+  job.comments.push({ id: 'h1', body: 'B.', createdAt: later(), user: { name: ALEX } });
+  await t.run('--once');
+  assert.equal(job.assignee, null, 'his answer: the runner unassigns him while the lead runs');
   const link = Date.now() + 1000;
   job.history.push(
     { createdAt: new Date(link).toISOString(), botActor: { name: 'Linear' }, attachment: { sourceType: 'github' } },
@@ -1057,20 +1082,12 @@ test('a GitHub-link assign of Alex is undone while a lead runs, open ask or not,
   );
   job.assignee = ALEX;
   await t.run('--once');
-  assert.equal(job.assignee, null, 'a live lead: the link\'s assign is undone');
-  assert.equal(t.leads().length, 1, 'and is no event');
-  job.comments.push({ id: 'r1', body: '**Needs @alex:** A or B?', createdAt: later(), user: { name: RUNNER } });
-  job.assignee = ALEX;
-  await t.run('--once');
-  assert.equal(job.assignee, null, 'an open ask does not keep Alex assigned');
+  assert.equal(job.assignee, null, 'a live lead with no open ask: the link\'s assign is undone');
+  assert.ok(!t.tmux().some((a) => a[0] === 'send-keys' && /assigned/.test(a.at(-1)!)), 'and is no event the lead hears');
   t.setLive();
   job.assignee = ALEX;
   await t.run('--once');
-  await t.run('--once');
-  assert.deepEqual([job.assignee, t.asks().length, t.leads().length], [ALEX, 1, 1], 'no live lead: the open ask waits and the assignee stays');
-  job.assignee = null;
-  await t.run('--once');
-  assert.deepEqual([job.assignee, t.asks().length], [null, 1], 'and the runner never assigns him');
+  assert.equal(job.assignee, ALEX, 'no live lead: the assignee stays');
 });
 
 test('an Alex label edit 1 s after an integration entry still counts', async () => {
@@ -1547,7 +1564,7 @@ test('a Canceled blocker gets one ask naming it and no lead; Alex\'s answer star
   assert.equal(t.leads().length, 0);
   assert.equal(t.asks().length, 1);
   assert.match(t.asks()[0].body, /^\*\*Needs @alex:\*\* blocker \[ALE-2\]\(https:\/\/linear\.app\/x\/issue\/ALE-2\) was canceled, so this work may no longer make sense\./);
-  assert.equal(job.assignee, null);
+  assert.equal(job.assignee, ALEX, 'the ask assigns him');
   assert.equal(job.state, 'Todo');
   job.comments.push({ id: 'a1', body: 'Still do it.', createdAt: later(), user: { name: ALEX } });
   await t.run('--once');
@@ -2114,7 +2131,8 @@ test('the runner\'s own ask is one comment; when Linear has no user named askAss
   await t.run('--once');
   await t.run('--once');
   assert.equal(t.asks().length, 1, 'an open ask waits');
-  assert.equal(job.assignee, null);
+  assert.equal(job.assignee, ALEX, 'assigned once, with the ask');
+  assert.equal(job.history.filter((h) => h.toAssignee).length, 1, 'the failed lookup assigned no one');
   assert.deepEqual(t.errorLines(), ['ALE-1: failed; the next poll tries again Error: Linear has no user Nobody']);
 });
 
@@ -2199,7 +2217,7 @@ test('a no-repo lead follows the same ask rules: its stop gets one ask, mentioni
   await t.run('--once');
   assert.equal(t.asks().length, 1);
   assert.match(t.asks()[0].body, /^\*\*Needs @alex:\*\* /, 'it mentions Alex');
-  assert.equal(job.assignee, null);
+  assert.equal(job.assignee, ALEX, 'and assigns him');
 });
 
 test('the heartbeat finds a no-repo lead in its folder', async () => {
