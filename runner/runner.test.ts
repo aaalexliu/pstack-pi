@@ -107,10 +107,10 @@ else if (args[0] === 'kill-session') { if (!live.includes(target)) process.exit(
 else if (args[0] === 'set-option') { if (!/^=.+:$/.test(args[args.indexOf('-t') + 1] ?? '') || fs.existsSync(tagsFile + '.fail')) { console.error('no such session'); process.exit(1); } const tags = fs.existsSync(tagsFile) ? JSON.parse(fs.readFileSync(tagsFile, 'utf8')) : {}; fs.writeFileSync(tagsFile, JSON.stringify({ ...tags, [target]: args.at(-1) })); }
 else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? JSON.parse(fs.readFileSync(tagsFile, 'utf8')) : {}; const fields = { session_name: (k) => k, '@job-runner': (k) => tags[k] ?? '', session_path: (k) => paths[k] ?? ${JSON.stringify(file('worktrees'))} + '/job-' + k.toLowerCase() + '-job-number-' + k.slice(4) }; console.log(live.map((k) => args[args.indexOf('-F') + 1].replace(/#\\{([^}]+)\\}/g, (_, name) => fields[name](k)).replace(/[\\x00-\\x1f]/g, '_')).join('\\n')); }
 `, { mode: 0o755 });
-  // Prints vm_stat's columns, the running totals, then the pages swapped in over the window, from the `swapins` file.
-  writeFileSync(file('vm_stat'), `#!/bin/sh\n[ "$*" = "-c 2 10" ] || exit 2\necho read >> ${JSON.stringify(file('vm_stat.log'))}\necho 'Mach Virtual Memory Statistics: (page size of 16384 bytes)'\necho '    free  pageins  swapins swapouts'\necho '    4347  855276K 1289717K 1323252K'\necho "    5968     7318 $(cat ${JSON.stringify(file('swapins'))} 2>/dev/null || echo 0)        0"\n`, { mode: 0o755 });
+  // Prints macOS's swap line with the MB used from the first line of the `swapmb` file, then drops that line, so each read can see a new value; the last line stays.
+  writeFileSync(file('sysctl'), `#!/bin/sh\n[ "$*" = "-n vm.swapusage" ] || exit 2\nf=${JSON.stringify(file('swapmb'))}\nmb=$(head -n 1 "$f" 2>/dev/null)\nif [ -f "$f" ] && [ $(wc -l < "$f") -gt 1 ]; then tail -n +2 "$f" > "$f.next" && mv "$f.next" "$f"; fi\necho "total = 14336.00M  used = \${mb:-0}.00M  free = 1.00M  (encrypted)"\n`, { mode: 0o755 });
   Object.assign(process.env, {
-    JOB_RUNNER_PI: file('pi'), JOB_RUNNER_TMUX: file('tmux'), JOB_RUNNER_VM_STAT: file('vm_stat'),
+    JOB_RUNNER_PI: file('pi'), JOB_RUNNER_TMUX: file('tmux'), JOB_RUNNER_SYSCTL: file('sysctl'), JOB_RUNNER_BACKPRESSURE: file('backpressure'),
     PI_SUBAGENT_NAME: 'outer session', PI_X2_TOKEN: 'outer', PSTACK_9: 'outer', CMUX_SURFACE_ID: 'outer', PI_AUTH_PROFILE: 'kept',
   });
 
@@ -368,9 +368,10 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     setLive: (...keys: string[]) => writeFileSync(file('live.json'), JSON.stringify(keys)),
     /** Marks sessions as the runner's, as its `set-option @job-runner` does. */
     tag: (...keys: string[]) => writeFileSync(file('tags.json'), JSON.stringify(Object.fromEntries(keys.map((k) => [k, k])))),
-    setSwapIns: (pages: string) => writeFileSync(file('swapins'), `${pages}\n`),
-    /** How many times the runner ran vm_stat. */
-    swapReads: () => lines(file('vm_stat.log')).length,
+    /** The MB of swap each read reports, in turn; the last one stays. */
+    setSwapMB: (...mb: number[]) => writeFileSync(file('swapmb'), `${mb.join('\n')}\n`),
+    /** Writes or, with null, removes the backpressure file `runner/slowdown.ts` keeps while the Mac is slowed down. */
+    slowDown: (why: string | null) => (why === null ? rmSync(file('backpressure'), { force: true }) : writeFileSync(file('backpressure'), why)),
   };
 }
 
@@ -1676,18 +1677,16 @@ test('with a webhook, the heartbeat that finds a lead gone gives its slot to the
   } finally { await srv.close(); }
 });
 
-test('a Low Todo ticket waits while half the lead slots are busy, says why once without reading vm_stat, and starts once fewer are', async () => {
+test('a Low Todo ticket waits while half the lead slots are busy, says why once, and starts once fewer are', async () => {
   const low = issue(2, { priority: 4 });
   const t = setup([issue(1), low], { maxLeads: 2 });
   await t.run('--once');
   assert.deepEqual(t.leads().map((l) => /Issue (ALE-\d)/.exec(l.input)![1]), ['ALE-1'], 'one of two slots is busy');
   t.setLive('ALE-1');
-  const reads = t.swapReads();
   await t.run('--once');
   assert.equal(t.leads().length, 1);
   assert.equal(low.state, 'Todo');
   assert.deepEqual(low.comments.map((c) => c.body), ['Seen. Waiting to start: its priority is Low, so it waits until fewer than half of the 2 lead slots are busy.']);
-  assert.equal(t.swapReads(), reads, 'a held ticket costs no 10 s vm_stat read');
   t.setLive();
   await t.run('--once');
   assert.deepEqual(t.leads().map((l) => /Issue (ALE-\d)/.exec(l.input)![1]), ['ALE-1', 'ALE-2']);
@@ -1717,24 +1716,55 @@ test('a ticket with an event goes before a quiet ticket ahead of it in Linear or
   assert.deepEqual(t.printed.logs.filter((l) => /^ALE-\d: /.test(l)), ['ALE-2: start', 'ALE-1: wait']);
 });
 
-test('heavy swapping starts no lead, and the lead starts once swapping slows', async () => {
-  const job = issue(1);
-  const t = setup([job]);
-  t.setSwapIns('30K');
+const started = (t: ReturnType<typeof setup>) => t.leads().map((l) => /Issue (ALE-\d)/.exec(l.input)![1]);
+
+test('with over 8 GB of swap in use no lead starts, and three start in one pass once swap is low', async () => {
+  const jobs = [issue(1), issue(2), issue(3)];
+  const t = setup(jobs, { maxLeads: 4 });
+  t.setSwapMB(11500);
   await t.run('--once');
-  assert.equal(t.leads().length, 0);
-  assert.equal(job.state, 'Todo');
-  assert.ok(t.printed.logs.includes('Not starting ALE-1 yet: the Mac swaps 180,000 pages a minute back in, over the 150,000 limit'));
-  t.setSwapIns('20000');
+  assert.deepEqual(started(t), []);
+  assert.equal(jobs[0].state, 'Todo');
+  assert.ok(t.printed.logs.includes('Not starting ALE-1 yet: the Mac uses 11,500 MB of swap, over the 8,192 MB limit'));
+  assert.deepEqual(jobs[0].comments.map((c) => c.body), ['Seen. Waiting to start: the Mac uses 11,500 MB of swap, over the 8,192 MB limit.']);
+  t.setSwapMB(1000);
   await t.run('--once');
-  assert.equal(t.leads().length, 1);
+  assert.deepEqual(started(t), ['ALE-1', 'ALE-2', 'ALE-3']);
 });
 
-test('a pass reads swapping again before each start, so it never starts a burst from one reading (repro, ALE-1371)', async () => {
+test('with over 4 GB of swap in use a pass starts one lead, and the next pass the next', async () => {
   const t = setup([issue(1), issue(2), issue(3)], { maxLeads: 4 });
+  t.setSwapMB(5000);
   await t.run('--once');
-  assert.equal(t.leads().length, 3);
-  assert.equal(t.swapReads(), 3, 'on 2026-12-17 one calm 10 s reading started 3 leads in 2 seconds with 11.5 GB of swap in use');
+  assert.deepEqual(started(t), ['ALE-1']);
+  assert.ok(t.printed.logs.includes('Not starting ALE-2 yet: the Mac uses 5,000 MB of swap, over 4,096 MB, so the runner starts one lead a pass and started one already'));
+  t.setLive('ALE-1');
+  await t.run('--once');
+  assert.deepEqual(started(t), ['ALE-1', 'ALE-2']);
+});
+
+test('a pass reads swap again before each start, so swap a start adds holds the next one', async () => {
+  const t = setup([issue(1), issue(2), issue(3)], { maxLeads: 4 });
+  t.setSwapMB(1000, 3000, 9000);
+  await t.run('--once');
+  assert.deepEqual(started(t), ['ALE-1', 'ALE-2']);
+  assert.ok(t.printed.logs.includes('Not starting ALE-3 yet: the Mac uses 9,000 MB of swap, over the 8,192 MB limit'));
+});
+
+test('while the backpressure file exists no lead starts, and the reply quotes its first line', async () => {
+  const job = issue(1);
+  const t = setup([job]);
+  t.slowDown('swap-ins ran 820,000 pages a minute for 5 minutes\ntop: node 3.1 GB (ALE-1101)');
+  await t.run('--once');
+  assert.deepEqual(started(t), []);
+  assert.deepEqual(job.comments.map((c) => c.body), ['Seen. Waiting to start: the Mac is slowed down: swap-ins ran 820,000 pages a minute for 5 minutes.']);
+  t.slowDown('');
+  await t.run('--once');
+  assert.deepEqual(started(t), [], 'an empty backpressure file holds starts too');
+  assert.ok(t.printed.logs.some((l) => /^Not starting ALE-1 yet: the Mac is slowed down: \S+backpressure exists$/.test(l)));
+  t.slowDown(null);
+  await t.run('--once');
+  assert.deepEqual(started(t), ['ALE-1']);
 });
 
 test('a ticket Linear no longer finds by id is skipped, and the poll goes on', async () => {
@@ -2322,11 +2352,13 @@ test('the status comment shows the commands', () => {
   assert.ok(body.includes(`\`ssh -t mini 'tmux attach -t "=ALE-7"'\``));
 });
 
-test('startBlock enforces lead slots and swap-ins', () => {
-  const base = { running: 0, maxLeads: 2, swapIns: 150_000, maxSwapIns: 150_000 };
+test('startBlock enforces lead slots, backpressure and swap in use', () => {
+  const base = { running: 0, maxLeads: 2, swapMB: 8192, started: 0 };
   assert.equal(startBlock(base), null);
   assert.match(startBlock({ ...base, running: 2 }) ?? '', /slots are busy/);
-  assert.match(startBlock({ ...base, swapIns: 150_001 }) ?? '', /swaps 150,001 pages a minute back in, over the 150,000 limit/);
+  assert.match(startBlock({ ...base, swapMB: 8193 }) ?? '', /uses 8,193 MB of swap, over the 8,192 MB limit/);
+  assert.match(startBlock({ ...base, swapMB: 0, slowed: 'swap-ins ran high' }) ?? '', /^the Mac is slowed down: swap-ins ran high$/);
+  assert.equal(startBlock({ ...base, swapMB: 4096, started: 1 }), null, 'at 4 GB or less a pass may start more than one');
   assert.equal(startBlock({ ...base, maxLeads: 8, running: 3, low: true }), null, 'a Low ticket starts while fewer than half the slots are busy');
   assert.match(startBlock({ ...base, maxLeads: 8, running: 4, low: true }) ?? '', /its priority is Low, so it waits until fewer than half of the 8 lead slots are busy/);
   assert.equal(startBlock({ ...base, maxLeads: 8, running: 4 }), null, 'any other ticket takes a free slot');
