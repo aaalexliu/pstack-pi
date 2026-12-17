@@ -457,14 +457,15 @@ const packageValueFlags = new Set(['--prefix', '-C', '--dir', '--cwd', '--worksp
 
 // A test file named on the command line, such as `src/a.test.ts`: a run that names one runs those files, not the suite.
 const testFile = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
-// An option that may take the next word as its value, as `--exclude` does, so a test file after it is not one the run picks.
-const option = (word: Word | undefined): boolean => !!word && word.text.startsWith('-') && word.text !== '--' && !word.text.includes('=');
+// vitest and jest options whose value can be a file, so a test file after one, as in `--exclude src/a.test.ts`, is not one
+// the run picks. A flag such as `--run` takes no value, and the file after it still names the run's tests.
+const testValueFlags = new Set(['--exclude', '--config', '-c', '--outputFile', '--setupFiles', '--globalSetup', '--testPathIgnorePatterns']);
 
 // Whether a command runs a full test suite: vitest or jest however started, a package script whose name starts with test
 // or check (`test:fast`, `checkAll` and the like), or the repo's `.agents/verify`, with no test file named.
 function runsSuite(words: Word[]): boolean {
   const [head, ...args] = words;
-  if (args.some((arg, index) => !arg.text.startsWith('-') && testFile.test(arg.text) && !option(args[index - 1]))) return false;
+  if (args.some((arg, index) => !arg.text.startsWith('-') && testFile.test(arg.text) && !testValueFlags.has(args[index - 1]?.text ?? ''))) return false;
   const name = base(head.text);
   if (suiteRunners.has(name) || head.text.endsWith('.agents/verify')) return true;
   const plain = args.filter((arg, index) => !arg.text.startsWith('-') && !packageValueFlags.has(args[index - 1]?.text ?? '')).map((arg) => arg.text);
