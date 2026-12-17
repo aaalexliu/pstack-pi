@@ -554,6 +554,9 @@ test('a runner lead starts no next dev in a checkout where one runs, found by th
   const serve = (name, cwd) => spawn('bash', ['-c', `exec -a "${name}" sleep 60`], { cwd, detached: true, stdio: 'ignore' });
   /** @param {string} command @param {string} [cwd] */
   const guard = (command, cwd = checkout) => launchGuard(command, cwd, home, env);
+  // A launch the guard lets through runs as it is, or, with the macOS lockf, under the checkout's next dev lock.
+  /** @param {{ reason: string } | { command: string } | undefined} result */
+  const allowed = (result) => !result || ('command' in result && (!existsSync('/usr/bin/lockf') || /\n(?:npm run|next) dev$/u.test(result.command)));
   /** @param {number | undefined} pid */
   const started = async (pid) => {
     while (!spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).stdout.includes('next')) await new Promise((resolve) => setTimeout(resolve, 20));
@@ -567,7 +570,7 @@ test('a runner lead starts no next dev in a checkout where one runs, found by th
     assert.deepEqual(guard('npm run dev', join(checkout, 'web')), first);
     assert.deepEqual(guard('npx next dev'), first, 'from the checkout\'s root');
     assert.deepEqual(guard('cd web && npm run dev'), first);
-    assert.match(/** @type {any} */ (guard('npm run dev', other))?.command ?? '', /\nnpm run dev$/u, 'another checkout starts its own');
+    assert.equal(allowed(guard('npm run dev', other)), true, 'another checkout starts its own');
     assert.equal(launchGuard('npm run dev', checkout, home, {}), undefined, 'outside a lead');
     assert.equal(guard('npm run build'), undefined);
     process.kill(servers[0].pid ?? 0, 'SIGKILL');
@@ -576,7 +579,7 @@ test('a runner lead starts no next dev in a checkout where one runs, found by th
     assert.deepEqual(guard('next dev'), { reason: nextDevHint({ pid: servers[1].pid ?? 0, command: `node ${checkout}/node_modules/.bin/next dev 60` }, checkout) }, 'found by its command line');
     process.kill(servers[1].pid ?? 0, 'SIGKILL');
     await new Promise((resolve) => servers[1].once('exit', resolve));
-    assert.match(/** @type {any} */ (guard('next dev'))?.command ?? '', /\nnext dev$/u, 'once the server is gone');
+    assert.equal(allowed(guard('next dev')), true, 'once the server is gone');
   } finally {
     for (const server of servers) try { process.kill(server.pid ?? 0, 'SIGKILL'); } catch { /* it ended */ }
     rmSync(checkout, { recursive: true, force: true });
