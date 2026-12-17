@@ -1730,6 +1730,13 @@ test('heavy swapping starts no lead, and the lead starts once swapping slows', a
   assert.equal(t.leads().length, 1);
 });
 
+test('a pass reads swapping again before each start, so it never starts a burst from one reading (repro, ALE-1371)', async () => {
+  const t = setup([issue(1), issue(2), issue(3)], { maxLeads: 4 });
+  await t.run('--once');
+  assert.equal(t.leads().length, 3);
+  assert.equal(t.swapReads(), 3, 'on 2026-12-17 one calm 10 s reading started 3 leads in 2 seconds with 11.5 GB of swap in use');
+});
+
 test('a ticket Linear no longer finds by id is skipped, and the poll goes on', async () => {
   const t = setup([issue(1), issue(2)]);
   t.gone.add('id-1');
