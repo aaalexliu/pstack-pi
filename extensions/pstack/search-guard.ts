@@ -12,6 +12,7 @@ export const backgroundListHint = '`&` after an `&&` or `||` list sends the whol
 export const publishHint = '`git push`, `gh pr merge` and `ticket.ts done` publish, and here one follows `;`, `&` or a line break, so it runs even when the step before it failed: a push lands on the old head, or a sub-issue goes Done with its PR unmerged. Join it to the steps before it with `&&`, as in `git commit -m MSG && git push`. Keep `;` for steps that may fail on purpose. This is a routine redirect, not a papercut.';
 export const pipeHint = 'A pipeline exits with its last command\'s status, so the pipe hides the exit of the steps that feed it, and here `git push`, `gh pr merge` or `ticket.ts done` follows `&&` after one: `gh pr merge 1 | tail -2 && ticket.ts done ALE-1` closes the sub-issue even when the merge failed. Drop the pipe, as in `gh pr merge 1 --squash && ticket.ts done ALE-1`, or end the call at the pipe and publish in a call of its own once the output shows the steps before it worked. This is a routine redirect, not a papercut.';
 export const mergeHint = 'JOB_RUNNER_NO_MERGE is set, so Alex merges this repo\'s PRs, never an agent. Once every check on the head passed and the latest review names it with `verdict: clean`, ask him to merge with `ticket.ts ask`: the PR link, the review verdict, and "comment here once merged", since a merge on GitHub does not wake you. Then leave the ticket In Review and end. A sub-lead ends its turn with the PR ready instead.';
+export const heavySlotRefusal = 'Blocked: nothing in this call ran, not even the steps before its test suite. pstack\'s bash guard ran the whole call inside the heavy slot, since it runs a full test suite, and the slot stayed busy for half the call\'s timeout. Run the other steps in a call of their own, then run the suite alone with a longer timeout, or check the head\'s CI run instead. A run that names its test files, such as `npx vitest run src/a.test.ts`, skips the slot. This is a routine redirect, not a papercut.';
 export const prHint = 'This is a runner lead\'s session, and `gh` runs as Alex here, so a PR it opens, or whose title or body it sets, links in Linear as Alex and assigns him the issue. Open the PR, and replace its title or body, with `<runner>/ticket.ts pr <title> <body file>`: it adds an `Ignore <key>` line per key so Linear\'s GitHub link skips the PR, then links it as the runner to each `Fixes` and `Part of` key. This is a routine redirect, not a papercut.';
 // `program` is the base name of the command's program, or of the script a shell runs, such as `migrate.sh` in `sh scripts/migrate.sh staging`.
 export type SharedWrite = { program: string; target: string };
@@ -454,10 +455,14 @@ const packageManagers = new Set(['npm', 'pnpm', 'yarn', 'bun']);
 const packageRunners = new Set(['npx', 'pnpx', 'bunx']);
 const packageValueFlags = new Set(['--prefix', '-C', '--dir', '--cwd', '--workspace', '-w', '--filter', '-F']);
 
-// Whether a command runs a test suite: vitest or jest however started, a package script whose name starts with test or
-// check (`test:fast`, `checkAll` and the like), or the repo's `.agents/verify`.
+// A test file named on the command line, such as `src/a.test.ts`: a run that names one runs those files, not the suite.
+const testFile = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
+
+// Whether a command runs a full test suite: vitest or jest however started, a package script whose name starts with test
+// or check (`test:fast`, `checkAll` and the like), or the repo's `.agents/verify`, with no test file named.
 function runsSuite(words: Word[]): boolean {
   const [head, ...args] = words;
+  if (args.some((arg) => testFile.test(arg.text))) return false;
   const name = base(head.text);
   if (suiteRunners.has(name) || head.text.endsWith('.agents/verify')) return true;
   const plain = args.filter((arg, index) => !arg.text.startsWith('-') && !packageValueFlags.has(args[index - 1]?.text ?? '')).map((arg) => arg.text);
@@ -470,12 +475,15 @@ function runsSuite(words: Word[]): boolean {
 }
 
 /**
- * The command to run in place of a runner lead's test suite, so that suite takes its turn on the Mac's one heavy slot
- * and waits while another run holds it. `lead.sh` sets JOB_RUNNER_HEAVY_SLOT to `<runner>/heavy-slot run KEY` for the
+ * The command to run in place of a runner lead's full test suite, so that suite takes its turn on the Mac's one heavy
+ * slot and waits in line while another run holds it. A run that names its test files is a few seconds of work and runs
+ * at once (ALE-1318). `lead.sh` sets JOB_RUNNER_HEAVY_SLOT to `<runner>/heavy-slot run KEY` for the
  * lead, its subagents and the reviewers it starts. The wait is half the call's timeout, so the suite keeps the other half,
  * or 30 minutes with no timeout. A suite that is an argument of the call's own `heavy-slot` is not a command here, so
  * `heavy-slot run KEY -- npm test` stays as it is; a chain that also runs a suite outside it is wrapped whole, and the
- * inner `heavy-slot` then runs at once, since it sees HEAVY_SLOT. A call inside the slot already stays as it is.
+ * inner `heavy-slot` then runs at once, since it sees HEAVY_SLOT. A call inside the slot already stays as it is. When the
+ * slot stays busy, none of the call runs, so `heavy-slot` opens its refusal with `heavySlotRefusal`, from
+ * HEAVY_SLOT_REFUSAL.
  */
 export function heavySlotCommand(command: string, timeout?: number, env: NodeJS.ProcessEnv = process.env): string | undefined {
   const run = env.JOB_RUNNER_HEAVY_SLOT;
@@ -495,7 +503,8 @@ export function heavySlotCommand(command: string, timeout?: number, env: NodeJS.
   visit(parseScript(command, 0).items);
   if (!suite) return undefined;
   const wait = timeout && timeout > 0 ? Math.max(1, Math.floor(timeout / 2)) : 1800;
-  return `${run} --wait ${wait} -- bash -c '${command.replaceAll("'", "'\\''")}'`;
+  const quote = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
+  return `HEAVY_SLOT_REFUSAL=${quote(heavySlotRefusal)} ${run} --wait ${wait} -- bash -c ${quote(command)}`;
 }
 
 export function sharedWrites(command: string): SharedWrite[] {
