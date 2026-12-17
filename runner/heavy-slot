@@ -10,7 +10,8 @@
 # inside it runs at once.
 # The slot is a kernel file lock (lockf) on an open file that the command and its children inherit, as in screen-lock:
 # it stays held while any of them runs and frees itself when the last one ends, however it ends, so no slot goes stale.
-# The lock file names its last holder. HEAVY_SLOT_LOCK overrides its path, for tests.
+# The lock file names its last holder. HEAVY_SLOT_LOCK overrides its path, for tests. HEAVY_SLOT_REFUSAL, when set, opens a
+# refusal: pstack's bash guard, which runs a whole call in the slot, sets it to say that nothing in the call ran.
 usage() {
   echo 'usage: heavy-slot run KEY [--wait SECONDS] -- <command> [args...]' >&2
   exit 64
@@ -58,6 +59,7 @@ place() {
 }
 busy() {
   rm -f "$queue/$n"
+  [ -z "$HEAVY_SLOT_REFUSAL" ] || echo "$HEAVY_SLOT_REFUSAL" >&2
   echo "heavy-slot: $key did not start: the heavy slot is busy, held by $(holder), and $key is $(place "$1"). Check the head's CI run instead, or rerun with --wait SECONDS, short enough that the run still fits in your timeout; lsof $lock lists what has it open" >&2
   exit 75
 }
@@ -75,4 +77,5 @@ rm -f "$queue/$n"
 exec 8>&-
 echo "$key since $(date "+%-I:%M %p %Z")" >"$lock"
 export HEAVY_SLOT="$key"
+unset HEAVY_SLOT_REFUSAL
 exec "$@"

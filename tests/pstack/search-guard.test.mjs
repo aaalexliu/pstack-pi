@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -373,7 +373,15 @@ test('a runner lead\'s test suites run in the heavy slot, waiting half the call\
     'npm run-script check-types',
     'npm --prefix wp-poc run check',
     'npx vitest run',
-    'npx --yes vitest run src/a.test.ts',
+    'npx --yes vitest run',
+    'npx vitest run --reporter dot -c vitest.config.ts',
+    'npx vitest run src/a.test.ts && npm test',
+    'npx vitest run --exclude src/a.test.ts',
+    'npx vitest run --config vitest.test.ts',
+    'npx vitest run --config=vitest.test.ts',
+    'npm test -- --exclude src/a.test.ts',
+    'npx jest -c jest.test.js',
+    'npx vitest run --coverage.exclude a.test.ts',
     'npm exec vitest',
     'pnpm test',
     'pnpm exec vitest',
@@ -390,17 +398,26 @@ test('a runner lead\'s test suites run in the heavy slot, waiting half the call\
     "bash -lc 'npm test'",
     'nohup npm test > /tmp/t.log 2>&1 & echo $!',
     '/runner/heavy-slot run ALE-7 -- npm test && npm test',
-  ]) assert.equal(heavySlotCommand(command, 1200, lead)?.startsWith(`${heavySlot} --wait 600 -- bash -c '`), true, command);
-  assert.equal(heavySlotCommand('npm test', undefined, lead), `${heavySlot} --wait 1800 -- bash -c 'npm test'`, 'no timeout: 30 minutes');
-  assert.equal(heavySlotCommand('npm test', 1, lead), `${heavySlot} --wait 1 -- bash -c 'npm test'`);
+  ]) assert.equal(heavySlotCommand(command, 1200, lead)?.includes(` ${heavySlot} --wait 600 -- bash -c '`), true, command);
+  assert.equal(heavySlotCommand('npm test', undefined, lead)?.endsWith(` ${heavySlot} --wait 1800 -- bash -c 'npm test'`), true, 'no timeout: 30 minutes');
+  assert.equal(heavySlotCommand('npm test', 1, lead)?.endsWith(` ${heavySlot} --wait 1 -- bash -c 'npm test'`), true);
 });
 
-test('leaves a call alone outside a runner lead, inside the slot, with its suite already under heavy-slot, or running no suite', () => {
+test('leaves a call alone outside a runner lead, inside the slot, with its suite already under heavy-slot, naming its test files, or running no suite', () => {
   assert.equal(heavySlotCommand('npm test', 600, {}), undefined, 'not a runner lead');
   assert.equal(heavySlotCommand('npm test', 600, { ...lead, HEAVY_SLOT: 'ALE-7' }), undefined, 'already in the slot');
   for (const command of [
     '/runner/heavy-slot run ALE-7 --wait 60 -- npm test',
     'heavy-slot run ALE-7 -- npx vitest run',
+    'npx vitest run src/a.test.ts',
+    'npm test -- src/a.test.ts',
+    'npm run test:fast -- tests/pstack/search-guard.test.mjs',
+    'npx vitest run --reporter=dot src/a.test.ts',
+    'npx vitest --run src/a.test.ts',
+    'npm test -- --run src/a.test.ts',
+    'npx vitest run --no-isolate src/a.test.ts',
+    'npx vitest run --reporter dot src/a.test.ts',
+    'cd wp-poc && npx vitest run src/a.test.ts src/b.spec.tsx 2>&1 | tail -20',
     'npm ci',
     'npm run build',
     'npm run lint',
@@ -433,6 +450,27 @@ test('the wrapped call runs the same shell steps inside the heavy slot', { skip:
   }
 });
 
+test('a wrapped call the busy slot refuses says first that nothing in it ran, and runs none of its steps', { skip: !existsSync('/usr/bin/lockf') && 'heavy-slot needs the macOS lockf' }, async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'heavy-slot-guard-')));
+  const slot = join(import.meta.dirname, '../../runner/heavy-slot');
+  /** @type {NodeJS.ProcessEnv} */
+  const env = { ...process.env, HEAVY_SLOT_LOCK: join(dir, 'lock') };
+  delete env.HEAVY_SLOT;
+  const holder = spawn(slot, ['run', 'ALE-1', '--', 'sleep', '30'], { env, detached: true, stdio: 'ignore' });
+  try {
+    while (!(existsSync(join(dir, 'lock')) && readFileSync(join(dir, 'lock'), 'utf8').startsWith('ALE-1'))) await new Promise((resolve) => setTimeout(resolve, 20));
+    const wrapped = heavySlotCommand(`touch ${dir}/edited && npm test`, 2, { JOB_RUNNER_HEAVY_SLOT: `'${slot}' run ALE-7` });
+    const refused = spawnSync('bash', ['-c', wrapped ?? 'false'], { env, encoding: 'utf8' });
+    assert.equal(refused.status, 75);
+    // The refusal is the last thing the call prints, after the line that said it waits.
+    assert.match(refused.stderr, /\nBlocked: nothing in this call ran\b[^\n]*\nheavy-slot: ALE-7 did not start: the heavy slot is busy, held by ALE-1 [^\n]*\n$/);
+    assert.equal(existsSync(join(dir, 'edited')), false, 'a step before the suite ran');
+  } finally {
+    process.kill(-(holder.pid ?? 0), 'SIGKILL');
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the tool_call hook patches a runner lead\'s test suite into the heavy slot and runs it', async () => {
   /** @type {Map<string, (event: any, ctx: any) => any>} */
   const handlers = new Map();
@@ -445,7 +483,7 @@ test('the tool_call hook patches a runner lead\'s test suite into the heavy slot
   try {
     const input = { command: 'npx vitest run', timeout: 900 };
     assert.equal(await onToolCall({ type: 'tool_call', toolCallId: 'call', toolName: 'bash', input }, { cwd: repo }), undefined);
-    assert.equal(input.command, `${heavySlot} --wait 450 -- bash -c 'npx vitest run'`);
+    assert.equal(input.command.endsWith(` ${heavySlot} --wait 450 -- bash -c 'npx vitest run'`), true, input.command);
     const blocked = { command: 'grep -r vitest . && npm test' };
     assert.deepEqual(await onToolCall({ type: 'tool_call', toolCallId: 'call', toolName: 'bash', input: blocked }, { cwd: repo }), { block: true, reason: `${notRunNote} ${grepHint}` });
   } finally {
