@@ -457,9 +457,11 @@ const packageValueFlags = new Set(['--prefix', '-C', '--dir', '--cwd', '--worksp
 
 // A test file named on the command line, such as `src/a.test.ts`: a run that names one runs those files, not the suite.
 const testFile = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
-// A test file right after an option may be its value, as in `--exclude src/a.test.ts` or `--coverage.exclude a.test.ts`,
-// which run the whole suite. The guard cannot tell those from a flag such as `--run`, so such a file does not count.
-const option = (word: Word | undefined): boolean => !!word && word.text.startsWith('-') && word.text !== '--' && !word.text.includes('=');
+// vitest flags that take no value: vitest 3.2's `parseCLI` keeps the test file after each as the run's filter. After any
+// other option the file may be its value, as in `--exclude src/a.test.ts` or `--coverage.exclude a.test.ts`, which run the
+// whole suite, so it does not count.
+const noValueFlags = new Set(['--run', '--watch', '-w', '--coverage', '--ui', '--passWithNoTests', '--update', '-u', '--globals', '--isolate', '--allowOnly', '--dom', '--typecheck', '--hideSkippedTests', '--clearScreen', '--logHeapUsage', '--standalone', '--expandSnapshotDiff', '--printConsoleTrace']);
+const option = (word: Word | undefined): boolean => !!word && word.text.startsWith('-') && word.text !== '--' && !word.text.includes('=') && !noValueFlags.has(word.text) && !word.text.startsWith('--no-');
 
 // Whether a command runs a full test suite: vitest or jest however started, a package script whose name starts with test
 // or check (`test:fast`, `checkAll` and the like), or the repo's `.agents/verify`, with no test file named.
