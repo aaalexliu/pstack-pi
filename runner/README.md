@@ -115,7 +115,7 @@ A ticket marked Done or Canceled, or with its delegate cleared, is no longer the
 
 An ask is a comment by the runner's user that opens with `**Needs @<your handle>:**`, which Linear turns into a mention, so the ask lands in your Inbox. Asks from before 2026-12-05 open with `**Needs Alex:**` and count too. It is open while no comment by `askAssignee` comes after it. The list query reads the newest of each, so each pass knows without reading history, which Linear writes late and merges.
 
-The runner and `ticket.ts ask` post an ask as that one comment, opening it with your handle (your Linear `displayName`, looked up by `askAssignee`) in place of any lead-in the text has: a failed lookup or write posts nothing, and an open ask waits instead of getting a second. No one assigns you, and an assignee parks nothing. Why: until 2026-12-05 the runner assigned you while an ask was open, so "assigned to me" was your waiting-on-me list; you now want asks in your Inbox, with the mention in the lead line ([ALE-769](https://linear.app/aaalexliu/issue/ALE-769)). The runner still undoes one assign: while a lead runs, it unassigns you, since Linear's GitHub link assigns the PR author when a PR links to an unassigned ticket (its docs name no setting to turn that off).
+The runner and `ticket.ts ask` post an ask as that one comment, opening it with your handle (your Linear `displayName`, looked up by `askAssignee`) in place of any lead-in the text has: a failed lookup or write posts nothing, and an open ask waits instead of getting a second. Each ask also assigns you the ticket, first, and you stay assigned only while an ask is open: once you answer, your comment starts the lead, and while a lead runs with no open ask the runner unassigns you. That also undoes an assign by Linear's GitHub link (see "Pull requests"). An assignee parks nothing. Why: you want an assignment, and its notification, only when something needs you ([ALE-1257](https://linear.app/aaalexliu/issue/ALE-1257)). From 2026-12-05 asks were a mention only ([ALE-769](https://linear.app/aaalexliu/issue/ALE-769)); they keep the mention, so the ask still lands in your Inbox.
 
 A routine call never reaches you. Before a lead or the stall investigator asks you to pick between options, it starts a `judgment` subagent with fresh context on [prompts/judge.md](prompts/judge.md). The judge reads the ticket, its comments and the decision records they link, and picks an option with quoted evidence, unless its answer would reverse a logged decision, change what the ticket promised, spend money or access, or be costly to undo. A ruling goes on the ticket as a plain comment headed `**Judge's ruling:**`, and the lead goes on. Only a declined ruling becomes an ask, and the ask quotes why. Why: on 2026-12-05 a lead asked you to pick from three options after 3 review rounds, and its own pick followed a decision already logged on the ticket. An ask for something only you can do, such as a merge or a yes to text posted outside this Mac, skips the judge. `judge-fixtures/run routine` replays that question on a stub ticket and passes when the judge rules option 1. `judge-fixtures/run reverses` asks it with a Done when that names the missed lines, so every option breaks the decision or the Done when, and passes when the judge declines.
 
@@ -158,7 +158,8 @@ ticket.ts done [KEY]        move the ticket, or one of its sub-issues, to Done a
                             comment, while a comment leaves you a choice ("your call", "say if you want", "option, not
                             built") and no comment from it on mentions you or is yours
 ticket.ts cancel [KEY] <file>  comment the reason on the ticket or one of its sub-issues, then move it to Canceled and unassign it
-ticket.ts ask <file>        post the ask as a comment that opens with **Needs @<askAssignee's handle>:**, a mention
+ticket.ts ask <file>        assign you the ticket, then post the ask as a comment that opens with
+                            **Needs @<askAssignee's handle>:**, a mention
 ticket.ts checkout <KEY>    make a sub-lead's checkout at <lead's checkout>-<KEY> on branch <lead's branch>-<key>:
                             a copy-on-write copy of the lead's, or a linked worktree while copies are off or
                             when the lead's checkout is itself a linked worktree
@@ -235,7 +236,7 @@ The model leaves out:
 - PRs, review, CI and merge, which the runner no longer touches; the audit prompt covers them;
 - a ticket you close or take back while the lead runs;
 - the launch failing, which asks Alex like a stopped lead;
-- the assignee, which no step reads; the runner only clears the GitHub link's assign while a lead runs.
+- the assignee, which no step reads; an ask sets it, and the runner clears it while a lead runs with no open ask.
 
 ## Shared resources
 
@@ -334,7 +335,7 @@ The runner does not log a Linear write, a webhook delivery or a pass, so those r
 
 | Mechanism | Where | Paid for by | Fired |
 | --- | --- | --- | --- |
-| Linear: unassign you while a lead runs, undoing the GitHub link's assign (`issueUpdate`) | `unassign`, `poll` | [#71](https://github.com/aaalexliu/pstack-pi/pull/71). It also assigned you to ask until [ALE-734](https://linear.app/aaalexliu/issue/ALE-734) moved asks to a mention | New, no history |
+| Linear: assign you with each ask, and unassign you while a lead runs with no open ask (`issueUpdate`) | `ask`, `unassign`, `poll` | [#71](https://github.com/aaalexliu/pstack-pi/pull/71). [ALE-734](https://linear.app/aaalexliu/issue/ALE-734) moved asks to a mention only; [ALE-1257](https://linear.app/aaalexliu/issue/ALE-1257) assigns you again while an ask is open | New, no history |
 | Linear: move a Todo ticket to In Progress (`issueUpdate`) | `poll`, `setState` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61). None found | Log does not show it. At most once per ticket; 12 tickets started |
 | Linear: the status comment, posted once (`commentCreate`) then edited (`commentUpdate`) | `status`, `renderStatus`, `commands` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68): the lead moved into tmux, so a person needs the commands to reach it. None found | Log does not show it. At least one write per lead start (15), nudge (1) and ask. Passed events: new, no history |
 | Linear: "Seen. Waiting to start" reply (`commentCreate`) | `ack` | [#100](https://github.com/aaalexliu/pstack-pi/pull/100): a comment on a blocked ticket got no answer for hours | Log does not show it. The log has 57 "Not starting" lines, all on the screen limit that [#108](https://github.com/aaalexliu/pstack-pi/pull/108) removed, and 0 on slots or memory |

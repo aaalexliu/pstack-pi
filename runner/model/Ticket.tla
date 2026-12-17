@@ -4,7 +4,7 @@
 \* ticket, all through GitHub and Linear itself. The runner knows nothing about
 \* PRs. It starts the lead, and asks Alex when the lead stopped with nothing
 \* handed in: one comment that mentions him. An ask is open until a comment by
-\* Alex follows it. Nobody assigns Alex. The runner remembers one fact per
+\* Alex follows it. An ask assigns Alex, which this model leaves out. The runner remembers one fact per
 \* ticket: up to when the lead saw every event.
 CONSTANTS EVENT_CHECK,    \* fix: start the lead only on an event since its last start
           ASK_CHECK       \* fix: ask only while no ask is open
