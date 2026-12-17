@@ -18,6 +18,8 @@ export const prHint = 'This is a runner lead\'s session, and `gh` runs as Alex h
 /** What a runner lead may not start while the Mac is slowed down, since each takes memory the Mac has run out of (ALE-1371). */
 export type Launch = '`next dev`' | 'Playwright' | '`ffmpeg`' | 'a sub-lead';
 export const slowdownHint = (launch: Launch, why: string, file: string): string => `This call starts ${launch}, and the Mac is slowed down: ${why}. While \`${file}\` exists, a runner lead starts no \`next dev\`, Playwright, \`ffmpeg\` or sub-lead, since each takes memory the Mac does not have. Retry once that file is gone; steps that need none of them can run now. This is a routine redirect, not a papercut.`;
+export const nextDevTwiceHint = 'This call starts `next dev` more than once, and a runner lead\'s checkout runs one at a time (ALE-1371). Start one server and use it for each step. This is a routine redirect, not a papercut.';
+export const nextDevStartingHint = (checkout: string, lock: string): string => `Another call started a \`next dev\` in this checkout, \`${checkout}\`, and it still runs, though it may not show in \`ps\` yet: \`lsof ${lock}\` names it. A runner lead's checkout runs one at a time (ALE-1371). Use that one, or stop it and start yours again. This is a routine redirect, not a papercut.`;
 export const nextDevHint = (server: { pid: number; command: string }, checkout: string): string => `A \`next dev\` server already runs in this checkout, \`${checkout}\`: pid ${server.pid}, \`${server.command}\`. A runner lead's checkout runs one at a time (ALE-1371). Use that one, as \`lsof -a -p ${server.pid} -iTCP -sTCP:LISTEN\` shows its port, or stop it with \`kill ${server.pid}\` and start yours again. This is a routine redirect, not a papercut.`;
 // `program` is the base name of the command's program, or of the script a shell runs, such as `migrate.sh` in `sh scripts/migrate.sh staging`.
 export type SharedWrite = { program: string; target: string };
@@ -405,58 +407,74 @@ export function slowedDown(env: NodeJS.ProcessEnv = process.env): string | undef
 
 // The first word that is not an option, and the words from it on.
 const program = (args: Word[]): Word[] => args.slice(Math.max(0, args.findIndex((arg) => !arg.text.startsWith('-'))));
+// Playwright options and commands that only print, and start no browser.
+const playwrightInfo = /^(?:-V|--version|-h|--help|help)$/u;
+
+type Launched = { launch: Launch; dir: string };
 
 /**
- * Whether a command starts `next dev`, Playwright or `ffmpeg`: run as itself, through a package runner such as `npx`, or
- * as a package script in `dir`'s package.json that runs one, such as `npm run dev` for `next dev`. `depth` stops a
- * script that runs itself.
+ * Each `next dev`, Playwright and `ffmpeg` that `items` start, with the folder each starts in: run as itself, through a
+ * package runner such as `npx`, or as a package script in that folder's package.json, such as `npm run dev` for
+ * `next dev`. A `cd` moves the commands after it, unless it runs in a child shell. `depth` stops a script that runs itself.
  */
-function launches(items: Item[], dir: string, depth = 0): Launch | undefined {
-  for (const item of items) {
-    const found = item.kind === 'child' ? launches(item.items, dir, depth) : launch(stripPrefixes(item.words), dir, depth);
-    if (found) return found;
-  }
-  return undefined;
+function launches(items: Item[], dir: string, home: string, depth = 0): Launched[] {
+  let current = dir;
+  return items.flatMap((item) => {
+    if (item.kind === 'child') return launches(item.items, current, home, depth);
+    const words = stripPrefixes(item.words);
+    const name = base(words[0]?.text ?? '');
+    if (name !== 'cd' && name !== 'pushd') return launch(words, current, home, depth);
+    if (!item.child) current = changeDirectory(words.slice(1), current, home) ?? current;
+    return [];
+  });
 }
 
-function launch(words: Word[], dir: string, depth: number): Launch | undefined {
+function launch(words: Word[], dir: string, home: string, depth: number): Launched[] {
   const [head, ...args] = words;
-  if (!head || depth > 3) return undefined;
+  if (!head || depth > 3) return [];
   const name = base(head.text);
   const plain = args.filter((arg, index) => !arg.text.startsWith('-') && !packageValueFlags.has(args[index - 1]?.text ?? '')).map((arg) => arg.text);
-  if (name === 'ffmpeg') return '`ffmpeg`';
-  if (name === 'next' && plain[0] === 'dev') return '`next dev`';
-  if (name === 'playwright' && plain[0] === 'test') return 'Playwright';
-  const runs = (rest: Word[]): Launch | undefined => (base(rest[0]?.text ?? '') === 'playwright' ? 'Playwright' : launch(rest, dir, depth));
-  if (packageRunners.has(name)) return runs(program(args));
+  const found = (what: Launch): Launched[] => [{ launch: what, dir }];
+  if (name === 'ffmpeg') return found('`ffmpeg`');
+  if (name === 'next') return plain[0] === 'dev' ? found('`next dev`') : [];
+  if (name === 'playwright') return args.every((arg) => playwrightInfo.test(arg.text)) ? [] : found('Playwright');
+  if (packageRunners.has(name)) return launch(program(args), dir, home, depth);
   if (shells.has(name)) {
     const flag = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/u.test(arg.text));
-    return flag === -1 ? undefined : launches(parseScript(args[flag + 1]?.text ?? '', 0).items, dir, depth);
+    return flag === -1 ? [] : launches(parseScript(args[flag + 1]?.text ?? '', 0).items, dir, home, depth);
   }
-  if (!packageManagers.has(name) || !plain[0]) return undefined;
-  if (['exec', 'x', 'dlx'].includes(plain[0])) return runs(program(args.slice(args.findIndex((arg) => arg.text === plain[0]) + 1)));
+  if (!packageManagers.has(name) || !plain[0]) return [];
+  if (['exec', 'x', 'dlx'].includes(plain[0])) return launch(program(args.slice(args.findIndex((arg) => arg.text === plain[0]) + 1)), dir, home, depth);
   const named = ['run', 'run-script'].includes(plain[0]) ? plain[1] : plain[0] === 't' ? 'test' : plain[0];
   let scripts: Record<string, unknown> = {};
   try {
     scripts = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).scripts ?? {};
   } catch { /* no package.json here, so no script */ }
   const script = named === undefined ? undefined : scripts[named];
-  if (typeof script === 'string') return launches(parseScript(script, 0).items, dir, depth + 1);
+  if (typeof script === 'string') return launches(parseScript(script, 0).items, dir, home, depth + 1);
   // pnpm, yarn and bun run a package's own program when no script has its name, as in `pnpm next dev`.
-  return name !== 'npm' && named === plain[0] ? runs(program(args)) : undefined;
+  return name !== 'npm' && named === plain[0] ? launch(program(args), dir, home, depth) : [];
+}
+
+/**
+ * The checkout that holds `dir`, as a real path: its git worktree, or `dir` outside git. In git, `lock` is a file in the
+ * worktree's own git folder, which goes when the worktree does.
+ */
+function checkoutOf(dir: string): { checkout: string; lock?: string } {
+  const git = spawnSync('git', ['rev-parse', '--show-toplevel', '--git-path', 'next-dev.lock'], { cwd: dir, encoding: 'utf8', timeout: 5000 });
+  const [top, lock] = git.status === 0 ? git.stdout.trim().split('\n') : [];
+  const checkout = top ?? dir;
+  return { checkout: existsSync(checkout) ? realpathSync(checkout) : checkout, lock: lock && resolve(dir, lock) };
 }
 
 // A running `next dev`: the `next-server (vX)` process it starts, or its own `next dev` command line.
 const nextDevProcess = /(?:^|\/)next-server\b|(?:^|[\s/])next\s+dev\b/u;
 
 /**
- * A `next dev` server that runs in the checkout holding `dir`: its working folder or command line is in that checkout,
- * found as `runner/reap.ts` finds a closed ticket's leftovers. The checkout is `dir`'s git worktree, or `dir` outside git.
+ * A `next dev` server that runs in `checkout`: its working folder or a path on its command line is in it, found as
+ * `runner/reap.ts` finds a closed ticket's leftovers.
  */
-export function runningNextDev(dir: string): { pid: number; command: string; checkout: string } | undefined {
-  const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', timeout: 5000 });
-  const checkout = top.status === 0 ? top.stdout.trim() : dir;
-  const roots = [...new Set([checkout, existsSync(checkout) ? realpathSync(checkout) : checkout])];
+export function runningNextDev(checkout: string): { pid: number; command: string } | undefined {
   const ps = spawnSync('ps', ['-x', '-U', String(userInfo().uid), '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: 5000 }).stdout ?? '';
   const servers = ps.split('\n').flatMap((line) => {
     const match = /^\s*(\d+)\s+(.*)$/u.exec(line);
@@ -471,9 +489,33 @@ export function runningNextDev(dir: string): { pid: number; command: string; che
     if (line.startsWith('p')) pid = Number(line.slice(1));
     else if (line.startsWith('n')) cwds.set(pid, line.slice(1));
   }
-  const inCheckout = (path: string) => roots.some((root) => path === root || path.startsWith(`${root}/`));
-  const server = servers.find((s) => inCheckout(cwds.get(s.pid) ?? '') || s.command.split(/\s+/u).some(inCheckout));
-  return server && { ...server, checkout };
+  const inCheckout = (path: string) => path === checkout || path.startsWith(`${checkout}/`);
+  return servers.find((server) => inCheckout(cwds.get(server.pid) ?? '') || server.command.split(/\s+/u).some(inCheckout));
+}
+
+const quote = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
+
+/**
+ * What a runner lead's bash call may not start, or the command to run in its place. While the Mac is slowed down it
+ * starts no `next dev`, Playwright or `ffmpeg`. A checkout runs one `next dev` at a time: a call may start one, and only
+ * while none runs there. A server that started a moment ago may not show in `ps` yet, so the call runs holding a
+ * `lockf` lock on `next-dev.lock` in the checkout's git folder, on fd 7, which the server inherits and holds while it runs, as
+ * `heavy-slot` holds its slot; a second call that finds the lock held exits 75 before any of it runs.
+ */
+export function launchGuard(command: string, cwd: string, home: string = homedir(), env: NodeJS.ProcessEnv = process.env): { reason: string } | { command: string } | undefined {
+  if (!env.JOB_RUNNER_HEAVY_SLOT) return undefined;
+  const found = launches(parseScript(command, 0).items, cwd, home);
+  if (!found.length) return undefined;
+  const why = slowedDown(env);
+  if (why) return { reason: slowdownHint(found[0].launch, why, backpressureFile(env)) };
+  const servers = found.filter((entry) => entry.launch === '`next dev`');
+  if (servers.length > 1) return { reason: nextDevTwiceHint };
+  if (!servers.length) return undefined;
+  const { checkout, lock } = checkoutOf(servers[0].dir);
+  const running = runningNextDev(checkout);
+  if (running) return { reason: nextDevHint(running, checkout) };
+  if (!lock || !existsSync('/usr/bin/lockf')) return undefined;
+  return { command: `{ exec 7>>${quote(lock)} && /usr/bin/lockf -s -t 0 7; } || { echo ${quote(`${notRunNote} ${nextDevStartingHint(checkout, lock)}`)} >&2; exit 75; }\n${command}` };
 }
 
 export function searchGuardReason(command: string, cwd: string, home: string = homedir(), env: NodeJS.ProcessEnv = process.env): string | undefined {
@@ -526,13 +568,6 @@ export function searchGuardReason(command: string, cwd: string, home: string = h
       if (name === 'osascript') return osascriptHint;
       if (noMerge && name === 'gh' && ghMerges(args)) return mergeHint;
       if (lead && name === 'gh' && ghWritesPr(args)) return prHint;
-      const launched = lead ? launch(words, current ?? cwd, 0) : undefined;
-      if (launched) {
-        const why = slowedDown(env);
-        if (why) return slowdownHint(launched, why, backpressureFile(env));
-        const server = launched === '`next dev`' ? runningNextDev(current ?? cwd) : undefined;
-        if (server) return nextDevHint(server, server.checkout);
-      }
       if (name === 'git') {
         const gitOptions = stashGitOptions(args, home);
         if (gitOptions && hasLinkedWorktrees(current ?? cwd, gitOptions)) return stashHint;
@@ -604,7 +639,6 @@ export function heavySlotCommand(command: string, timeout?: number, env: NodeJS.
   visit(parseScript(command, 0).items);
   if (!suite) return undefined;
   const wait = timeout && timeout > 0 ? Math.max(1, Math.floor(timeout / 2)) : 1800;
-  const quote = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
   return `HEAVY_SLOT_REFUSAL=${quote(heavySlotRefusal)} ${run} --wait ${wait} -- bash -c ${quote(command)}`;
 }
 
@@ -678,6 +712,9 @@ export function registerSearchGuard(pi: ExtensionAPI): void {
       const unannounced = writes.filter((write) => !announces(text, write));
       if (unannounced.length) return { block: true, reason: `${notRunNote} ${sharedWriteHint(unannounced)}` };
     }
+    const launched = launchGuard(event.input.command, ctx.cwd);
+    if (launched && 'reason' in launched) return { block: true, reason: `${notRunNote} ${launched.reason}` };
+    if (launched) event.input.command = launched.command;
     // Pi runs the call as patched here: a runner lead's test suite waits for the heavy slot (ALE-1177).
     const slotted = heavySlotCommand(event.input.command, event.input.timeout);
     if (slotted) event.input.command = slotted;
