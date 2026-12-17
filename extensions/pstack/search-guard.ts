@@ -12,6 +12,7 @@ export const backgroundListHint = '`&` after an `&&` or `||` list sends the whol
 export const publishHint = '`git push`, `gh pr merge` and `ticket.ts done` publish, and here one follows `;`, `&` or a line break, so it runs even when the step before it failed: a push lands on the old head, or a sub-issue goes Done with its PR unmerged. Join it to the steps before it with `&&`, as in `git commit -m MSG && git push`. Keep `;` for steps that may fail on purpose. This is a routine redirect, not a papercut.';
 export const pipeHint = 'A pipeline exits with its last command\'s status, so the pipe hides the exit of the steps that feed it, and here `git push`, `gh pr merge` or `ticket.ts done` follows `&&` after one: `gh pr merge 1 | tail -2 && ticket.ts done ALE-1` closes the sub-issue even when the merge failed. Drop the pipe, as in `gh pr merge 1 --squash && ticket.ts done ALE-1`, or end the call at the pipe and publish in a call of its own once the output shows the steps before it worked. This is a routine redirect, not a papercut.';
 export const mergeHint = 'JOB_RUNNER_NO_MERGE is set, so Alex merges this repo\'s PRs, never an agent. Once every check on the head passed and the latest review names it with `verdict: clean`, ask him to merge with `ticket.ts ask`: the PR link, the review verdict, and "comment here once merged", since a merge on GitHub does not wake you. Then leave the ticket In Review and end. A sub-lead ends its turn with the PR ready instead.';
+export const prHint = 'This is a runner lead\'s session, and `gh` runs as Alex here, so a PR it opens, or whose title or body it sets, links in Linear as Alex and assigns him the issue. Open the PR, and replace its title or body, with `<runner>/ticket.ts pr <title> <body file>`: it adds an `Ignore <key>` line per key so Linear\'s GitHub link skips the PR, then links it as the runner to each `Fixes` and `Part of` key. This is a routine redirect, not a papercut.';
 // `program` is the base name of the command's program, or of the script a shell runs, such as `migrate.sh` in `sh scripts/migrate.sh staging`.
 export type SharedWrite = { program: string; target: string };
 
@@ -378,8 +379,17 @@ function ghMerges(args: Word[]): boolean {
   return words[0] === 'api' && args.some((arg) => /\/pulls\/[^/\s]+\/merge\b|mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest/u.test(arg.text));
 }
 
+// `gh pr create`, or a `gh pr edit` that sets the title or body.
+function ghWritesPr(args: Word[]): boolean {
+  const words = args.filter((arg, index) => !arg.text.startsWith('-') && !['-R', '--repo'].includes(args[index - 1]?.text ?? '')).map((arg) => arg.text);
+  if (words[0] !== 'pr') return false;
+  return words[1] === 'create' || (words[1] === 'edit' && args.some((arg) => /^(-[tbF]|--title|--body|--body-file)(=|$)/u.test(arg.text)));
+}
+
 export function searchGuardReason(command: string, cwd: string, home: string = homedir(), env: NodeJS.ProcessEnv = process.env): string | undefined {
   const noMerge = env.JOB_RUNNER_NO_MERGE === '1';
+  // The runner sets JOB_RUNNER_HEAVY_SLOT for every lead, sub-lead and their subagents, and for nothing else.
+  const lead = !!env.JOB_RUNNER_HEAVY_SLOT;
   const visit = (items: Item[], start: string | undefined): string | undefined => {
     let current = start;
     let earlier = false;
@@ -425,6 +435,7 @@ export function searchGuardReason(command: string, cwd: string, home: string = h
       if ((name === 'find' || name === 'gfind') && findIsHomeWide(args, current, home)) return findHint;
       if (name === 'osascript') return osascriptHint;
       if (noMerge && name === 'gh' && ghMerges(args)) return mergeHint;
+      if (lead && name === 'gh' && ghWritesPr(args)) return prHint;
       if (name === 'git') {
         const gitOptions = stashGitOptions(args, home);
         if (gitOptions && hasLinkedWorktrees(current ?? cwd, gitOptions)) return stashHint;

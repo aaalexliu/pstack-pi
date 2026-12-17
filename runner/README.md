@@ -162,7 +162,16 @@ ticket.ts ask <file>        post the ask as a comment that opens with **Needs @<
 ticket.ts checkout <KEY>    make a sub-lead's checkout at <lead's checkout>-<KEY> on branch <lead's branch>-<key>:
                             a copy-on-write copy of the lead's, or a linked worktree while copies are off or
                             when the lead's checkout is itself a linked worktree
+ticket.ts pr <title> <file>  open a PR from the branch checked out here with the file as its body, or replace the
+                            title and body of its open PR, then link it to each tied ticket a `Fixes` (closes) or
+                            `Part of` (contributes) line names, as the runner. It adds an `Ignore <key>` line for
+                            each key the branch, title and body name, so Linear's GitHub link does not link the PR
+                            (see "Pull requests" below); a body with neither line opens nothing
 ```
+
+### Pull requests
+
+`gh` runs as you, so a PR a lead opens is yours on GitHub. When a PR's branch, title, or a magic word such as `Fixes` or `Part of` in its body names an unassigned issue, Linear's GitHub link links the PR and assigns the issue to the PR author, you; its docs name no setting that turns this off. Every lead PR named its sub-issue and ticket that way, so you were assigned each one, 236 times from Dec 14 to 16 ([ALE-1257](https://linear.app/aaalexliu/issue/ALE-1257)). `ticket.ts pr` stops it at the source: an `Ignore <key>` line in the body stops Linear linking that key, even with the key in the branch and on a `Fixes` line, and the link `ticket.ts pr` then makes through the API as the runner's app assigns no one. Probes [ALE-1260](https://linear.app/aaalexliu/issue/ALE-1260) and [ALE-1261](https://linear.app/aaalexliu/issue/ALE-1261) showed both on 2026-12-16. Linear still moves the issue as the PR changes, such as to In Review when a draft turns ready ([ALE-1259](https://linear.app/aaalexliu/issue/ALE-1259)). pstack's bash guard refuses `gh pr create`, and a `gh pr edit` that sets the title or body, in a lead's session (`JOB_RUNNER_HEAVY_SLOT` set), and names `ticket.ts pr` instead.
 
 A tied ticket is the ticket, one of its sub-issues, a ticket a Linear relation links to it either way (each `follow-up` is one), or a key its description names. `show`, `comment` and `edit` reach only those, so a lead can note a result on a follow-up it filed or a ticket its body names, fix a mistake in a follow-up's description, or update its own row in a ticket its body names, as the runner's app user and not as you, and still cannot write to the rest of the team. Why `edit` too: leads found wrong counts in follow-ups they had just filed and could only post a correction beside them, and a coordination ticket asked each lead to tick its row in that ticket's description ([ALE-1221](https://linear.app/aaalexliu/issue/ALE-1221)). To reach another running lead's ticket, link the two in Linear first.
 

@@ -21,6 +21,8 @@ type FakeIssue = {
   priority: number;
   /** Relations from other issues: `blocks` from an issue this one is blocked by. */
   inverse?: { type: string; from: string }[];
+  /** GitHub PRs linked by the runner app, with their link kind. */
+  prs?: { url: string; kind: string }[];
 };
 
 const RUNNER = 'runner test';
@@ -271,6 +273,19 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       const assignee = !('assigneeId' in v.input) ? {} : v.input.assigneeId ? { toAssignee: { name: ALEX } } : was ? { fromAssignee: { name: was } } : {};
       find(v.id).history.push({ createdAt: new Date().toISOString(), actor: { name: RUNNER }, ...(v.input.stateId ? { toState: { name: v.input.stateId.slice(6) } } : {}), ...assignee });
       return data({ issueUpdate: { success: true, issue: { description: find(v.id).description } } });
+    }
+    if (op === 'PRLinks') return data({ issue: { attachments: { nodes: (find(v.id).prs ?? []).filter((p) => p.url === v.url).map((p) => ({ id: `${v.id} ${p.url}`, metadata: { linkKind: p.kind } })) } } });
+    if (op === 'UnlinkPR') {
+      const [id, url] = v.id.split(' ');
+      find(id).prs = find(id).prs!.filter((p) => p.url !== url);
+      return data({ attachmentDelete: { success: true } });
+    }
+    if (op === 'LinkPR') {
+      // Like Linear, one issue links one URL once.
+      const i = find(v.issueId);
+      if (i.prs?.some((p) => p.url === v.url)) return Response.json({ errors: [{ message: 'Duplicate attachment for duplicate url' }] });
+      i.prs = [...(i.prs ?? []), { url: v.url, kind: v.kind }];
+      return data({ attachmentLinkGitHubPR: { success: true } });
     }
     if (op === 'Description') return data({ issue: { description: find(v.id).description } });
     if (op === 'TreeComments') {
@@ -623,6 +638,49 @@ test('ticket in-review moves the lead\'s own ticket to In Review and keeps its a
   assert.equal(await t.ticket(t.dirOf(1), 'in-review'), 'Moved ALE-1 to In Review.');
   assert.deepEqual([t.issue('ALE-1')!.state, t.issue('ALE-1')!.assignee], ['In Review', ALEX]);
   assert.equal(t.issue('ALE-2')!.state, 'In Progress', 'never another ticket');
+});
+
+test('ticket pr opens the PR with an Ignore line for each key the branch, title and body name, so Linear\'s GitHub link skips it, links it as the runner to each Fixes and Part of key, and assigns no one; a rerun edits it', async (c) => {
+  const t = setup([issue(1)]);
+  await t.run('--once');
+  t.addIssue(issue(50, { parent: 'id-1', delegate: null, labels: [] }));
+  // A sub-lead's checkout, on its branch `<lead's branch>-ale-50`.
+  await t.ticket(t.dirOf(1), 'checkout', 'ALE-50');
+  const subLead = `${t.dirOf(1)}-ALE-50`;
+  // Fake gh: logs each call with its standard input, and has an open PR once `open-pr` holds its URL.
+  const bin = path.join(t.root, 'bin');
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(path.join(t.root, 'gh.log'))}\ncat >> ${JSON.stringify(path.join(t.root, 'gh.log'))}\ncase "$1 $2" in\n'pr list') cat ${JSON.stringify(path.join(t.root, 'open-pr'))} 2>/dev/null || true ;;\n'pr create') echo 'Warning: 1 uncommitted change'; echo https://github.com/o/r/pull/7 ;;\nesac\n`, { mode: 0o755 });
+  const PATH = process.env.PATH;
+  process.env.PATH = `${bin}:${PATH}`;
+  c.after(() => { process.env.PATH = PATH; });
+  const pr = path.join(t.root, 'pr.md');
+  writeFileSync(pr, 'Adds the command.\n\nPart of ALE-1\n');
+  assert.equal(await t.ticket(subLead, 'pr', 'Runner: add the command', pr), 'Opened https://github.com/o/r/pull/7, linked to ALE-1 (contributes) by the runner, so no one is assigned.');
+  assert.equal(readFileSync(path.join(t.root, 'gh.log'), 'utf8'), 'pr list --head job/ale-1-job-number-1-ale-50 --state open --json url --jq .[0].url // ""\nAdds the command.\n\nPart of ALE-1\n\nIgnore ALE-1\nIgnore ALE-50\npr create --head job/ale-1-job-number-1-ale-50 --title Runner: add the command --body-file -\nAdds the command.\n\nPart of ALE-1\n\nIgnore ALE-1\nIgnore ALE-50\n', 'the body gh got ends with an Ignore line for each key the branch names, its sub-issue suffix too');
+  rmSync(path.join(t.root, 'gh.log'));
+  writeFileSync(path.join(t.root, 'open-pr'), 'https://github.com/o/r/pull/7\n');
+  writeFileSync(pr, 'Adds the command.\n\nFixes [ALE-50](https://linear.app/x/issue/ALE-50)\nPart of ALE-1\n');
+  assert.equal(await t.ticket(t.dirOf(1), 'pr', 'Runner: add the command', pr), 'Edited https://github.com/o/r/pull/7, linked to ALE-50 (closes) and ALE-1 (contributes) by the runner, so no one is assigned.');
+  assert.ok(readFileSync(path.join(t.root, 'gh.log'), 'utf8').includes('pr edit https://github.com/o/r/pull/7 --title Runner: add the command --body-file -\nAdds the command.\n\nFixes [ALE-50](https://linear.app/x/issue/ALE-50)\nPart of ALE-1\n\nIgnore ALE-1\nIgnore ALE-50\n'), 'a key in a link counts once');
+  assert.deepEqual([t.issue('ALE-50')!.prs, t.issue('ALE-1')!.prs], [[{ url: 'https://github.com/o/r/pull/7', kind: 'closes' }], [{ url: 'https://github.com/o/r/pull/7', kind: 'contributes' }]]);
+  assert.deepEqual([t.issue('ALE-50')!.assignee, t.issue('ALE-1')!.assignee], [null, null]);
+
+  rmSync(path.join(t.root, 'gh.log'));
+  writeFileSync(pr, `Adds the command, proved.\n\nFixes ALE-50\nPart of ALE-1\nFixes ALE-1\n\nIgnore ALE-1\nIgnore ALE-50\n`);
+  assert.equal(await t.ticket(t.dirOf(1), 'pr', 'Runner: add the command', pr), 'Edited https://github.com/o/r/pull/7, linked to ALE-50 (closes) and ALE-1 (closes) by the runner, so no one is assigned.');
+  assert.ok(readFileSync(path.join(t.root, 'gh.log'), 'utf8').includes('pr edit https://github.com/o/r/pull/7 --title Runner: add the command --body-file -\nAdds the command, proved.\n\nFixes ALE-50\nPart of ALE-1\nFixes ALE-1\n\nIgnore ALE-1\nIgnore ALE-50\n'), 'one Ignore line per key');
+  assert.deepEqual([t.issue('ALE-50')!.prs, t.issue('ALE-1')!.prs], [[{ url: 'https://github.com/o/r/pull/7', kind: 'closes' }], [{ url: 'https://github.com/o/r/pull/7', kind: 'closes' }]], 'one link per issue, and Fixes beats Part of');
+
+  rmSync(path.join(t.root, 'gh.log'));
+  writeFileSync(pr, 'Adds the command.\n\nSee ALE-50.\n');
+  await assert.rejects(t.ticket(t.dirOf(1), 'pr', 'Runner: add the command', pr), /the body names no issue on a `Fixes <key>` or `Part of <key>` line/);
+  writeFileSync(pr, 'Fixes ALE-50\nFixes ALE-2\n');
+  await assert.rejects(t.ticket(t.dirOf(1), 'pr', 'Runner: add the command', pr), /ALE-2 is not ALE-1, one of its sub-issues/);
+  t.issue('ALE-1')!.description = 'Make it work. Related: ENG-42.';
+  writeFileSync(pr, 'Fixes ALE-50\nPart of ENG-42\n');
+  await assert.rejects(t.ticket(t.dirOf(1), 'pr', 'Runner: add the command', pr), /ENG-42 is not in team ALE; a PR names only ALE issues/, 'another team\'s key, even one the ticket names');
+  assert.ok(!existsSync(path.join(t.root, 'gh.log')), 'nothing reached GitHub');
 });
 
 test('ticket sub-issue files one sub-issue in the ticket\'s team and project, neither delegated nor assigned, and a rerun with the same title files none', async () => {
