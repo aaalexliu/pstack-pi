@@ -233,7 +233,10 @@ export function linearClient(config: Config, fetchFn: typeof fetch) {
     const { issueUpdate } = await gql<{ issueUpdate: { success: boolean } }>('mutation Update($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }', { id, input: { assigneeId } });
     if (!issueUpdate.success) throw new Error(`Linear did not ${assigneeId ? 'assign' : 'unassign'} ${id}`);
   };
-  const comment = async (issueId: string, body: string, parentId?: string) => void await gql('mutation Comment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }', { input: { issueId, body, ...(parentId ? { parentId } : {}) } });
+  const comment = async (issueId: string, body: string, parentId?: string) => {
+    const { commentCreate } = await gql<{ commentCreate: { success: boolean } }>('mutation Comment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }', { input: { issueId, body, ...(parentId ? { parentId } : {}) } });
+    if (!commentCreate.success) throw new Error(`Linear did not post the comment on ${issueId}`);
+  };
   return {
     gql,
     /**
@@ -312,17 +315,12 @@ export function linearClient(config: Config, fetchFn: typeof fetch) {
     },
     /** Alex's Linear handle: `@<handle>` in a comment is a mention, which puts it in his Inbox. */
     handle,
-    /**
-     * Posts an ask opening with `**Needs @<Alex's handle>:**` in place of any lead-in, then assigns Alex: he is assigned
-     * only while an ask is open ([ALE-1257](https://linear.app/aaalexliu/issue/ALE-1257)). A failed lookup or post writes
-     * nothing, so no assignment reaches him without the ask.
-     */
+    /** Posts an ask opening with `**Needs @<Alex's handle>:**` in place of any lead-in, then assigns him (ALE-1257). A failed
+     * lookup or post writes nothing, so no assignment reaches him without the ask. */
     async ask(issueId: string, body: string) {
       const { id, displayName } = await user();
       await comment(issueId, `**Needs @${displayName}:** ${body.trim().replace(ASK_LEAD, '')}`);
-      try { await assign(issueId, id); } catch (error) {
-        throw new Error(`posted the ask, so do not ask again, but Linear did not assign ${config.askAssignee}: ${error instanceof Error ? error.message : String(error)}`);
-      }
+      await assign(issueId, id).catch((error) => { throw new Error(`posted the ask, so do not ask again, but Linear did not assign ${config.askAssignee}: ${message(error)}`); });
     },
     /** Puts the runner's 👀 on a comment. */
     async react(commentId: string) {

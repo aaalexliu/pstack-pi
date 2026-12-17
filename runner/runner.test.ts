@@ -296,6 +296,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       return data({ comments: { nodes: all.slice(from, from + 25), pageInfo: { hasNextPage: from + 25 < all.length, endCursor: String(from + 25) } } });
     }
     if (op === 'Comment') {
+      if (faults.includes('CommentRejected')) { faults.splice(faults.indexOf('CommentRejected'), 1); return data({ commentCreate: { success: false } }); }
       // Like Linear, a reply's parent is a comment on the same issue.
       if (v.input.parentId && !find(v.input.issueId).comments.some((c) => c.id === v.input.parentId)) return Response.json({ errors: [{ message: 'parentId must be a UUID' }] });
       find(v.input.issueId).comments.push({ id: `comment-${++nextId}`, body: v.input.body, createdAt: new Date().toISOString(), user: { name: RUNNER }, parentId: v.input.parentId });
@@ -495,13 +496,17 @@ test('ticket ask assigns Alex and posts one comment that mentions him; the runne
   assert.equal(job.comments.at(-1)!.parentId, t.asks()[0].id);
 });
 
-test('ticket ask whose post fails assigns no one, and one whose assign fails says the ask is posted', async () => {
+test('ticket ask whose post fails or is refused assigns no one, and one whose assign fails says the ask is posted', async () => {
   const job = issue(1);
   const t = setup([job]);
   await t.run('--once');
+  const before = t.ops.length;
   t.faults.push('Comment');
   await assert.rejects(t.ticket(t.dirOf(1), 'ask', '-'), /injected Comment failure/);
+  t.faults.push('CommentRejected');
+  await assert.rejects(t.ticket(t.dirOf(1), 'ask', '-'), /Linear did not post the comment on id-1/);
   assert.deepEqual([job.assignee, t.asks().length], [null, 0], 'no assignment without the ask');
+  assert.ok(!t.ops.slice(before).includes('Update'), 'no assignee write at all');
   t.faults.push('Update');
   await assert.rejects(t.ticket(t.dirOf(1), 'ask', '-'), /posted the ask, so do not ask again, but Linear did not assign Alex Example: .*injected Update failure/);
   assert.deepEqual([job.assignee, t.asks().length], [null, 1]);
