@@ -313,12 +313,16 @@ export function linearClient(config: Config, fetchFn: typeof fetch) {
     /** Alex's Linear handle: `@<handle>` in a comment is a mention, which puts it in his Inbox. */
     handle,
     /**
-     * Assigns Alex, then posts an ask opening with `**Needs @<Alex's handle>:**` in place of any lead-in. A failed lookup
-     * posts nothing. He is assigned only while an ask is open ([ALE-1257](https://linear.app/aaalexliu/issue/ALE-1257)).
+     * Posts an ask opening with `**Needs @<Alex's handle>:**` in place of any lead-in, then assigns Alex: he is assigned
+     * only while an ask is open ([ALE-1257](https://linear.app/aaalexliu/issue/ALE-1257)). A failed lookup or post writes
+     * nothing, so no assignment reaches him without the ask.
      */
     async ask(issueId: string, body: string) {
-      await assign(issueId, (await user()).id);
-      await comment(issueId, `**Needs @${await handle()}:** ${body.trim().replace(ASK_LEAD, '')}`);
+      const { id, displayName } = await user();
+      await comment(issueId, `**Needs @${displayName}:** ${body.trim().replace(ASK_LEAD, '')}`);
+      try { await assign(issueId, id); } catch (error) {
+        throw new Error(`posted the ask, so do not ask again, but Linear did not assign ${config.askAssignee}: ${error instanceof Error ? error.message : String(error)}`);
+      }
     },
     /** Puts the runner's 👀 on a comment. */
     async react(commentId: string) {

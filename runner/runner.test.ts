@@ -478,7 +478,7 @@ test('ticket ask assigns Alex and posts one comment that mentions him; the runne
   writeFileSync(ask, '**Needs Alex:** Plan A or B?\n\nI recommend A. Pick this if ...\n');
   const before = t.ops.length;
   assert.equal(await t.ticket(t.dirOf(1), 'ask', ask), `Posted the ask on ALE-1, mentioning ${ALEX}.`);
-  assert.deepEqual(t.ops.slice(before).filter((op) => op === 'Update' || op === 'Comment'), ['Update', 'Comment'], 'assigned before the ask is posted');
+  assert.deepEqual(t.ops.slice(before).filter((op) => op === 'Update' || op === 'Comment'), ['Comment', 'Update'], 'assigned once the ask is posted');
   assert.equal(job.assignee, ALEX);
   assert.deepEqual(t.asks().map((c) => [c.body, c.user?.name]), [[`**Needs @alex:** Plan A or B?\n\nI recommend A. Pick this if ...`, RUNNER]], 'his handle replaces the lead-in');
   await t.run('--once');
@@ -493,6 +493,18 @@ test('ticket ask assigns Alex and posts one comment that mentions him; the runne
   assert.match(await t.ticket(t.dirOf(1), 'show'), /\(comment h1\):\nA\./);
   assert.equal(await t.ticket(t.dirOf(1), 'comment', '-', 'h1'), `Commented on ALE-1 in the thread of ${t.asks()[0].id}.`, 'his reply is in the ask\'s thread');
   assert.equal(job.comments.at(-1)!.parentId, t.asks()[0].id);
+});
+
+test('ticket ask whose post fails assigns no one, and one whose assign fails says the ask is posted', async () => {
+  const job = issue(1);
+  const t = setup([job]);
+  await t.run('--once');
+  t.faults.push('Comment');
+  await assert.rejects(t.ticket(t.dirOf(1), 'ask', '-'), /injected Comment failure/);
+  assert.deepEqual([job.assignee, t.asks().length], [null, 0], 'no assignment without the ask');
+  t.faults.push('Update');
+  await assert.rejects(t.ticket(t.dirOf(1), 'ask', '-'), /posted the ask, so do not ask again, but Linear did not assign Alex Example: .*injected Update failure/);
+  assert.deepEqual([job.assignee, t.asks().length], [null, 1]);
 });
 
 test('ticket comment posts as the runner from the worktree or a folder in it, so it never wakes the lead', async () => {
