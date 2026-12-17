@@ -99,8 +99,43 @@ test('two heavy runs started together take turns: the second, with --wait, waits
   const [a, b] = await Promise.all([first.done, second.done]);
   assert.deepEqual([a.code, b.code], [0, 0]);
   assert.deepEqual(t.lines(), ['ALE-1 start', 'ALE-1 end', 'ALE-2 start', 'ALE-2 end']);
-  assert.match(b.stderr, /^heavy-slot: ALE-2 waits up to 10 s for the heavy slot, held by ALE-1 since \d+:\d\d [AP]M \w+ \(0 min\); /);
+  assert.match(b.stderr, /^heavy-slot: ALE-2 waits up to 10 s for the heavy slot, held by ALE-1 since \d+:\d\d [AP]M \w+ \(0 min\), and is next in line; /);
   assert.equal(a.stderr, '', 'a free slot starts at once, with no message');
+});
+
+test('waiters get the slot in the order they came, ahead of a run that comes as the holder ends, and each names its place in line (ALE-1318)', { skip }, async () => {
+  const t = setup();
+  const holder = t.step('ALE-1', 'exec sleep 120');
+  await until(() => t.lines().includes('ALE-1 start'));
+  const a = t.step('ALE-A', 'sleep 1', '--wait', '20');
+  await until(() => a.stderr() !== '');
+  const b = t.step('ALE-B', 'sleep 1', '--wait', '20');
+  await until(() => b.stderr() !== '');
+  await stop(holder);
+  const c = t.step('ALE-C', 'true', '--wait', '20');
+  const runs = await Promise.all([a.done, b.done, c.done]);
+  assert.deepEqual(runs.map((r) => r.code), [0, 0, 0]);
+  assert.deepEqual(t.lines(), ['ALE-1 start', 'ALE-A start', 'ALE-A end', 'ALE-B start', 'ALE-B end', 'ALE-C start', 'ALE-C end']);
+  assert.match(runs[0].stderr, /^heavy-slot: ALE-A waits up to 20 s for the heavy slot, held by ALE-1 since .*\(0 min\), and is next in line; /);
+  assert.match(runs[1].stderr, /^heavy-slot: ALE-B waits up to 20 s for the heavy slot, held by ALE-1 since .*\(0 min\), and is number 2 in line, after ALE-A; /);
+  assert.match(runs[2].stderr, /^heavy-slot: ALE-C waits up to 20 s .* and is number [23] in line, after (ALE-A, )?ALE-B; /);
+});
+
+test('a run that finds others waiting for the slot exits 75 at once, naming them, and a waiter killed in line does not hold up the next (ALE-1318)', { skip }, async () => {
+  const t = setup();
+  const holder = t.step('ALE-1', 'exec sleep 120');
+  await until(() => t.lines().includes('ALE-1 start'));
+  const a = t.step('ALE-A', 'true', '--wait', '20');
+  await until(() => a.stderr() !== '');
+  const b = t.step('ALE-B', 'true', '--wait', '20');
+  await until(() => b.stderr() !== '');
+  const late = await t.step('ALE-2', 'true').done;
+  assert.equal(late.code, 75);
+  assert.match(late.stderr, /^heavy-slot: ALE-2 did not start: the heavy slot is busy, held by ALE-1 since .*\(0 min\), and ALE-2 is number 3 in line, after ALE-A, ALE-B\. /);
+  await stop(a);
+  await stop(holder);
+  assert.equal((await b.done).code, 0);
+  assert.deepEqual(t.lines(), ['ALE-1 start', 'ALE-B start', 'ALE-B end']);
 });
 
 test('a CPU burner the holder left running keeps the slot until it ends', { skip }, async () => {
