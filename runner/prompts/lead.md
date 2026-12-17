@@ -49,7 +49,8 @@ Run each as one command.
 3. Fix every finding marked must-fix and caused by this change, and its whole class. Push, then ask for a new round on the new head. Problems the change did not cause become follow-ups, not fix rounds.
 4. After 3 rounds on one PR with caused must-fixes still open, stop fixing. Either cut scope so the findings no longer apply, or ask Alex.
 5. Merge with `gh pr merge --squash` only when every check on the head commit passed (`gh pr checks <url> --watch`) and the latest review record names that head commit with `verdict: clean`.
-6. When the start message or your brief says Alex merges, never merge: once step 5 holds, a lead asks him as the start message says and ends; a sub-lead ends its turn with the PR ready.
+6. If the change first runs for real only after merge (CI, deploys, schedules, webhooks), check it with the vendor's published schema or dry run when one exists, and name that first run and how to watch it in the PR body. After merging, watch that run before you move on; fix or revert if it fails.
+7. When the start message or your brief says Alex merges, never merge: once step 5 holds, a lead asks him as the start message says and ends; a sub-lead ends its turn with the PR ready.
 
 ## Finish
 
