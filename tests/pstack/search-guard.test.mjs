@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { backgroundListHint, findHint, grepHint, heavySlotCommand, mergeHint, notRunNote, prHint, osascriptHint, pipeHint, publishHint, registerSearchGuard, searchGuardReason, sharedWrites, sharedWriteHint } from '../../extensions/pstack/search-guard.ts';
+import { backgroundListHint, findHint, grepHint, heavySlotCommand, mergeHint, nextDevHint, notRunNote, prHint, osascriptHint, pipeHint, publishHint, registerSearchGuard, searchGuardReason, sharedWrites, sharedWriteHint, slowdownHint } from '../../extensions/pstack/search-guard.ts';
 
 const home = '/Users/someone';
 const repo = '/Users/someone/dev/app';
@@ -437,7 +437,7 @@ test('the wrapped call runs the same shell steps inside the heavy slot', { skip:
     const wrapped = heavySlotCommand(command, 60, { JOB_RUNNER_HEAVY_SLOT: run });
     assert.ok(wrapped);
     /** @type {NodeJS.ProcessEnv} */
-    const env = { ...process.env, HEAVY_SLOT_LOCK: join(dir, 'lock') };
+    const env = { ...process.env, HEAVY_SLOT_LOCK: join(dir, 'lock'), JOB_RUNNER_BACKPRESSURE: join(dir, 'backpressure') };
     delete env.HEAVY_SLOT;
     assert.equal(execFileSync('bash', ['-c', wrapped], { env, encoding: 'utf8' }), execFileSync('bash', ['-c', command], { env: { ...env, HEAVY_SLOT: 'ALE-7' }, encoding: 'utf8' }));
     assert.match(readFileSync(join(dir, 'lock'), 'utf8'), /^ALE-7 since /);
@@ -454,7 +454,7 @@ test('a wrapped call the busy slot refuses says first that nothing in it ran, an
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'heavy-slot-guard-')));
   const slot = join(import.meta.dirname, '../../runner/heavy-slot');
   /** @type {NodeJS.ProcessEnv} */
-  const env = { ...process.env, HEAVY_SLOT_LOCK: join(dir, 'lock') };
+  const env = { ...process.env, HEAVY_SLOT_LOCK: join(dir, 'lock'), JOB_RUNNER_BACKPRESSURE: join(dir, 'backpressure') };
   delete env.HEAVY_SLOT;
   const holder = spawn(slot, ['run', 'ALE-1', '--', 'sleep', '30'], { env, detached: true, stdio: 'ignore' });
   try {
@@ -489,6 +489,133 @@ test('the tool_call hook patches a runner lead\'s test suite into the heavy slot
   } finally {
     delete process.env.JOB_RUNNER_HEAVY_SLOT;
     if (saved !== undefined) process.env.HEAVY_SLOT = saved;
+  }
+});
+
+/** A temp folder, its real path, with a package.json whose scripts start `next dev` and Playwright. */
+const app = () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'slowdown-guard-')));
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { dev: 'next dev --turbopack', 'test:e2e': 'playwright test', e2e: 'npm run test:e2e', build: 'next build', lint: 'eslint .' } }));
+  return dir;
+};
+
+test('while the backpressure file exists, a runner lead starts no next dev, Playwright or ffmpeg, and the refusal quotes its first line (ALE-1377)', () => {
+  const dir = app();
+  const file = join(dir, 'backpressure');
+  const env = { ...lead, JOB_RUNNER_BACKPRESSURE: file };
+  /** @type {[string, import('../../extensions/pstack/search-guard.ts').Launch][]} */
+  const starts = [
+    ['next dev', '`next dev`'],
+    ['npx next dev -p 3001', '`next dev`'],
+    ['npm run dev', '`next dev`'],
+    ['pnpm dev', '`next dev`'],
+    ['pnpm next dev', '`next dev`'],
+    ['yarn dev', '`next dev`'],
+    ['nohup npm run dev > /tmp/dev.log 2>&1 & echo $!', '`next dev`'],
+    ['bash -lc "npm run dev"', '`next dev`'],
+    ['npx playwright test', 'Playwright'],
+    ['npx playwright install chromium', 'Playwright'],
+    ['playwright test e2e/a.spec.ts', 'Playwright'],
+    ['npm run e2e', 'Playwright'],
+    ['pnpm exec playwright test', 'Playwright'],
+    ['ffmpeg -i in.mov out.mp4', '`ffmpeg`'],
+    ['/opt/homebrew/bin/ffmpeg -y -i a.mov b.mp4', '`ffmpeg`'],
+    ['git status && ffmpeg -i a.mov b.mp4', '`ffmpeg`'],
+  ];
+  const calm = ['npm run build', 'npm run lint', 'npm install', 'pnpm install', 'echo next dev', 'rg -n ffmpeg', 'playwright --version', 'git commit -m "next dev works"'];
+  try {
+    writeFileSync(file, 'swap-ins 900,000 pages a minute\ntop: ALE-9 next-server 2.1 GB\n');
+    for (const [command, launch] of starts) {
+      assert.equal(searchGuardReason(command, dir, home, env), slowdownHint(launch, 'swap-ins 900,000 pages a minute', file), command);
+      assert.equal(searchGuardReason(command, dir, home, { JOB_RUNNER_BACKPRESSURE: file }), undefined, `fine outside a lead: ${command}`);
+    }
+    assert.match(slowdownHint('`next dev`', 'why', file), /the Mac is slowed down: why\. .*Retry once that file is gone/u);
+    for (const command of calm) assert.equal(searchGuardReason(command, dir, home, env), undefined, command);
+    writeFileSync(file, '');
+    assert.equal(searchGuardReason('ffmpeg -i a.mov b.mp4', dir, home, env), slowdownHint('`ffmpeg`', `${file} exists`, file), 'an empty file still means slowed down');
+    rmSync(file);
+    for (const [command] of starts) assert.equal(searchGuardReason(command, dir, home, env), undefined, `no slowdown: ${command}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a runner lead starts no second next dev in its checkout, found by the server\'s folder or command line (ALE-1377)', async () => {
+  const checkout = app();
+  const other = app();
+  execFileSync('git', ['init', '-q'], { cwd: checkout });
+  execFileSync('mkdir', ['-p', join(checkout, 'apps/web')]);
+  writeFileSync(join(checkout, 'apps/web/package.json'), JSON.stringify({ scripts: { dev: 'next dev' } }));
+  const env = { ...lead, JOB_RUNNER_BACKPRESSURE: join(other, 'backpressure') };
+  /** @param {string} name @param {string} cwd */
+  const serve = (name, cwd) => spawn('bash', ['-c', `exec -a "${name}" sleep 60`], { cwd, detached: true, stdio: 'ignore' });
+  /** @param {string} command @param {string} [cwd] */
+  const refusal = (command, cwd = checkout) => searchGuardReason(command, cwd, home, env);
+  /** @param {number | undefined} pid */
+  const started = async (pid) => {
+    while (!spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).stdout.includes('next')) await new Promise((resolve) => setTimeout(resolve, 20));
+  };
+  const servers = [serve('next-server (v15.5.4)', join(checkout, 'apps/web'))];
+  try {
+    await started(servers[0].pid);
+    const first = nextDevHint({ pid: servers[0].pid ?? 0, command: 'next-server (v15.5.4) 60' }, checkout);
+    assert.equal(refusal('npm run dev', join(checkout, 'apps/web')), first);
+    assert.equal(refusal('npx next dev'), first, 'from the checkout\'s root');
+    assert.equal(refusal('npm run dev', other), undefined, 'another checkout');
+    assert.equal(searchGuardReason('npm run dev', checkout, home, {}), undefined, 'outside a lead');
+    assert.equal(refusal('npm run build'), undefined);
+    process.kill(servers[0].pid ?? 0, 'SIGKILL');
+    servers.push(serve(`node ${checkout}/node_modules/.bin/next dev`, tmpdir()));
+    await started(servers[1].pid);
+    assert.equal(refusal('next dev'), nextDevHint({ pid: servers[1].pid ?? 0, command: `node ${checkout}/node_modules/.bin/next dev 60` }, checkout), 'found by its command line');
+    process.kill(servers[1].pid ?? 0, 'SIGKILL');
+    await new Promise((resolve) => servers[1].once('exit', resolve));
+    assert.equal(refusal('next dev'), undefined, 'once the server is gone');
+  } finally {
+    for (const server of servers) try { process.kill(server.pid ?? 0, 'SIGKILL'); } catch { /* it ended */ }
+    rmSync(checkout, { recursive: true, force: true });
+    rmSync(other, { recursive: true, force: true });
+  }
+});
+
+test('while the backpressure file exists, the tool_call hook refuses a runner lead\'s sub-lead and its ffmpeg, and heavy-slot its wrapped suite (ALE-1377)', { skip: !existsSync('/usr/bin/lockf') && 'heavy-slot needs the macOS lockf' }, async () => {
+  /** @type {Map<string, (event: any, ctx: any) => any>} */
+  const handlers = new Map();
+  registerSearchGuard(/** @type {any} */ ({ on(/** @type {string} */ name, /** @type {any} */ fn) { handlers.set(name, fn); } }));
+  const onToolCall = handlers.get('tool_call');
+  assert.ok(onToolCall);
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'slowdown-guard-')));
+  const file = join(dir, 'backpressure');
+  /** @param {string} toolName @param {Record<string, unknown>} input */
+  const call = (toolName, input) => onToolCall({ type: 'tool_call', toolCallId: 'call', toolName, input }, { cwd: dir });
+  const subLead = { agent: 'sub-lead', name: 'ALE-8', task: 'Drive ALE-8', cwd: dir };
+  const saved = { slot: process.env.JOB_RUNNER_HEAVY_SLOT, file: process.env.JOB_RUNNER_BACKPRESSURE };
+  process.env.JOB_RUNNER_BACKPRESSURE = file;
+  try {
+    writeFileSync(file, 'swap in use 9,000 MB\n');
+    delete process.env.JOB_RUNNER_HEAVY_SLOT;
+    assert.equal(await call('subagent', subLead), undefined, 'outside a lead');
+    process.env.JOB_RUNNER_HEAVY_SLOT = heavySlot;
+    assert.deepEqual(await call('subagent', subLead), { block: true, reason: `Blocked: the sub-lead did not start. ${slowdownHint('a sub-lead', 'swap in use 9,000 MB', file)}` });
+    assert.equal(await call('subagent', { ...subLead, agent: 'general-purpose' }), undefined, 'any other agent');
+    assert.deepEqual(await call('bash', { command: 'ffmpeg -i a.mov b.mp4' }), { block: true, reason: `${notRunNote} ${slowdownHint('`ffmpeg`', 'swap in use 9,000 MB', file)}` });
+    // The guard wraps a suite in the heavy slot, and heavy-slot refuses it with the reason, before any step of the call runs.
+    const wrapped = heavySlotCommand(`touch ${dir}/edited && npm test`, 60, { JOB_RUNNER_HEAVY_SLOT: `'${join(import.meta.dirname, '../../runner/heavy-slot')}' run ALE-7` });
+    /** @type {NodeJS.ProcessEnv} */
+    const env = { ...process.env, HEAVY_SLOT_LOCK: join(dir, 'lock') };
+    delete env.HEAVY_SLOT;
+    const refused = spawnSync('bash', ['-c', wrapped ?? 'false'], { env, encoding: 'utf8' });
+    assert.equal(refused.status, 75);
+    assert.match(refused.stderr, /^Blocked: nothing in this call ran\b[^\n]*\nheavy-slot: ALE-7 did not start: the Mac is slowed down: swap in use 9,000 MB\. [^\n]*\n$/u);
+    assert.equal(existsSync(join(dir, 'edited')), false, 'a step before the suite ran');
+    rmSync(file);
+    assert.equal(await call('subagent', subLead), undefined, 'no slowdown');
+  } finally {
+    if (saved.slot === undefined) delete process.env.JOB_RUNNER_HEAVY_SLOT;
+    else process.env.JOB_RUNNER_HEAVY_SLOT = saved.slot;
+    if (saved.file === undefined) delete process.env.JOB_RUNNER_BACKPRESSURE;
+    else process.env.JOB_RUNNER_BACKPRESSURE = saved.file;
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

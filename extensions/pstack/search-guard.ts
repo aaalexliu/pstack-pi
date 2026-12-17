@@ -1,7 +1,8 @@
 import { isToolCallEventType, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { spawnSync } from 'node:child_process';
-import { homedir } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { homedir, userInfo } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 
 export const notRunNote = 'Blocked: nothing in this call ran, not even the steps before the one named here. Fix the command, then run all of it again.';
 export const grepHint = '`grep -r` without `--exclude-dir` walks node_modules and other dependency folders. Use `rg PATTERN [PATH]`, which skips .gitignore matches (add `-uu` to search them), or `git grep` from the repo root. To keep grep, add `--exclude-dir=node_modules`. This is a routine redirect, not a papercut.';
@@ -12,8 +13,12 @@ export const backgroundListHint = '`&` after an `&&` or `||` list sends the whol
 export const publishHint = '`git push`, `gh pr merge` and `ticket.ts done` publish, and here one follows `;`, `&` or a line break, so it runs even when the step before it failed: a push lands on the old head, or a sub-issue goes Done with its PR unmerged. Join it to the steps before it with `&&`, as in `git commit -m MSG && git push`. Keep `;` for steps that may fail on purpose. This is a routine redirect, not a papercut.';
 export const pipeHint = 'A pipeline exits with its last command\'s status, so the pipe hides the exit of the steps that feed it, and here `git push`, `gh pr merge` or `ticket.ts done` follows `&&` after one: `gh pr merge 1 | tail -2 && ticket.ts done ALE-1` closes the sub-issue even when the merge failed. Drop the pipe, as in `gh pr merge 1 --squash && ticket.ts done ALE-1`, or end the call at the pipe and publish in a call of its own once the output shows the steps before it worked. This is a routine redirect, not a papercut.';
 export const mergeHint = 'JOB_RUNNER_NO_MERGE is set, so Alex merges this repo\'s PRs, never an agent. Once every check on the head passed and the latest review names it with `verdict: clean`, ask him to merge with `ticket.ts ask`: the PR link, the review verdict, and "comment here once merged", since a merge on GitHub does not wake you. Then leave the ticket In Review and end. A sub-lead ends its turn with the PR ready instead.';
-export const heavySlotRefusal = 'Blocked: nothing in this call ran, not even the steps before its test suite. pstack\'s bash guard ran the whole call inside the heavy slot, since it runs a full test suite, and the slot stayed busy for half the call\'s timeout. Run the other steps in a call of their own, then run the suite alone with a longer timeout, or check the head\'s CI run instead. A run that names its test files, such as `npx vitest run src/a.test.ts`, skips the slot. This is a routine redirect, not a papercut.';
+export const heavySlotRefusal = 'Blocked: nothing in this call ran, not even the steps before its test suite. pstack\'s bash guard ran the whole call inside the heavy slot, since it runs a full test suite, and heavy-slot did not start it, for the reason on the next line. Run the other steps in a call of their own, then run the suite alone, with a longer timeout if the slot was busy, or check the head\'s CI run instead. A run that names its test files, such as `npx vitest run src/a.test.ts`, skips the slot. This is a routine redirect, not a papercut.';
 export const prHint = 'This is a runner lead\'s session, and `gh` runs as Alex here, so a PR it opens, or whose title or body it sets, links in Linear as Alex and assigns him the issue. Open the PR, and replace its title or body, with `<runner>/ticket.ts pr <title> <body file>`: it adds an `Ignore <key>` line per key so Linear\'s GitHub link skips the PR, then links it as the runner to each `Fixes` and `Part of` key. This is a routine redirect, not a papercut.';
+/** What a runner lead may not start while the Mac is slowed down, since each takes memory the Mac has run out of (ALE-1371). */
+export type Launch = '`next dev`' | 'Playwright' | '`ffmpeg`' | 'a sub-lead';
+export const slowdownHint = (launch: Launch, why: string, file: string): string => `This call starts ${launch}, and the Mac is slowed down: ${why}. While \`${file}\` exists, a runner lead starts no \`next dev\`, Playwright, \`ffmpeg\` or sub-lead, since each takes memory the Mac does not have. Retry once that file is gone; steps that need none of them can run now. This is a routine redirect, not a papercut.`;
+export const nextDevHint = (server: { pid: number; command: string }, checkout: string): string => `A \`next dev\` server already runs in this checkout, \`${checkout}\`: pid ${server.pid}, \`${server.command}\`. A runner lead's checkout runs one at a time (ALE-1371). Use that one, as \`lsof -a -p ${server.pid} -iTCP -sTCP:LISTEN\` shows its port, or stop it with \`kill ${server.pid}\` and start yours again. This is a routine redirect, not a papercut.`;
 // `program` is the base name of the command's program, or of the script a shell runs, such as `migrate.sh` in `sh scripts/migrate.sh staging`.
 export type SharedWrite = { program: string; target: string };
 
@@ -387,6 +392,90 @@ function ghWritesPr(args: Word[]): boolean {
   return words[1] === 'create' || (words[1] === 'edit' && args.some((arg) => /^(-[tbF]|--title|--body|--body-file)(=|$)/u.test(arg.text)));
 }
 
+export const backpressureFile = (env: NodeJS.ProcessEnv = process.env): string => env.JOB_RUNNER_BACKPRESSURE ?? '/tmp/runner-backpressure';
+
+/**
+ * Why the Mac is slowed down, or undefined while it is not. `runner/slowdown.ts` keeps the backpressure file only while
+ * the Mac is slowed down, with the reason on its first line; an empty file still means slowed down, as in the runner.
+ */
+export function slowedDown(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const file = backpressureFile(env);
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n')[0].trim() || `${file} exists` : undefined;
+}
+
+// The first word that is not an option, and the words from it on.
+const program = (args: Word[]): Word[] => args.slice(Math.max(0, args.findIndex((arg) => !arg.text.startsWith('-'))));
+
+/**
+ * Whether a command starts `next dev`, Playwright or `ffmpeg`: run as itself, through a package runner such as `npx`, or
+ * as a package script in `dir`'s package.json that runs one, such as `npm run dev` for `next dev`. `depth` stops a
+ * script that runs itself.
+ */
+function launches(items: Item[], dir: string, depth = 0): Launch | undefined {
+  for (const item of items) {
+    const found = item.kind === 'child' ? launches(item.items, dir, depth) : launch(stripPrefixes(item.words), dir, depth);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+function launch(words: Word[], dir: string, depth: number): Launch | undefined {
+  const [head, ...args] = words;
+  if (!head || depth > 3) return undefined;
+  const name = base(head.text);
+  const plain = args.filter((arg, index) => !arg.text.startsWith('-') && !packageValueFlags.has(args[index - 1]?.text ?? '')).map((arg) => arg.text);
+  if (name === 'ffmpeg') return '`ffmpeg`';
+  if (name === 'next' && plain[0] === 'dev') return '`next dev`';
+  if (name === 'playwright' && plain[0] === 'test') return 'Playwright';
+  const runs = (rest: Word[]): Launch | undefined => (base(rest[0]?.text ?? '') === 'playwright' ? 'Playwright' : launch(rest, dir, depth));
+  if (packageRunners.has(name)) return runs(program(args));
+  if (shells.has(name)) {
+    const flag = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/u.test(arg.text));
+    return flag === -1 ? undefined : launches(parseScript(args[flag + 1]?.text ?? '', 0).items, dir, depth);
+  }
+  if (!packageManagers.has(name) || !plain[0]) return undefined;
+  if (['exec', 'x', 'dlx'].includes(plain[0])) return runs(program(args.slice(args.findIndex((arg) => arg.text === plain[0]) + 1)));
+  const named = ['run', 'run-script'].includes(plain[0]) ? plain[1] : plain[0] === 't' ? 'test' : plain[0];
+  let scripts: Record<string, unknown> = {};
+  try {
+    scripts = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).scripts ?? {};
+  } catch { /* no package.json here, so no script */ }
+  const script = named === undefined ? undefined : scripts[named];
+  if (typeof script === 'string') return launches(parseScript(script, 0).items, dir, depth + 1);
+  // pnpm, yarn and bun run a package's own program when no script has its name, as in `pnpm next dev`.
+  return name !== 'npm' && named === plain[0] ? runs(program(args)) : undefined;
+}
+
+// A running `next dev`: the `next-server (vX)` process it starts, or its own `next dev` command line.
+const nextDevProcess = /(?:^|\/)next-server\b|(?:^|[\s/])next\s+dev\b/u;
+
+/**
+ * A `next dev` server that runs in the checkout holding `dir`: its working folder or command line is in that checkout,
+ * found as `runner/reap.ts` finds a closed ticket's leftovers. The checkout is `dir`'s git worktree, or `dir` outside git.
+ */
+export function runningNextDev(dir: string): { pid: number; command: string; checkout: string } | undefined {
+  const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', timeout: 5000 });
+  const checkout = top.status === 0 ? top.stdout.trim() : dir;
+  const roots = [...new Set([checkout, existsSync(checkout) ? realpathSync(checkout) : checkout])];
+  const ps = spawnSync('ps', ['-x', '-U', String(userInfo().uid), '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: 5000 }).stdout ?? '';
+  const servers = ps.split('\n').flatMap((line) => {
+    const match = /^\s*(\d+)\s+(.*)$/u.exec(line);
+    return match && nextDevProcess.test(match[2]) ? [{ pid: Number(match[1]), command: match[2] }] : [];
+  });
+  if (!servers.length) return undefined;
+  // lsof exits 1 when it cannot read some process, and still prints the rest.
+  const lsof = spawnSync('lsof', ['-a', '-d', 'cwd', '-p', servers.map((server) => server.pid).join(','), '-Fpn'], { encoding: 'utf8', timeout: 5000 }).stdout ?? '';
+  const cwds = new Map<number, string>();
+  let pid = 0;
+  for (const line of lsof.split('\n')) {
+    if (line.startsWith('p')) pid = Number(line.slice(1));
+    else if (line.startsWith('n')) cwds.set(pid, line.slice(1));
+  }
+  const inCheckout = (path: string) => roots.some((root) => path === root || path.startsWith(`${root}/`));
+  const server = servers.find((s) => inCheckout(cwds.get(s.pid) ?? '') || s.command.split(/\s+/u).some(inCheckout));
+  return server && { ...server, checkout };
+}
+
 export function searchGuardReason(command: string, cwd: string, home: string = homedir(), env: NodeJS.ProcessEnv = process.env): string | undefined {
   const noMerge = env.JOB_RUNNER_NO_MERGE === '1';
   // The runner sets JOB_RUNNER_HEAVY_SLOT for every lead, sub-lead and their subagents, and for nothing else.
@@ -437,6 +526,13 @@ export function searchGuardReason(command: string, cwd: string, home: string = h
       if (name === 'osascript') return osascriptHint;
       if (noMerge && name === 'gh' && ghMerges(args)) return mergeHint;
       if (lead && name === 'gh' && ghWritesPr(args)) return prHint;
+      const launched = lead ? launch(words, current ?? cwd, 0) : undefined;
+      if (launched) {
+        const why = slowedDown(env);
+        if (why) return slowdownHint(launched, why, backpressureFile(env));
+        const server = launched === '`next dev`' ? runningNextDev(current ?? cwd) : undefined;
+        if (server) return nextDevHint(server, server.checkout);
+      }
       if (name === 'git') {
         const gitOptions = stashGitOptions(args, home);
         if (gitOptions && hasLinkedWorktrees(current ?? cwd, gitOptions)) return stashHint;
@@ -568,6 +664,11 @@ function announces(text: string, { program, target }: SharedWrite): boolean {
 
 export function registerSearchGuard(pi: ExtensionAPI): void {
   pi.on('tool_call', (event, ctx) => {
+    // The interactive-subagents extension's `subagent` tool starts a sub-lead in its own Pi, which runs its own suites and servers.
+    if (event.toolName === 'subagent' && (event.input as { agent?: unknown }).agent === 'sub-lead' && process.env.JOB_RUNNER_HEAVY_SLOT) {
+      const why = slowedDown();
+      if (why) return { block: true, reason: `Blocked: the sub-lead did not start. ${slowdownHint('a sub-lead', why, backpressureFile())}` };
+    }
     if (!isToolCallEventType('bash', event)) return;
     const reason = searchGuardReason(event.input.command, ctx.cwd);
     if (reason) return { block: true, reason: `${notRunNote} ${reason}` };

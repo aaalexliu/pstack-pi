@@ -2027,7 +2027,7 @@ test('a lead, and its tmux session, get the command that runs a step in the heav
   // heavy-slot needs the macOS lockf, so on Linux CI the test stops at the mirror.
   if (!existsSync('/usr/bin/lockf')) return;
   const lock = path.join(mkdtempSync(path.join(os.tmpdir(), 'heavy-slot-')), 'lock');
-  const out = execFileSync('sh', ['-c', `${slot} -- sh -c 'echo "$HEAVY_SLOT"'`], { env: { ...process.env, HEAVY_SLOT: '', HEAVY_SLOT_LOCK: lock }, encoding: 'utf8' });
+  const out = execFileSync('sh', ['-c', `${slot} -- sh -c 'echo "$HEAVY_SLOT"'`], { env: { ...process.env, HEAVY_SLOT: '', HEAVY_SLOT_LOCK: lock, JOB_RUNNER_BACKPRESSURE: `${lock}.backpressure` }, encoding: 'utf8' });
   assert.equal(out, 'ALE-1\n', 'the step ran inside the slot, under the ticket key');
   assert.match(readFileSync(lock, 'utf8'), /^ALE-1 since /);
 });
