@@ -108,7 +108,9 @@ const KEEP_ENV = ['PI_AUTH_PROFILE', 'PI_CODING_AGENT_DIR', 'JOB_RUNNER_CONFIG']
 /** Each repo label with its repo's folder, `Bao (bao-browser)`: leads see folders, and labels often differ from them. */
 export const repoLabels = (config: Config) => Object.entries(config.repos).map(([label, repo]) => `${label} (${path.basename(repo.path)})`).join(', ');
 export const configFile = () => process.env.JOB_RUNNER_CONFIG ?? path.join(os.homedir(), '.config', 'job-runner', 'config.json');
-const bin = (name: 'pi' | 'tmux' | 'vm_stat') => process.env[`JOB_RUNNER_${name.toUpperCase()}`] ?? name;
+const bin = (name: 'pi' | 'tmux' | 'sysctl') => process.env[`JOB_RUNNER_${name.toUpperCase()}`] ?? name;
+/** Why the Mac is slowed down, the first line of the file `runner/slowdown.ts` keeps while it is, or null. */
+const slowedDown = (f = process.env.JOB_RUNNER_BACKPRESSURE ?? '/tmp/runner-backpressure') => (existsSync(f) ? readFileSync(f, 'utf8').split('\n')[0].trim() || `${f} exists` : null);
 /**
  * Quotes one shell word. Plain words stay bare and simple ones get double quotes, so the status commands stay
  * readable. A word that starts with `=` is always quoted: zsh expands `=word` to a command path.
@@ -356,13 +358,14 @@ export function renderStatus(w: Pick<Work, 'key' | 'dir' | 'branch'>, sessionId:
   ].join('\n');
 }
 
-/** Why a lead cannot start now, or null. `low` marks the first start of a Low ticket, which waits for a quiet runner. `swapIns` is the pages macOS swapped back in over the last minute. */
-export function startBlock(o: { running: number; maxLeads: number; low?: boolean; swapIns: number; maxSwapIns: number }): string | null {
+/** Why a lead cannot start now, or null. `low` marks a Low ticket's first start; `slowed` is the backpressure file's first line, `swapMB` swap in use now, `started` this pass's starts. */
+export function startBlock(o: { running: number; maxLeads: number; low?: boolean; slowed?: string | null; swapMB: number; started: number }): string | null {
   if (o.running >= o.maxLeads) return `all ${o.maxLeads} lead slots are busy`;
   if (o.low && o.running * 2 >= o.maxLeads) return `its priority is Low, so it waits until fewer than half of the ${o.maxLeads} lead slots are busy`;
-  const [now, max] = [o.swapIns, o.maxSwapIns].map((n) => n.toLocaleString('en-US'));
-  if (o.swapIns > o.maxSwapIns) return `the Mac swaps ${now} pages a minute back in, over the ${max} limit`;
-  return null;
+  if (o.slowed) return `the Mac is slowed down: ${o.slowed}`;
+  const used = `the Mac uses ${Math.round(o.swapMB).toLocaleString('en-US')} MB of swap`;
+  if (o.swapMB > 8192) return `${used}, over the 8,192 MB limit`;
+  return o.started && o.swapMB > 4096 ? `${used}, over 4,096 MB, so the runner starts one lead a pass and started one already` : null;
 }
 
 export const needsScreen = (description: string) => /^Needs:\s*screen\s*$/im.test(description);
@@ -868,13 +871,12 @@ export function workFor(config: Config, issue: Issue): Work {
   };
 }
 
-/** Pages macOS swapped in a minute, from `vm_stat` over 10 s (`400K` is 400,000), or 0 where that tool does not exist. */
-async function swapInsPerMinute(): Promise<number> {
-  if (process.platform !== 'darwin' && !process.env.JOB_RUNNER_VM_STAT) return 0;
-  const { out } = await run(bin('vm_stat'), ['-c', '2', '10'], process.cwd());
-  const lines = out.trim().split('\n'), cell = /^(\d+)([KMG]?)$/.exec(lines[3]?.trim().split(/\s+/)[lines[1]?.trim().split(/\s+/).indexOf('swapins') ?? -1] ?? '');
-  if (!cell) throw new Error(`vm_stat -c 2 10 printed no swap-ins:\n${tail(out, 5)}`);
-  return Number(cell[1]) * 1000 ** ' KMG'.indexOf(cell[2] || ' ') * 6;
+/** The MB of swap macOS uses now, from `sysctl -n vm.swapusage`, or 0 where that does not exist. */
+async function swapUsedMB(): Promise<number> {
+  if (process.platform !== 'darwin' && !process.env.JOB_RUNNER_SYSCTL) return 0;
+  const { out } = await run(bin('sysctl'), ['-n', 'vm.swapusage'], process.cwd()), used = /used = ([\d.]+)M/.exec(out);
+  if (!used) throw new Error(`sysctl -n vm.swapusage printed no swap used: ${out.trim()}`);
+  return Number(used[1]);
 }
 
 /**
@@ -910,7 +912,7 @@ async function reapClosed(ctx: Ctx, open: Issue[]) {
  */
 async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts: { only?: string[]; audit?: boolean } = {}) {
   const { config, linear } = ctx, read = new Date().toISOString();
-  let swapIns: number | undefined;
+  let started = 0;
   const tickets: { w: Work; ticket: Ticket | null; live: boolean; lost?: string }[] = [];
   const issues = await linear.issues();
   if (!dryRun && !opts.only) await reapClosed(ctx, issues);
@@ -978,9 +980,8 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
       }
       note(w, move.events);
       await react(ctx, move.events);
-      // vm_stat takes 10 s, so a pass reads it once, and only for a ticket that nothing else holds.
-      const limits = { running: running.length, maxLeads: config.maxLeads, low: ticket.state === 'unstarted' && ticket.priority === 4, maxSwapIns: config.maxSwapInsPerMinute };
-      const reason = move.kind === 'hold' ? move.reason : startBlock({ ...limits, swapIns: 0 }) ?? startBlock({ ...limits, swapIns: swapIns ??= await swapInsPerMinute() });
+      // Swap and the backpressure file are read fresh for each start: a reading from before the last start would let a pass start a burst.
+      const reason = move.kind === 'hold' ? move.reason : startBlock({ running: running.length, maxLeads: config.maxLeads, low: ticket.state === 'unstarted' && ticket.priority === 4, slowed: slowedDown(), swapMB: await swapUsedMB(), started });
       if (reason) {
         say(`Not starting ${w.key} yet: ${reason}`);
         await ack(ctx, w, ticket, move.events, reason);
@@ -999,6 +1000,7 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
         continue;
       }
       running.push({ w, ticket: null, live: true });
+      started++;
       writeRunning(config, running.map((r) => r.w));
       // For an event that is not a comment, such as a delegation, this edit is the ack.
       await status(ctx, w, 'Lead running');
