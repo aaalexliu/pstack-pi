@@ -18,7 +18,7 @@ export type Proc = { pid: number; ppid: number; tty: boolean; command: string; c
  * Programs a lead may start but every session then shares, so they never count as one lead's leftovers: tmux, whose
  * server keeps the folder of the first session it ran, and the container engines a `docker` call starts on demand.
  */
-const SHARED = /^(?:\S*\/)?tmux\b|\/(?:OrbStack|Docker)\.app\//;
+export const SHARED = /^(?:\S*\/)?tmux\b|\/(?:OrbStack|Docker)\.app\//;
 
 /** This user's processes, each with its parent, whether it has a terminal, its command line and its working folder. */
 export async function processes(): Promise<Proc[]> {
