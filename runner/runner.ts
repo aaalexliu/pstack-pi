@@ -869,11 +869,11 @@ async function swapUsedMB(): Promise<number> {
 
 /**
  * Kills the tmux session of a ticket the runner started that is no longer open: Done, Canceled, or no longer
- * delegated to the runner, then the processes left in that ticket's checkouts and `/tmp` scratch folders. The only time the runner kills a lead. It kills only a session the runner tagged with
+ * delegated to the runner, then the processes left in that ticket's checkouts and `/tmp` scratch folders, then those folders. The only time the runner kills a lead. It kills only a session the runner tagged with
  * `@job-runner` when it made it, never one a person took over, and only after Linear confirms that one ticket is
  * closed; on any doubt it leaves it.
  */
-async function reapClosed(ctx: Ctx, open: Issue[]) {
+async function reapClosed(ctx: Ctx, open: Issue[], say: (line: string) => void) {
   const keys = new Set(open.map((i) => i.identifier));
   for (const { key: name, dir } of await leadSessions()) {
     if (keys.has(name) || ['takeover', 'held'].some((m) => existsSync(path.join(dir, '.runner', m)))) continue;
@@ -884,12 +884,12 @@ async function reapClosed(ctx: Ctx, open: Issue[]) {
       console.error(`${name}: could not confirm the ticket is closed, so its session stays`, error);
     }
   }
-  // Then what its lead left running: in a checkout or scratch folder of a ticket not in the open list, with no live lead and no take over, once Linear confirms the ticket closed.
+  // Then what its lead left: processes and folders, in a checkout or scratch folder of a ticket not in the open list, with no live lead and no take over, once Linear confirms the ticket closed.
   const live = new Set((await leadSessions()).map((s) => s.key)), procs = await processes();
   const left = [...checkouts([ctx.config.worktreeRoot, ...Object.values(ctx.config.repos).map((r) => r.worktreeRoot ?? ctx.config.worktreeRoot)], procs), ...scratch(ctx.config.team, procs)]
     .filter(({ key, dir }) => !keys.has(key) && !live.has(key) && !['takeover', 'held'].some((m) => existsSync(path.join(dir, '.runner', m))));
-  const closed = (key: string) => ctx.linear.ticket(key).then((t) => t.closed || !t.delegated, (error) => { console.error(`${key}: could not confirm the ticket is closed, so what its lead left runs on`, error); return false; });
-  for (const p of await reap(left, procs, closed)) console.log(`Stopped ${p.pid}, left in ${p.dir} after its ticket closed: ${p.command.slice(0, 160)}`);
+  const closed = (key: string) => ctx.linear.ticket(key).then((t) => t.closed || !t.delegated, (error) => { console.error(`${key}: could not confirm the ticket is closed, so what its lead left stays`, error); return false; });
+  await reap(left, procs, closed, say);
 }
 
 /**
@@ -903,7 +903,7 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
   let started = 0;
   const tickets: { w: Work; ticket: Ticket | null; live: boolean; lost?: string }[] = [];
   const issues = await linear.issues();
-  if (!dryRun && !opts.only) await reapClosed(ctx, issues);
+  if (!dryRun && !opts.only) await reapClosed(ctx, issues, say);
   const only = opts.only ?? [];
   let all = !opts.only;
   const mine = (i: Issue) => all || only.includes(i.id) || i.children.nodes.some((c) => only.includes(c.id)) || !!blockersOf(i)?.some((b) => only.includes(b.id));
