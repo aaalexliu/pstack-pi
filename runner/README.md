@@ -517,6 +517,8 @@ node runner/runner.ts --once
 
 `--dry-run` prints each ticket's next move and writes nothing. `--once` runs one full poll, with no webhook server, and exits; leads keep running in tmux. For a daemon, copy [launchd.example.plist](launchd.example.plist) to `~/Library/LaunchAgents/local.job-runner.plist`, fill in the placeholders, and `launchctl bootstrap gui/$(id -u)` it. Its `PATH` must reach `node` 24 or later, `pi`, `gh`, `git`, `curl` and `tmux`, and `gh` must be logged in to the account that pushes. Run the runner from a pstack-pi checkout: it loads `subagent-done.ts` and the prompts from there.
 
+The [slowdown monitor](#the-slowdown-monitor) is a second agent: copy [slowdown.example.plist](slowdown.example.plist) to `~/Library/LaunchAgents/local.runner-slowdown.plist`, fill in the same placeholders, and bootstrap it. It runs once a minute, reads the runner's config, and logs one line a run to `~/Library/Logs/runner-slowdown.log`. Point it at the runner's checkout, so it moves to new code with the runner, and at the runner's named `node`, so macOS shows the same name for both.
+
 ## How the checkout gets updated
 
 The daemon updates the checkout it runs from, which is `~/dev/pstack-pi-runner` on alex-m1, by itself. Every `pollSeconds`, between passes, it runs `git fetch origin main`. When HEAD is behind `origin/main`, it runs `git checkout --detach origin/main` and logs `Moved the runner checkout ...`. So the next lead and the next `review.ts` round run a merged `runner/` change within one poll, with no manual step. A running lead keeps its system prompt, and it reads any prompt or script it opens after the move at the new commit.
