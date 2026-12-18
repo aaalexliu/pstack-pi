@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -1415,7 +1415,7 @@ test('a pass stops what leads left in a checkout or /tmp folder someone already 
 });
 
 test('a pass deletes the checkouts and /tmp folders of tickets Linear confirms closed, unless they hold work or a process uses them', { skip: !hasLsof && 'needs lsof' }, async (ctx) => {
-  const t = setup([issue(1, { state: 'In Progress' }), ...[8, 9, 11, 12, 13, 14, 15, 16, 17].map((n) => issue(n, { state: n === 16 ? 'Canceled' : 'Done' }))]);
+  const t = setup([issue(1, { state: 'In Progress' }), ...[8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19].map((n) => issue(n, { state: n === 16 ? 'Canceled' : 'Done' }))]);
   const tmp = process.env.JOB_RUNNER_SCRATCH!, wt = (name: string) => path.join(t.config.worktreeRoot, name), at = (name: string) => path.join(tmp, name);
   const commit = (dir: string, file: string) => { writeFileSync(path.join(dir, file), 'x\n'); git(dir, 'add', '-A'); git(dir, '-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', file); };
   const clone = (dir: string) => { execFileSync('git', ['clone', '-q', path.join(t.root, 'origin.git'), dir], { stdio: 'ignore' }); return dir; };
@@ -1428,8 +1428,15 @@ test('a pass deletes the checkouts and /tmp folders of tickets Linear confirms c
   const kept: Record<string, string> = {
     [clone(wt('job-ale-11-dirty'))]: 'uncommitted changes in', [clone(wt('job-ale-12-unpushed'))]: 'commits no remote has in',
     [clone(wt('job-ale-13-stash'))]: 'a stash in', [wt('job-ale-14-nested')]: 'commits no remote has in', [clone(wt('job-ale-15-busy'))]: 'process',
-    [at('ale-17-broken')]: 'could not check or delete it: fatal: ',
+    [at('ale-17-broken')]: 'could not check or delete it: fatal: ', [at('ale-19-locked')]: 'could not check or delete it: ',
+    [at('ale-18-rr')]: 'commits no remote has in', [clone(wt('job-ale-18-shared'))]: `the linked worktree ${realpathSync(tmp)}/ale-18-rr needs`,
   };
+  // A reviewer's worktree with a commit it never pushed: its commits live in the checkout's .git, so neither goes.
+  git(wt('job-ale-18-shared'), 'worktree', 'add', '-q', '--detach', at('ale-18-rr'), 'origin/main');
+  commit(at('ale-18-rr'), 'review.txt');
+  mkdirSync(at('ale-19-locked'));
+  chmodSync(at('ale-19-locked'), 0);
+  ctx.after(() => chmodSync(at('ale-19-locked'), 0o755));
   mkdirSync(at('ale-17-broken'));
   writeFileSync(path.join(at('ale-17-broken'), '.git'), `gitdir: ${wt('job-ale-17-deleted')}/.git/worktrees/rr\n`);
   writeFileSync(path.join(wt('job-ale-11-dirty'), 'work.txt'), 'edited\n');
