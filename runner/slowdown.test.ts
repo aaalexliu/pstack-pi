@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -58,7 +58,7 @@ function setup() {
     return new Response(JSON.stringify(data ? { data } : { errors: [{ message: `unknown query ${query}` }] }));
   }) as unknown as typeof fetch;
   return {
-    backpressure, logs: file('logs'), linear,
+    backpressure, logs: file('logs'), linear, tmux: path.join(bin, 'tmux'),
     /** Runs one step `minutes` after T0 with vm_stat's running swap-in total at `swapins`, and returns its log line. */
     run: async (minutes: number, swapins: number, level = 1) => {
       writeFileSync(file('swapins'), String(swapins));
@@ -105,6 +105,17 @@ test('two readings in a row over the limit write the backpressure file with the 
   assert.match(text, /\| 501 \| OrbStack Helper \| 0 \| launchd application\.dev\.orbstack \|/, 'a shared program belongs to no ticket');
   assert.match(text, /ALE-7:1 ALE-9 sub-lead/);
   assert.match(text, /Last holder: ALE-1357 since 5:39 PM EST\. In line: ALE-1349, ALE-1361\./);
+});
+
+test('a snapshot says when tmux fails, rather than showing no windows', async () => {
+  const t = setup();
+  rmSync(t.tmux);
+  await t.run(0, 0);
+  await t.run(1, 300_000);
+  await t.run(2, 600_000);
+  const text = readFileSync(path.join(t.logs, readdirSync(t.logs)[0]), 'utf8');
+  assert.match(text, /## tmux windows\n\n```\ntmux failed, so no process has a tmux owner: \S/);
+  assert.match(t.slowed() ?? '', /- other: 1 MB \(vim 1 MB\)/, 'the vim in a tmux pane falls back to other');
 });
 
 test('two calm readings delete the backpressure file, and one does not', async () => {
