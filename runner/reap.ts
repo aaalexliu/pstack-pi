@@ -85,7 +85,7 @@ export async function reap(candidates: { key: string; dir: string }[], procs: Pr
     say(`Stopped ${p.pid}, left in ${p.dir} after its ticket closed: ${p.command.slice(0, 160)}`);
   }
   // A linked worktree, such as a reviewer's in /tmp, goes before the checkout its `.git` file points into, so git can still read it.
-  const linked = (dir: string) => lstatSync(path.join(dir, '.git'), { throwIfNoEntry: false })?.isFile() ?? false;
+  const linked = (dir: string) => { try { return lstatSync(path.join(dir, '.git')).isFile(); } catch { return false; } };
   for (const { key, dir } of candidates.filter((c) => existsSync(c.dir)).sort((a, b) => Number(linked(b.dir)) - Number(linked(a.dir)))) {
     if (!(await confirmed(key))) continue;
     const user = procs.find((p) => !stopped.has(p.pid) && aliases(dir).some((d) => uses(p, d)));
@@ -108,7 +108,8 @@ export async function reap(candidates: { key: string; dir: string }[], procs: Pr
 /**
  * Why deleting `dir` would lose work, or '' when it would not. Work is uncommitted changes, a stash, or a commit that HEAD
  * or a branch holds and no remote has, in `dir` or any repo within 4 levels of it outside `node_modules`, such
- * as a `tart` clone in `/tmp/ale-1163` (ALE-1387). It throws when find or git cannot read a folder.
+ * as a `tart` clone in `/tmp/ale-1163` (ALE-1387), or a linked worktree, anywhere, that still needs the repo's
+ * `.git`. It throws when find or git cannot read a folder.
  */
 export async function unsaved(dir: string) {
   const { stdout } = await exec('find', [dir, '-maxdepth', '4', '-name', 'node_modules', '-prune', '-o', '-name', '.git', '-prune', '-print'], { maxBuffer: 16 << 20 });
@@ -117,6 +118,10 @@ export async function unsaved(dir: string) {
     if (await git('status', '--porcelain')) return `uncommitted changes in ${repo}`;
     if (await git('stash', 'list')) return `a stash in ${repo}`;
     if (await git('rev-list', '-1', 'HEAD', '--branches', '--not', '--remotes')) return `commits no remote has in ${repo}`;
+    // A linked worktree keeps its commits and index in this repo's `.git`. The first entry is this repo itself.
+    if (!lstatSync(path.join(repo, '.git')).isDirectory()) continue;
+    const other = (await git('worktree', 'list', '--porcelain')).split('\n').filter((l) => l.startsWith('worktree ')).slice(1).map((l) => l.slice(9)).find(existsSync);
+    if (other) return `the linked worktree ${other} needs ${repo}`;
   }
   return '';
 }
