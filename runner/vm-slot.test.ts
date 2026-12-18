@@ -449,11 +449,12 @@ test('a VM host that does not answer ssh or runs on battery: the run boots its V
     assert.equal(run.code, 0, run.stderr);
     assert.equal(run.stderr, `vm-slot: ALE-${n + 1} boots vm-slot-local-1 on this Mac, ${thisMac}, since ${why}\n`);
     rmSync(path.join(t.dir, file));
+    // The slot stays held until its clone goes, so the next run would wait for it.
+    await until(() => t.list(t.localTart).length === 1);
+    assert.deepEqual(t.list(t.localTart), ['bao-vm stopped']);
   }
   assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-local-1', 'ALE-1 end', 'ALE-2 start vm-slot-local-1', 'ALE-2 end']);
   assert.equal(t.calls(), '', 'tart ran on the VM host');
-  await until(() => t.list(t.localTart).length === 1);
-  assert.deepEqual(t.list(t.localTart), ['bao-vm stopped']);
 });
 
 test('two runs while the VM host is away: the second waits, naming who holds this Mac\'s slot, and boots on the VM host once it answers', opts, async () => {
