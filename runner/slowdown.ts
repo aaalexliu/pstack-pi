@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkouts, processes, SHARED, type Proc } from './reap.ts';
-import { configFile, loadConfig, type Config } from './runner.ts';
+import { configFile, linearClient, loadConfig, type Config } from './runner.ts';
 
 const exec = promisify(execFile);
 const out = async (cmd: string, args: string[]) => (await exec(cmd, args, { maxBuffer: 64 << 20 })).stdout;
@@ -31,11 +31,14 @@ export const files = () => ({
 const WINDOW = 3 * 60_000;
 /** A new snapshot replaces the file's top 5 this often while the Mac stays slowed down. */
 const RESNAPSHOT = 5 * 60_000;
+/** A slowdown this long goes to a fix ticket; so does a second one the same day. */
+const REPORT = 15 * 60_000;
 /** The kernel's `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warn, 4 critical. */
 const LEVELS: Record<number, string> = { 1: 'normal', 2: 'warn', 4: 'critical' };
 
 export type Reading = { at: number; swapins: number; swapMB: number; level: number; load: number };
-type State = { readings: Reading[]; over: number; under: number; since?: number; snapshotAt?: number };
+/** `since` starts the slowdown now on; `day` and `episodes` count the slowdowns that started on that day; `reported` is the `since` of the last one sent to Linear. */
+type State = { readings: Reading[]; over: number; under: number; since?: number; snapshotAt?: number; snapshot?: string; day?: string; episodes?: number; reported?: number };
 
 const n = (x: number) => Math.round(x).toLocaleString('en-US');
 const clock = (at: number) => new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
@@ -147,7 +150,39 @@ export async function snapshot(config: Config, reading: Reading, why: string, at
 }
 
 /** One run: read, judge, and write or delete the backpressure file. Returns what it did, for the log. */
-export async function step(config: Config, at = Date.now()): Promise<string> {
+/**
+ * Files one ticket a day for the runner to fix what slowed the Mac, "<host> slowdown: <date>", Todo, labelled pstack-pi,
+ * delegated to the runner and assigned to no one, with the snapshot; or, when the day's ticket exists, comments the
+ * snapshot on it. Finding it by title keeps a restart, or a lost state file, from filing twice.
+ */
+async function report(config: Config, fetchFn: typeof fetch, s: { why: string; since: number; episodes: number; file: string; at: number }) {
+  const { gql } = linearClient(config, fetchFn), day = new Date(s.since).toLocaleDateString('en-CA');
+  const title = `${os.hostname().replace(/\..*$/, '')} slowdown: ${day}`;
+  const ids = await gql<{ issues: { nodes: { id: string; identifier: string }[] }; teams: { nodes: { id: string; states: { nodes: { id: string; name: string }[] } }[] }; users: { nodes: { id: string }[] }; issueLabels: { nodes: { id: string }[] } }>(
+    'query Find($team: String!, $title: String!, $user: String!) { issues(first: 1, includeArchived: true, filter: { team: { key: { eq: $team } }, title: { eq: $title } }) { nodes { id identifier } } '
+      + 'teams(filter: { key: { eq: $team } }) { nodes { id states { nodes { id name } } } } users(filter: { name: { eq: $user } }) { nodes { id } } '
+      + 'issueLabels(filter: { name: { eq: "pstack-pi" }, or: [{ team: { key: { eq: $team } } }, { team: { null: true } }] }) { nodes { id } } }',
+    { team: config.team, title, user: config.runnerUser },
+  );
+  const what = `${s.why}, since ${clock(s.since)}. It has lasted ${n((s.at - s.since) / 60_000)} minutes, and it is slowdown ${s.episodes} of ${day}.`;
+  const body = `${what}\n\n${readFileSync(s.file, 'utf8')}`;
+  const found = ids.issues.nodes[0];
+  if (found) {
+    await gql('mutation Comment($input: CommentCreateInput!) { commentCreate(input: $input) { success } }', { input: { issueId: found.id, body } });
+    return `commented on ${found.identifier}`;
+  }
+  const team = ids.teams.nodes[0], todo = team?.states.nodes.find((x) => x.name === 'Todo');
+  if (!team || !todo || !ids.users.nodes[0] || !ids.issueLabels.nodes[0]) throw new Error(`Linear lacks team ${config.team}, its Todo state, user ${config.runnerUser}, or label pstack-pi`);
+  const description = `${what}\n\nFind what slowed the Mac from the snapshot below, and fix it where it starts: the runner, a daemon, or how a ticket's work runs. `
+    + `Never kill Alex's own Chrome. \`runner/slowdown.ts\` filed this; it comments each later slowdown today here.\n\n${readFileSync(s.file, 'utf8')}`;
+  const { issueCreate } = await gql<{ issueCreate: { issue: { identifier: string } | null } }>(
+    'mutation Create($input: IssueCreateInput!) { issueCreate(input: $input) { issue { identifier } } }',
+    { input: { teamId: team.id, stateId: todo.id, delegateId: ids.users.nodes[0].id, labelIds: [ids.issueLabels.nodes[0].id], title, description } },
+  );
+  return `filed ${issueCreate.issue?.identifier}`;
+}
+
+export async function step(config: Config, at = Date.now(), fetchFn: typeof fetch = fetch): Promise<string> {
   const f = files();
   const state: State = existsSync(f.state) ? JSON.parse(readFileSync(f.state, 'utf8')) : { readings: [], over: 0, under: 0 };
   const reading = await read(at);
@@ -157,8 +192,14 @@ export async function step(config: Config, at = Date.now()): Promise<string> {
   const slowed = existsSync(f.backpressure);
   let did = why ? `over: ${why}` : 'under the limits';
   if (why && state.over >= 2 && (!slowed || at - (state.snapshotAt ?? 0) >= RESNAPSHOT)) {
-    state.since = slowed ? state.since ?? at : at;
+    if (!slowed) {
+      const day = new Date(at).toLocaleDateString('en-CA');
+      state.episodes = state.day === day ? (state.episodes ?? 0) + 1 : 1;
+      [state.since, state.day] = [at, day];
+    }
+    state.since ??= at;
     const { file, top } = await snapshot(config, reading, why, at);
+    state.snapshot = file;
     writeFileSync(f.backpressure, `${why}, since ${clock(state.since)}\n\nTop memory owners (snapshot ${file}):\n${top.join('\n')}\n`);
     state.snapshotAt = at;
     did = `slowed down: ${why}; snapshot ${file}`;
@@ -167,11 +208,20 @@ export async function step(config: Config, at = Date.now()): Promise<string> {
     did = `cleared after ${n((at - (state.since ?? at)) / 60_000)} minutes`;
     delete state.since;
   }
+  // A slowdown that lasts, or a second one the same day, goes to a ticket once per slowdown; a failed call tries again next run.
+  const { since, snapshot: file, episodes = 1 } = state;
+  if (since && file && existsSync(f.backpressure) && state.reported !== since && (at - since >= REPORT || episodes >= 2)) {
+    try {
+      did += `; ${await report(config, fetchFn, { why: why ?? 'the Mac was slowed down', since, episodes, file, at })}`;
+      state.reported = since;
+    } catch (error) {
+      did += `; could not file the fix ticket: ${error instanceof Error ? error.message : error}`;
+    }
+  }
   writeFileSync(f.state, JSON.stringify(state));
   return did;
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const at = env.SLOWDOWN_NOW ? Date.parse(env.SLOWDOWN_NOW) : Date.now();
-  console.log(`${new Date(at).toISOString()} ${await step(loadConfig(configFile()), at)}`);
+  console.log(`${new Date().toISOString()} ${await step(loadConfig(configFile()))}`);
 }

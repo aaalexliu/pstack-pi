@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
+import { loadConfig } from './runner.ts';
+import { step } from './slowdown.ts';
 
-const exec = promisify(execFile);
-const script = new URL('./slowdown.ts', import.meta.url).pathname;
 const T0 = Date.parse('2026-12-17T21:40:00Z');
+const PATH = process.env.PATH;
 
 /**
  * A Mac on fake tools. `vm_stat`, `sysctl`, `top`, `ps`, `lsof`, `launchctl`, `tmux` and `memory_pressure` print
@@ -45,18 +44,30 @@ function setup() {
     repos: { 'pstack-pi': { path: dir, base: 'main' } }, models: { lead: 'a', review: 'b' }, maxSwapInsPerMinute: 150_000,
   }));
   const backpressure = file('runner-backpressure');
+  /** A fake Linear: the issues filed, by title, and each comment, by issue id. */
+  const linear = { down: false, issues: [] as { id: string; title: string; description: string; input: Record<string, unknown> }[], comments: [] as { issueId: string; body: string }[] };
+  const fetchFn = (async (_url: string, init: { body: string }) => {
+    const { query, variables } = JSON.parse(init.body);
+    if (linear.down) return new Response('{"errors":[{"message":"down"}]}', { status: 500 });
+    const data = query.startsWith('query Find') ? {
+      issues: { nodes: linear.issues.filter((i) => i.title === variables.title).map((i) => ({ id: i.id, identifier: i.id })) },
+      teams: { nodes: [{ id: 'team', states: { nodes: [{ id: 'backlog', name: 'Backlog' }, { id: 'todo', name: 'Todo' }] } }] },
+      users: { nodes: variables.user === 'runner' ? [{ id: 'runner-id' }] : [] }, issueLabels: { nodes: [{ id: 'pstack-pi-id' }] },
+    } : query.startsWith('mutation Create') ? (linear.issues.push({ id: `ALE-${900 + linear.issues.length}`, title: variables.input.title, description: variables.input.description, input: variables.input }), { issueCreate: { issue: { identifier: linear.issues.at(-1)!.id } } })
+      : query.startsWith('mutation Comment') ? (linear.comments.push(variables.input), { commentCreate: { success: true } }) : null;
+    return new Response(JSON.stringify(data ? { data } : { errors: [{ message: `unknown query ${query}` }] }));
+  }) as unknown as typeof fetch;
   return {
-    backpressure, logs: file('logs'),
-    /** Runs slowdown.ts `minutes` after T0 with vm_stat's running swap-in total at `swapins`, and returns its log line. */
+    backpressure, logs: file('logs'), linear,
+    /** Runs one step `minutes` after T0 with vm_stat's running swap-in total at `swapins`, and returns its log line. */
     run: async (minutes: number, swapins: number, level = 1) => {
       writeFileSync(file('swapins'), String(swapins));
       writeFileSync(file('level'), String(level));
-      const { stdout } = await exec(process.execPath, [script], { env: {
-        ...process.env, TZ: 'America/New_York', PATH: `${bin}:${process.env.PATH}`, JOB_RUNNER_CONFIG: file('config.json'), JOB_RUNNER_TMUX: path.join(bin, 'tmux'),
-        JOB_RUNNER_BACKPRESSURE: backpressure, SLOWDOWN_STATE: file('state.json'), SLOWDOWN_LOG_DIR: file('logs'),
-        HEAVY_SLOT_LOCK: file('heavy-slot.lock'), SLOWDOWN_NOW: new Date(T0 + minutes * 60_000).toISOString(),
-      } });
-      return stdout.trim();
+      Object.assign(process.env, {
+        TZ: 'America/New_York', PATH: `${bin}:${PATH}`, JOB_RUNNER_TMUX: path.join(bin, 'tmux'), JOB_RUNNER_BACKPRESSURE: backpressure,
+        SLOWDOWN_STATE: file('state.json'), SLOWDOWN_LOG_DIR: file('logs'), HEAVY_SLOT_LOCK: file('heavy-slot.lock'),
+      });
+      return step(loadConfig(file('config.json')), T0 + minutes * 60_000, fetchFn);
     },
     slowed: () => (existsSync(backpressure) ? readFileSync(backpressure, 'utf8') : null),
   };
@@ -65,7 +76,7 @@ function setup() {
 test('one reading over the limit writes nothing, and a calm one after it resets the count', async () => {
   const t = setup();
   await t.run(0, 0);
-  assert.match(await t.run(1, 300_000), /^\S+ over: swap-ins ran 300,000 pages a minute/);
+  assert.match(await t.run(1, 300_000), /^over: swap-ins ran 300,000 pages a minute/);
   assert.equal(t.slowed(), null);
   await t.run(5, 300_000);
   assert.match(await t.run(6, 600_000), /over:/);
@@ -106,7 +117,7 @@ test('two calm readings delete the backpressure file, and one does not', async (
   assert.match(await t.run(3, 600_000), /over: swap-ins ran 200,000 pages a minute over the last 3 minutes/);
   assert.match(await t.run(5, 600_000), /under the limits/);
   assert.ok(t.slowed(), 'one calm reading keeps it');
-  assert.match(await t.run(6, 600_000), /^\S+ cleared after 4 minutes$/);
+  assert.match(await t.run(6, 600_000), /^cleared after 4 minutes$/);
   assert.equal(t.slowed(), null);
 });
 
@@ -118,4 +129,65 @@ test('critical memory pressure twice in a row counts as slowed down, and warn do
   await t.run(2, 0, 4);
   await t.run(3, 0, 4);
   assert.match(t.slowed() ?? '', /^the kernel reports critical memory pressure, since 4:43 PM EST\n/);
+});
+
+const host = os.hostname().replace(/\..*$/, '');
+/** Runs one step a minute from `from` to `to`, with swap-ins growing by `perMinute` from `start`. */
+async function swap(t: ReturnType<typeof setup>, from: number, to: number, start: number, perMinute: number) {
+  const said: string[] = [];
+  for (let m = from; m <= to; m++) said.push(await t.run(m, start + (m - from) * perMinute));
+  return said;
+}
+
+test('a slowdown files one fix ticket once it lasts 15 minutes, and none before', async () => {
+  const t = setup();
+  await swap(t, 0, 12, 0, 300_000);
+  assert.ok(t.slowed());
+  assert.equal(t.linear.issues.length, 0, '10 minutes in, nothing is filed');
+  const said = await swap(t, 13, 19, 13 * 300_000, 300_000);
+  assert.equal(t.linear.issues.length, 1);
+  assert.match(said[4], /; filed ALE-900$/, 'at minute 17, 15 minutes after the slowdown began at minute 2');
+  const [issue] = t.linear.issues;
+  assert.equal(issue.title, `${host} slowdown: 2026-12-17`);
+  assert.deepEqual({ ...issue.input, description: undefined, title: undefined }, { teamId: 'team', stateId: 'todo', delegateId: 'runner-id', labelIds: ['pstack-pi-id'], description: undefined, title: undefined }, 'Todo, delegated, labelled pstack-pi, assigned to no one');
+  assert.match(issue.description, /^swap-ins ran 300,000 pages a minute over the last 3 minutes, over the 150,000 limit, since 4:42 PM EST\. It has lasted 15 minutes, and it is slowdown 1 of 2026-12-17\./);
+  assert.match(issue.description, /- ALE-7: 3,900 MB \(node 3,100 MB, Google Chrome Fo 800 MB\)/, 'it carries the snapshot');
+  assert.match(issue.description, /## Heavy slot/);
+  assert.equal(t.linear.comments.length, 0);
+});
+
+test('a second slowdown the same day files the ticket, a third comments on it, and a new day files a new one', async () => {
+  const t = setup();
+  const episode = async (m: number, total: number) => {
+    await swap(t, m, m + 2, total, 900_000);
+    assert.ok(t.slowed());
+    await t.run(m + 5, total + 1_800_000);
+    await t.run(m + 6, total + 1_800_000);
+    assert.equal(t.slowed(), null);
+    return total + 1_800_000;
+  };
+  let total = await episode(0, 0);
+  assert.equal(t.linear.issues.length, 0, 'one short slowdown files nothing');
+  total = await episode(10, total);
+  assert.deepEqual(t.linear.issues.map((i) => i.title), [`${host} slowdown: 2026-12-17`]);
+  assert.match(t.linear.issues[0].description, /it is slowdown 2 of 2026-12-17/);
+  total = await episode(20, total);
+  assert.equal(t.linear.issues.length, 1);
+  assert.deepEqual(t.linear.comments.map((c) => c.issueId), ['ALE-900']);
+  assert.match(t.linear.comments[0].body, /it is slowdown 3 of 2026-12-17\.\n\n# Slowdown at/);
+  // 10 hours on, past midnight: the day's count starts again, so the first short slowdown files nothing.
+  total = await episode(600, total);
+  assert.equal(t.linear.issues.length, 1);
+  await swap(t, 610, 627, total, 900_000);
+  assert.deepEqual(t.linear.issues.map((i) => i.title), [`${host} slowdown: 2026-12-17`, `${host} slowdown: 2026-12-18`]);
+});
+
+test('a fix ticket Linear refuses is filed by the next run', async () => {
+  const t = setup();
+  t.linear.down = true;
+  const said = await swap(t, 0, 17, 0, 300_000);
+  assert.match(said.at(-1)!, /; could not file the fix ticket: Linear 500/);
+  t.linear.down = false;
+  assert.match(await t.run(18, 18 * 300_000), /; filed ALE-900$/);
+  assert.match(await t.run(19, 19 * 300_000), /^over: /, 'and only once');
 });
