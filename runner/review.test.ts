@@ -101,6 +101,12 @@ fs.writeFileSync(${JSON.stringify(file('pi.json'))}, JSON.stringify(args));
 for (const name of ['vm-slot', 'screen-lock', 'heavy-slot']) fs.appendFileSync(${JSON.stringify(file('which.log'))}, name + ': ' + require('node:child_process').spawnSync('/bin/bash', ['-c', 'command -v ' + name], { encoding: 'utf8' }).stdout);
 fs.appendFileSync(${JSON.stringify(file('pi.log'))}, args[args.indexOf('--session-id') + 1] + '\\n');
 const task = args.at(-1);
+// Like Pi, a session log in the agent folder named for its cwd: the task as it starts, the answer as it ends.
+const sessions = require('node:path').join(process.env.PI_CODING_AGENT_DIR, 'sessions', '--' + process.cwd().replace(/^\\//, '').replace(/[/:]/g, '-') + '--');
+const sessionLog = require('node:path').join(sessions, new Date().toISOString().replace(/[:.]/g, '-') + '_' + args[args.indexOf('--session-id') + 1] + '.jsonl');
+fs.mkdirSync(sessions, { recursive: true });
+const say = (message) => fs.appendFileSync(sessionLog, JSON.stringify({ type: 'message', message }) + '\\n');
+say({ role: 'user', content: task });
 const fact = (re) => task.match(re)[1];
 const mode = process.env.STUB_REVIEW;
 if (mode === 'none') { console.log('I could not post.'); process.exit(1); }
@@ -111,11 +117,13 @@ const record = ['runner-review v1', 'verdict: ' + (mode === 'must-fix' ? 'must-f
   'session_title: ' + args[args.indexOf('--name') + 1], 'asked_by: ' + fact(/asked_by: ([\\w-]+)\\./), '', '[]'].join('\\n');
 const file = ${JSON.stringify(file('reviews.json'))};
 fs.writeFileSync(file, JSON.stringify([...JSON.parse(fs.readFileSync(file, 'utf8')), { body: record }]));
+say({ role: 'assistant', stopReason: 'stop', content: record });
 console.log(record.split('\\n').slice(0, 4).join('\\n'));
 `, { mode: 0o755 });
   const env = {
     ...process.env, PATH: `${file('bin')}:${process.env.PATH}`, JOB_RUNNER_PI: file('bin/pi'), JOB_RUNNER_CONFIG: file('config.json'),
     NODE_OPTIONS: `--import ${file('linear.mjs')}`, PI_SESSION_ID: LEAD, PI_SESSION_FILE: undefined as string | undefined, STUB_REVIEW: stub, TMPDIR: dir,
+    PI_CODING_AGENT_DIR: file('agent'),
   };
   /** Runs the command in the lead's worktree, or in `cwd` under the temp folder. */
   const review = (args: string[], extra: Record<string, string | undefined> = {}, cwd = 'job-ale-9-thing') => {
@@ -130,7 +138,7 @@ console.log(record.split('\\n').slice(0, 4).join('\\n'));
   const which = () => readFileSync(file('which.log'), 'utf8');
   const records = () => (JSON.parse(readFileSync(file('reviews.json'), 'utf8')) as { body: string }[]).map((r) => r.body);
   const linearReads = () => { try { return readFileSync(file('linear.log'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)); } catch { return []; } };
-  return { review, shell, starts, go, pi, records, linearReads, which, tips, fill };
+  return { review, shell, starts, go, pi, records, linearReads, which, tips, fill, env };
 }
 
 const field = (body: string, name: string) => body.match(new RegExp(`^${name}: (.*)$`, 'm'))?.[1];
@@ -177,6 +185,27 @@ test("a bash timeout that kills review.ts's process group mid-round does not end
   assert.equal(late.code, 0, late.err);
   assert.equal(late.out.trim(), record, 'a call after the round posted prints its record');
   assert.equal(t.starts().length, 1);
+});
+
+test('the runner counts a reviewer against lead slots while it runs, and not once it has answered', async (ctx) => {
+  const t = setup('wait');
+  ctx.after(t.go);
+  const saved = { TMPDIR: process.env.TMPDIR, PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR };
+  ctx.after(() => { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+  // The runner reads review.ts's files and the reviewer's Pi session log where this review.ts and its reviewer write them.
+  Object.assign(process.env, { TMPDIR: t.env.TMPDIR, PI_CODING_AGENT_DIR: t.env.PI_CODING_AGENT_DIR });
+  const { reviewers } = await import('./sessions.ts');
+  const hour = 3_600_000;
+  assert.equal(reviewers(hour), 0);
+  const review = t.shell(`${REVIEW} 7 --round 1 --trigger first`);
+  await says(review, /^review: review ALE-9 PR 7 round 1, head /m);
+  const code = new Promise((r) => review.once('exit', r));
+  // The reviewer writes its session log a moment after review.ts says it started.
+  for (const until = Date.now() + 10_000; reviewers(hour) === 0 && Date.now() < until;) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(reviewers(hour), 1, 'the reviewer runs');
+  t.go();
+  assert.equal(await code, 0);
+  assert.equal(reviewers(hour), 0, 'the reviewer answered and ended');
 });
 
 test("a higher round on the head an earlier round reviewed starts a new reviewer and prints that reviewer's record", () => {
