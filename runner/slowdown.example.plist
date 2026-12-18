@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>local.runner-slowdown</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>NODE_PATH_HERE</string>
+    <string>PSTACK_PI_CHECKOUT_HERE/runner/slowdown.ts</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>PATH_WITH_NODE_TMUX_HERE:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HOME</key>
+    <string>HOME_HERE</string>
+  </dict>
+  <key>WorkingDirectory</key>
+  <string>PSTACK_PI_CHECKOUT_HERE</string>
+  <key>StartInterval</key>
+  <integer>60</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>HOME_HERE/Library/Logs/runner-slowdown.log</string>
+  <key>StandardErrorPath</key>
+  <string>HOME_HERE/Library/Logs/runner-slowdown.log</string>
+</dict>
+</plist>
