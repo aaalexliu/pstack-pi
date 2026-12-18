@@ -27,6 +27,10 @@ type FakeIssue = {
 
 const RUNNER = 'runner test';
 const TYPES: Record<string, string> = { Todo: 'unstarted', 'In Progress': 'started', 'In Review': 'started', Done: 'completed', Canceled: 'canceled', Backlog: 'backlog' };
+// The runner counts live reviewers from `review.ts` round files under os.tmpdir(); on a Mac where leads run, real ones
+// would take the test runner's lead slots. One temp folder for the whole file keeps them out.
+process.env.TMPDIR = mkdtempSync(path.join(os.tmpdir(), 'job-runner-tests-'));
+
 const ALEX = 'Alex Example';
 /** Alex's Linear handle. `@alex` in a comment body is a mention. */
 const HANDLE = 'alex';
