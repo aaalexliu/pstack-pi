@@ -31,7 +31,8 @@ export async function processes(): Promise<Proc[]> {
   let pid = 0;
   for (const line of lsof.split('\n')) {
     if (line.startsWith('p')) pid = Number(line.slice(1));
-    else if (line.startsWith('n')) cwd.set(pid, line.slice(1));
+    // On Linux lsof marks a deleted folder's path with ` (deleted)`; macOS prints the path alone.
+    else if (line.startsWith('n')) cwd.set(pid, line.slice(1).replace(/ \(deleted\)$/, ''));
   }
   return ps.split('\n').flatMap((line) => {
     const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
@@ -60,15 +61,14 @@ export function leftovers(procs: Proc[], dirs: string[], self = process.pid): (P
 }
 
 /**
- * Kills, with SIGKILL, every process left in a checkout or scratch folder whose ticket `closed` confirms, and returns them. It asks only
+ * Kills, with SIGKILL, every process in `procs` left in a checkout or scratch folder whose ticket `closed` confirms, and returns them. It asks only
  * about tickets with leftovers, so a pass costs Linear nothing when none are left. The ticket is closed, so nothing
  * needs a clean exit, and one signal needs no grace period to time.
  */
-export async function reap(candidates: { key: string; dir: string }[], closed: (key: string) => Promise<boolean>) {
-  // lsof prints the real path, such as /private/tmp/ale-1, and a command line may name either.
-  const real = candidates.filter((c) => existsSync(c.dir)).flatMap((c) => [...new Set([realpathSync(c.dir), c.dir])].map((dir) => ({ ...c, dir })));
-  if (!real.length) return [];
-  const found = leftovers(await processes(), real.map((c) => c.dir)).map((p) => ({ ...p, key: real.find((c) => c.dir === p.dir)!.key }));
+export async function reap(candidates: { key: string; dir: string }[], procs: Proc[], closed: (key: string) => Promise<boolean>) {
+  // lsof prints the real path, such as /private/tmp/ale-1, and a command line may name either. A folder someone deleted has no real path, but its parent does.
+  const real = candidates.flatMap((c) => [...new Set([path.join(realpathSync(path.dirname(c.dir)), path.basename(c.dir)), c.dir])].map((dir) => ({ ...c, dir })));
+  const found = leftovers(procs, real.map((c) => c.dir)).map((p) => ({ ...p, key: real.find((c) => c.dir === p.dir)!.key }));
   const confirmed = new Set<string>();
   for (const key of new Set(found.map((p) => p.key))) if (await closed(key)) confirmed.add(key);
   const stopped = found.filter((p) => confirmed.has(p.key));
@@ -76,8 +76,19 @@ export async function reap(candidates: { key: string; dir: string }[], closed: (
   return stopped;
 }
 
-/** The `job-<key>-*` checkouts under `roots`, each with its ticket key, such as `ALE-12` for `job-ale-12-fix-it-ALE-13`. */
-export const checkouts = (roots: string[]) => [...new Set(roots)].filter(existsSync).flatMap((root) => readdirSync(root).flatMap((name) => {
+/**
+ * The folders in `root`, and each folder there that someone deleted while a process in `procs` still has it as its
+ * working folder, as `lsof` shows: `node --test` from a deleted `/private/tmp/ale1140-wt` ran 31 hours (ALE-1389).
+ */
+const folders = (root: string, procs: Proc[]) => {
+  if (!existsSync(root)) return [];
+  const roots = [...new Set([root, realpathSync(root)])];
+  const used = procs.flatMap((p) => roots.flatMap((r) => (p.cwd.startsWith(`${r}/`) ? [p.cwd.slice(r.length + 1).split('/')[0]] : [])));
+  return [...new Set([...readdirSync(root, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? [e.name] : [])), ...used])];
+};
+
+/** The `job-<key>-*` checkouts under `roots`, deleted ones `procs` still use included, each with its ticket key, such as `ALE-12` for `job-ale-12-fix-it-ALE-13`. */
+export const checkouts = (roots: string[], procs: Proc[] = []) => [...new Set(roots)].flatMap((root) => folders(root, procs).flatMap((name) => {
   const key = /^job-([a-z]+-\d+)(?:-|$)/i.exec(name)?.[1].toUpperCase();
   return key ? [{ key, dir: path.join(root, name) }] : [];
 }));
@@ -87,10 +98,10 @@ export const scratchName = (team: string) => `${team}-?(\\d+)\\b`;
 
 /**
  * The folders a lead makes in `/tmp` named for a ticket, each with its key, such as ALE-1244 for `/tmp/ale-1244-rr2`
- * and ALE-1101 for `/tmp/ale1101`. Not `os.tmpdir()`, which on macOS is a `/var/folders` path. `JOB_RUNNER_SCRATCH`
- * replaces `/tmp` for tests.
+ * and ALE-1101 for `/tmp/ale1101`, deleted ones `procs` still use included. Not `os.tmpdir()`, which on macOS is a `/var/folders` path.
+ * `JOB_RUNNER_SCRATCH` replaces `/tmp` for tests.
  */
-export const scratch = (team: string, root = process.env.JOB_RUNNER_SCRATCH ?? '/tmp') => [root].filter(existsSync).flatMap((r) => readdirSync(r, { withFileTypes: true }).flatMap((e) => {
-  const n = e.isDirectory() && new RegExp(`^${scratchName(team)}`, 'i').exec(e.name)?.[1];
-  return n ? [{ key: `${team.toUpperCase()}-${n}`, dir: path.join(r, e.name) }] : [];
-}));
+export const scratch = (team: string, procs: Proc[], root = process.env.JOB_RUNNER_SCRATCH ?? '/tmp') => folders(root, procs).flatMap((name) => {
+  const n = new RegExp(`^${scratchName(team)}`, 'i').exec(name)?.[1];
+  return n ? [{ key: `${team.toUpperCase()}-${n}`, dir: path.join(root, name) }] : [];
+});

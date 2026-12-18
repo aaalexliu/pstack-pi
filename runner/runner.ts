@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copiesOff, copyCheckout, copyOff, refreshSeed } from './checkout.ts';
-import { checkouts, reap, scratch } from './reap.ts';
+import { checkouts, processes, reap, scratch } from './reap.ts';
 import { createDueRoutines, parseSchedule, ROUTINE_MARK, startHold, type Routine } from './routines.ts';
 import { agentDir, lastMessage, reviewers, sessionFolder } from './sessions.ts';
 
@@ -885,11 +885,11 @@ async function reapClosed(ctx: Ctx, open: Issue[]) {
     }
   }
   // Then what its lead left running: in a checkout or scratch folder of a ticket not in the open list, with no live lead and no take over, once Linear confirms the ticket closed.
-  const live = new Set((await leadSessions()).map((s) => s.key));
-  const left = [...checkouts([ctx.config.worktreeRoot, ...Object.values(ctx.config.repos).map((r) => r.worktreeRoot ?? ctx.config.worktreeRoot)]), ...scratch(ctx.config.team)]
+  const live = new Set((await leadSessions()).map((s) => s.key)), procs = await processes();
+  const left = [...checkouts([ctx.config.worktreeRoot, ...Object.values(ctx.config.repos).map((r) => r.worktreeRoot ?? ctx.config.worktreeRoot)], procs), ...scratch(ctx.config.team, procs)]
     .filter(({ key, dir }) => !keys.has(key) && !live.has(key) && !['takeover', 'held'].some((m) => existsSync(path.join(dir, '.runner', m))));
   const closed = (key: string) => ctx.linear.ticket(key).then((t) => t.closed || !t.delegated, (error) => { console.error(`${key}: could not confirm the ticket is closed, so what its lead left runs on`, error); return false; });
-  for (const p of await reap(left, closed)) console.log(`Stopped ${p.pid}, left in ${p.dir} after its ticket closed: ${p.command.slice(0, 160)}`);
+  for (const p of await reap(left, procs, closed)) console.log(`Stopped ${p.pid}, left in ${p.dir} after its ticket closed: ${p.command.slice(0, 160)}`);
 }
 
 /**

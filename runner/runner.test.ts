@@ -1393,6 +1393,23 @@ test('a pass stops what leads left in /tmp folders named for a closed ticket, an
   assert.ok(t.printed.logs.some((l) => l.startsWith(`Stopped ${stopped[0]}, left in ${realpathSync(at('ale-9-rr2'))} after its ticket closed: sleep 310`)), 'each stop is logged');
 });
 
+test('a pass stops what leads left in a checkout or /tmp folder someone already deleted, once its ticket is closed', { skip: !hasLsof && 'needs lsof' }, async (ctx) => {
+  const t = setup([issue(1, { state: 'In Progress' }), issue(9, { state: 'Done' })]);
+  const tmp = process.env.JOB_RUNNER_SCRATCH!, at = (name: string) => path.join(tmp, name);
+  const checkout = path.join(t.config.worktreeRoot, 'job-ale-9-done'), dirs = [checkout, at('ale9-wt'), at('ale-1-dev')];
+  for (const dir of dirs) mkdirSync(dir, { recursive: true });
+  const pids: number[] = [];
+  ctx.after(() => { for (const pid of pids) try { process.kill(pid, 'SIGKILL'); } catch {} });
+  const stopped = [await orphan(pids, checkout, 'sleep 320'), await orphan(pids, at('ale9-wt'), 'sleep 321')], kept = [await orphan(pids, at('ale-1-dev'), 'sleep 322')];
+  for (const dir of dirs) rmSync(dir, { recursive: true });
+  assert.deepEqual([...stopped, ...kept].filter((pid) => !alive(pid)), [], 'every process started');
+  await t.run('--once');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual(stopped.filter(alive), [], 'Done ALE-9 loses what runs in its deleted checkout and its deleted /tmp folder');
+  assert.deepEqual(kept.filter(alive), kept, 'open ALE-1 keeps what runs in its deleted /tmp folder');
+  assert.ok(t.printed.logs.some((l) => l.startsWith(`Stopped ${stopped[1]}, left in ${path.join(realpathSync(tmp), 'ale9-wt')} after its ticket closed: sleep 321`)), 'each stop is logged');
+});
+
 test('a lead the runner starts carries its tag, so it can be reaped later', async () => {
   const t = setup([issue(1)]);
   await t.run('--once');
