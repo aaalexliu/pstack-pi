@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { copiesOff, copyCheckout, copyOff, refreshSeed } from './checkout.ts';
 import { checkouts, reap, scratch } from './reap.ts';
 import { createDueRoutines, parseSchedule, ROUTINE_MARK, startHold, type Routine } from './routines.ts';
+import { agentDir, lastMessage, reviewers, sessionFolder } from './sessions.ts';
 
 /**
  * A repo a ticket's label names. `worktreeRoot` puts its ticket worktrees in their own folder, since git and Pi may pick
@@ -358,10 +359,14 @@ export function renderStatus(w: Pick<Work, 'key' | 'dir' | 'branch'>, sessionId:
   ].join('\n');
 }
 
-/** Why a lead cannot start now, or null. `low` marks a Low ticket's first start; `slowed` is the backpressure file's first line, `swapMB` swap in use now, `started` this pass's starts. */
-export function startBlock(o: { running: number; maxLeads: number; low?: boolean; slowed?: string | null; swapMB: number; started: number }): string | null {
-  if (o.running >= o.maxLeads) return `all ${o.maxLeads} lead slots are busy`;
-  if (o.low && o.running * 2 >= o.maxLeads) return `its priority is Low, so it waits until fewer than half of the ${o.maxLeads} lead slots are busy`;
+/**
+ * Why a lead cannot start now, or null. `held` counts what holds the lead slots; `low` marks a Low ticket's first start;
+ * `slowed` is the backpressure file's first line, `swapMB` swap in use now, `started` this pass's starts.
+ */
+export function startBlock(o: { held: Record<'lead' | 'sub-lead' | 'reviewer', number>; maxLeads: number; low?: boolean; slowed?: string | null; swapMB: number; started: number }): string | null {
+  const busy = Object.values(o.held).reduce((sum, n) => sum + n, 0);
+  if (busy >= o.maxLeads) return `all ${o.maxLeads} lead slots are busy (${Object.entries(o.held).filter(([, n]) => n).map(([what, n]) => `${n} ${what}${n === 1 ? '' : 's'}`).join(', ')})`;
+  if (o.low && busy * 2 >= o.maxLeads) return `its priority is Low, so it waits until fewer than half of the ${o.maxLeads} lead slots are busy`;
   if (o.slowed) return `the Mac is slowed down: ${o.slowed}`;
   const used = `the Mac uses ${Math.round(o.swapMB).toLocaleString('en-US')} MB of swap`;
   if (o.swapMB > 8192) return `${used}, over the 8,192 MB limit`;
@@ -726,30 +731,13 @@ async function leadSessions() {
 
 const live = async (w: Pick<Work, 'key'>) => (await run(bin('tmux'), ['has-session', '-t', session(w.key)], process.cwd())).code === 0;
 
-const agentDir = () => process.env.PI_CODING_AGENT_DIR ?? path.join(os.homedir(), '.pi', 'agent');
-/** Pi's session folder for a cwd, named the way Pi names it. */
-const sessionFolder = (cwd: string) => path.join(agentDir(), 'sessions', `--${cwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`);
-
 /**
- * The last message in the last 1 MB of a session log, or null. A tail with no whole message, such as one huge
- * screenshot result, reads as `unknown`, which counts as busy so the longer limit applies.
+ * How many sub-leads run now: panes in a lead's session whose folder is a sibling checkout `<lead folder>-<KEY>`, as
+ * `ticket.ts checkout` makes. A sub-lead's own subagents share its folder, so each folder counts once; the lead's run in the lead's.
  */
-function lastMessage(file: string): { role?: string; stopReason?: string; text?: string; unknown?: boolean } | null {
-  const fd = openSync(file, 'r');
-  try {
-    const size = fstatSync(fd).size;
-    const buffer = Buffer.alloc(Math.min(size, 1 << 20));
-    readSync(fd, buffer, 0, buffer.length, size - buffer.length);
-    for (const line of buffer.toString('utf8').trimEnd().split('\n').reverse()) {
-      try {
-        const entry = JSON.parse(line);
-        if (entry.type !== 'message') continue;
-        const content = entry.message?.content;
-        return { ...entry.message, text: typeof content === 'string' ? content : Array.isArray(content) ? content.map((c: { text?: string }) => c.text ?? '').join('') : '' };
-      } catch { /* a partial first line */ }
-    }
-    return buffer.length < size ? { unknown: true } : null;
-  } finally { closeSync(fd); }
+export async function subLeads() {
+  const { out } = await run(bin('tmux'), ['list-panes', '-a', '-F', '#{session_name} #{@job-runner} #{session_path} #{pane_current_path}'], process.cwd());
+  return new Set(out.split('\n').filter((line) => /^(\S+) \1 (.+) \2-[A-Za-z]+-\d+$/.test(line))).size;
 }
 
 /**
@@ -980,8 +968,9 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
       }
       note(w, move.events);
       await react(ctx, move.events);
-      // Swap and the backpressure file are read fresh for each start: a reading from before the last start would let a pass start a burst.
-      const reason = move.kind === 'hold' ? move.reason : startBlock({ running: running.length, maxLeads: config.maxLeads, low: ticket.state === 'unstarted' && ticket.priority === 4, slowed: slowedDown(), swapMB: await swapUsedMB(), started });
+      // Swap, the backpressure file, sub-leads and reviewers are read fresh for each start: a reading from before the last start would let a pass start a burst.
+      const reason = move.kind === 'hold' ? move.reason : startBlock({
+        held: { lead: running.length, 'sub-lead': await subLeads(), reviewer: reviewers(config.toolQuietMinutes * 60_000) }, maxLeads: config.maxLeads, low: ticket.state === 'unstarted' && ticket.priority === 4, slowed: slowedDown(), swapMB: await swapUsedMB(), started });
       if (reason) {
         say(`Not starting ${w.key} yet: ${reason}`);
         await ack(ctx, w, ticket, move.events, reason);

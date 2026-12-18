@@ -28,7 +28,7 @@ test('the ledger lists every Linear mutation and every tmux command that changes
   const mutations = all(/mutation \w+\([^)]*\) \{ (\w+)\(/g, code);
   assert.ok(mutations.includes('issueCreate'), 'the Linear mutations did not parse');
   for (const name of mutations) assert.ok(listed.includes(`\`${name}\``), `the ledger has no row for the Linear mutation ${name}`);
-  const readOnly = ['has-session', 'list-sessions'];
+  const readOnly = ['has-session', 'list-sessions', 'list-panes'];
   const tmux = [...all(/bin\('tmux'\), \['([a-z-]+)'/g, runner), ...all(/\b(set-environment)\b/g, runner)];
   assert.ok(tmux.includes('new-session'), 'the tmux commands did not parse');
   for (const name of tmux.filter((verb) => !readOnly.includes(verb))) assert.ok(listed.includes(`\`${name}`), `the ledger has no row for tmux ${name}`);

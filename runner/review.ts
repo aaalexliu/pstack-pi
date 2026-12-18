@@ -6,7 +6,7 @@
 // and waits. The reviewer runs in its own process session with its output in a log file, so a caller killed by a bash
 // timeout leaves it running. A file per PR head and round in the temp folder names that reviewer: a later call for the
 // same head and round waits on it, or reads its record if it already posted, and starts a new reviewer only when it
-// ended with no record. A higher round on the same head starts its own reviewer.
+// ended with no record. A higher round on the same head starts its own reviewer. The runner reads these files too: a running reviewer holds a lead slot.
 // Then it finds that session's record on the PR, checks the record names the same head, session, round and
 // asker, and prints it. Exit 0 on `verdict: clean`, 2 on `must-fix`, 1 when the record is missing or wrong, 64 on bad use.
 // Before any reviewer starts, the PR body must say, once and outside code fences, `Repro: <sha>`, naming a commit of the PR before its last
@@ -24,6 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { configFile, linearClient, loadConfig } from './runner.ts';
+import { reviewsDir } from './sessions.ts';
 import { findWork } from './ticket.ts';
 
 const REVIEW_PROMPT = path.join(import.meta.dirname, 'prompts', 'review.md');
@@ -184,8 +185,9 @@ if (strays.length) console.error(`review: ${strays.join(', ')} ${strays.length >
 const siblings = subIssues.filter((s) => !goals.includes(s) && s.state.type !== 'canceled');
 const section = (s: SubIssue) => [`${s.identifier} (${s.state.name}): ${s.title} (${s.url})`, '', s.description ?? ''];
 
-type Round = { sessionId: string; pid: number; started: string; name: string; round: string; trigger: string; askedBy: string; log: string };
-const roundFile = path.join(os.tmpdir(), 'job-runner-reviews', `${repo.replace('/', '-')}-${head.number}-${head.headRefOid}-r${round}.json`);
+// `cwd` finds the reviewer's Pi session log, so the runner can count it against lead slots.
+type Round = { sessionId: string; pid: number; started: string; name: string; round: string; trigger: string; askedBy: string; log: string; cwd: string };
+const roundFile = path.join(reviewsDir(), `${repo.replace('/', '-')}-${head.number}-${head.headRefOid}-r${round}.json`);
 const recordOf = (sessionId: string) => records().filter((body) => fields(body).session_id === sessionId).at(-1);
 // Pi renames its process, so ps shows no session id; a process with the reviewer's pid and start time is the reviewer,
 // not a later process that reused its pid.
@@ -230,7 +232,7 @@ if (joined) {
   const child = spawn(process.env.JOB_RUNNER_PI || 'pi',
     ['-p', '--session-id', sessionId, '--name', name, '--model', work.models.review, '--append-system-prompt', REVIEW_PROMPT, task],
     { detached: true, stdio: ['ignore', out, out], env: { ...process.env, PATH: `${import.meta.dirname}:${process.env.PATH}` } });
-  reviewer = { sessionId, pid: child.pid!, started: startTime(child.pid!), name, round: String(round), trigger: fullTrigger, askedBy, log };
+  reviewer = { sessionId, pid: child.pid!, started: startTime(child.pid!), name, round: String(round), trigger: fullTrigger, askedBy, log, cwd: process.cwd() };
   writeFileSync(roundFile, JSON.stringify(reviewer));
   console.error(`review: ${name}, head ${head.headRefOid}, session ${sessionId}, model ${work.models.review}, log ${log}`);
 }

@@ -1482,7 +1482,7 @@ test('lead slots: at most maxLeads run, a live lead holds its slot, and the runn
   const printed = t.printed.logs;
   await t.run('--once');
   assert.deepEqual(t.leads().map((l) => /Issue (ALE-\d)/.exec(l.input)![1]), ['ALE-1', 'ALE-2']);
-  assert.ok(printed.includes('Not starting ALE-3 yet: all 2 lead slots are busy'));
+  assert.ok(printed.includes('Not starting ALE-3 yet: all 2 lead slots are busy (2 leads)'));
   t.setLive('ALE-1');
   await t.run('--once');
   assert.deepEqual(t.leads().map((l) => /Issue (ALE-\d)/.exec(l.input)![1]), ['ALE-1', 'ALE-2', 'ALE-3'], 'the live lead holds one of the two slots');
@@ -1544,7 +1544,7 @@ test('a blocked ticket with an event acks it once, in the comment thread, naming
   await t.run('--once');
   await t.run('--once');
   const acks = job.comments.filter((c) => c.body.startsWith('Seen.'));
-  assert.deepEqual(acks.map((c) => [c.body, c.parentId]), [['Seen. Waiting to start: all 1 lead slots are busy.', 'h1']]);
+  assert.deepEqual(acks.map((c) => [c.body, c.parentId]), [['Seen. Waiting to start: all 1 lead slots are busy (1 lead).', 'h1']]);
   assert.equal(t.leads().length, 1);
 });
 
@@ -1731,7 +1731,7 @@ test('a webhook about a waiting ticket starts the ticket at the head of the queu
   try {
     await srv.post({ type: 'Issue', data: { id: 'id-1' } });
     assert.deepEqual(t.leads().map((l) => /Issue (ALE-\d)/.exec(l.input)![1]), ['ALE-2']);
-    assert.ok(t.printed.logs.includes('Not starting ALE-1 yet: all 1 lead slots are busy'));
+    assert.ok(t.printed.logs.includes('Not starting ALE-1 yet: all 1 lead slots are busy (1 lead)'));
   } finally { await srv.close(); }
 });
 
@@ -2430,15 +2430,20 @@ test('the status comment shows the commands', () => {
 });
 
 test('startBlock enforces lead slots, backpressure and swap in use', () => {
-  const base = { running: 0, maxLeads: 2, swapMB: 8192, started: 0 };
+  const held = (lead: number, subLead = 0, reviewer = 0) => ({ lead, 'sub-lead': subLead, reviewer });
+  const base = { held: held(0), maxLeads: 2, swapMB: 8192, started: 0 };
   assert.equal(startBlock(base), null);
-  assert.match(startBlock({ ...base, running: 2 }) ?? '', /slots are busy/);
+  assert.equal(startBlock({ ...base, held: held(2) }), 'all 2 lead slots are busy (2 leads)');
+  assert.equal(startBlock({ ...base, held: held(1, 1) }), 'all 2 lead slots are busy (1 lead, 1 sub-lead)', 'a sub-lead holds a slot');
+  assert.equal(startBlock({ ...base, maxLeads: 4, held: held(1, 2, 1) }), 'all 4 lead slots are busy (1 lead, 2 sub-leads, 1 reviewer)');
+  assert.equal(startBlock({ ...base, maxLeads: 4, held: held(1, 2) }), null, 'a lead and its two sub-leads leave one of four slots');
+  assert.match(startBlock({ ...base, maxLeads: 8, held: held(1, 2, 1), low: true }) ?? '', /its priority is Low/, 'sub-leads and reviewers count toward half the slots too');
   assert.match(startBlock({ ...base, swapMB: 8193 }) ?? '', /uses 8,193 MB of swap, over the 8,192 MB limit/);
   assert.match(startBlock({ ...base, swapMB: 0, slowed: 'swap-ins ran high' }) ?? '', /^the Mac is slowed down: swap-ins ran high$/);
   assert.equal(startBlock({ ...base, swapMB: 4096, started: 1 }), null, 'at 4 GB or less a pass may start more than one');
-  assert.equal(startBlock({ ...base, maxLeads: 8, running: 3, low: true }), null, 'a Low ticket starts while fewer than half the slots are busy');
-  assert.match(startBlock({ ...base, maxLeads: 8, running: 4, low: true }) ?? '', /its priority is Low, so it waits until fewer than half of the 8 lead slots are busy/);
-  assert.equal(startBlock({ ...base, maxLeads: 8, running: 4 }), null, 'any other ticket takes a free slot');
+  assert.equal(startBlock({ ...base, maxLeads: 8, held: held(3), low: true }), null, 'a Low ticket starts while fewer than half the slots are busy');
+  assert.match(startBlock({ ...base, maxLeads: 8, held: held(4), low: true }) ?? '', /its priority is Low, so it waits until fewer than half of the 8 lead slots are busy/);
+  assert.equal(startBlock({ ...base, maxLeads: 8, held: held(4) }), null, 'any other ticket takes a free slot');
 });
 
 const hasTmux = (() => { try { execFileSync('tmux', ['-V'], { stdio: 'ignore' }); return true; } catch { return false; } })();
