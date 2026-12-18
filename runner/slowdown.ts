@@ -89,7 +89,9 @@ export async function owners(config: Config): Promise<{ owned: Owned[]; windows:
     // An app's label ends in instance numbers, as in application.com.google.Chrome.170496.319248406.
     return /^\d+$/.test(pid) && label ? [[Number(pid), label.replace(/(\.\d+)+$/, '')] as const] : [];
   }));
-  const tmux = (args: string[]) => out(env.JOB_RUNNER_TMUX ?? 'tmux', args).catch(() => '');
+  // A failed tmux call leaves no process a tmux owner; the snapshot says why instead of showing no windows.
+  let tmuxFailed = '';
+  const tmux = (args: string[]) => out(env.JOB_RUNNER_TMUX ?? 'tmux', args).catch((e: Error) => { tmuxFailed = e.message.split('\n')[0]; return ''; });
   const panes = new Map((await tmux(['list-panes', '-a', '-F', '#{pane_pid}\t#{session_name}:#{window_index} #{window_name}'])).split('\n').flatMap((l) => {
     const [pid, window] = l.split('\t');
     return window ? [[Number(pid), window] as const] : [];
@@ -111,7 +113,8 @@ export async function owners(config: Config): Promise<{ owned: Owned[]; windows:
     }
     return 'other';
   };
-  return { owned: rows.map((r) => ({ ...r, owner: owner(r.pid) })), windows: await tmux(['list-windows', '-a', '-F', '#{session_name}:#{window_index} #{window_name}']) };
+  const windows = await tmux(['list-windows', '-a', '-F', '#{session_name}:#{window_index} #{window_name}']);
+  return { owned: rows.map((r) => ({ ...r, owner: owner(r.pid) })), windows: tmuxFailed ? `tmux failed, so no process has a tmux owner: ${tmuxFailed}` : windows };
 }
 
 /** The top 5 owners by memory, each with its two biggest processes. */
