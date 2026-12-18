@@ -31,7 +31,8 @@ export async function processes(): Promise<Proc[]> {
   let pid = 0;
   for (const line of lsof.split('\n')) {
     if (line.startsWith('p')) pid = Number(line.slice(1));
-    else if (line.startsWith('n')) cwd.set(pid, line.slice(1));
+    // On Linux lsof marks a deleted folder's path with ` (deleted)`; macOS prints the path alone.
+    else if (line.startsWith('n')) cwd.set(pid, line.slice(1).replace(/ \(deleted\)$/, ''));
   }
   return ps.split('\n').flatMap((line) => {
     const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
