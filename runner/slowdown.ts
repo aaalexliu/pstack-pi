@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { checkouts, processes, SHARED, type Proc } from './reap.ts';
+import { checkouts, processes, scratchName, SHARED, type Proc } from './reap.ts';
 import { configFile, linearClient, loadConfig, type Config } from './runner.ts';
 
 const exec = promisify(execFile);
@@ -99,7 +99,7 @@ export async function owners(config: Config): Promise<{ owned: Owned[]; windows:
   const ticket = (p: Proc) => {
     const where = `${p.cwd} ${p.command}`;
     const checkout = dirs.find((d) => where.includes(d.dir));
-    const scratch = new RegExp(`(?:^|[\\s'"=])(?:/private)?/tmp/${config.team}-?(\\d+)\\b`, 'i').exec(where);
+    const scratch = new RegExp(`(?:^|[\\s'"=])(?:/private)?/tmp/${scratchName(config.team)}`, 'i').exec(where);
     return checkout?.key ?? (scratch && `${config.team}-${scratch[1]}`);
   };
   const owner = (pid: number) => {

@@ -48,6 +48,14 @@ function sessionLog(agent: string, cwd: string, name: string, minutes: number, l
   utimesSync(file, at, at);
 }
 const hasLsof = spawnSync('sh', ['-c', 'command -v lsof']).status === 0;
+/** Starts `command` in `cwd` the way a lead's background job ends up: in a session of its own with no terminal, its parent gone. Adds its pid to `pids`. */
+const orphan = (pids: number[], cwd: string, command: string) => new Promise<number>((resolve) => {
+  const child = spawn('sh', ['-c', `${command} >/dev/null 2>&1 </dev/null & echo $!`], { cwd, detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  let out = '';
+  child.stdout.on('data', (chunk) => { out += chunk; });
+  child.on('close', () => { pids.push(Number(out)); resolve(Number(out)); });
+});
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 /** The ticket's state file, and a change to it, as the runner writes it. */
 const stateOf = (config: Config, n: number) => path.join(config.worktreeRoot, '.state', `ALE-${n}.json`);
 const readStateOf = (config: Config, n: number) => JSON.parse(readFileSync(stateOf(config, n), 'utf8'));
@@ -110,7 +118,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
   // Prints macOS's swap line with the MB used from the first line of the `swapmb` file, then drops that line, so each read can see a new value; the last line stays.
   writeFileSync(file('sysctl'), `#!/bin/sh\n[ "$*" = "-n vm.swapusage" ] || exit 2\nf=${JSON.stringify(file('swapmb'))}\nmb=$(head -n 1 "$f" 2>/dev/null)\nif [ -f "$f" ] && [ $(wc -l < "$f") -gt 1 ]; then tail -n +2 "$f" > "$f.next" && mv "$f.next" "$f"; fi\necho "total = 14336.00M  used = \${mb:-0}.00M  free = 1.00M  (encrypted)"\n`, { mode: 0o755 });
   Object.assign(process.env, {
-    JOB_RUNNER_PI: file('pi'), JOB_RUNNER_TMUX: file('tmux'), JOB_RUNNER_SYSCTL: file('sysctl'), JOB_RUNNER_BACKPRESSURE: file('backpressure'),
+    JOB_RUNNER_PI: file('pi'), JOB_RUNNER_TMUX: file('tmux'), JOB_RUNNER_SYSCTL: file('sysctl'), JOB_RUNNER_BACKPRESSURE: file('backpressure'), JOB_RUNNER_SCRATCH: file('tmp'),
     PI_SUBAGENT_NAME: 'outer session', PI_X2_TOKEN: 'outer', PSTACK_9: 'outer', CMUX_SURFACE_ID: 'outer', PI_AUTH_PROFILE: 'kept',
   });
 
@@ -185,7 +193,8 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       const i = issues.find((x) => x.identifier === v.key);
       if (v.key === 'ALE-6') return data({ issue: null });
       if (!i) return Response.json({ errors: [{ message: 'Entity not found' }] });
-      return data({ issue: { state: { type: TYPES[i.state] }, delegate: i.delegate ? { name: i.delegate } : null } });
+      const of = (x: FakeIssue) => ({ state: { type: TYPES[x.state] }, delegate: x.delegate ? { name: x.delegate } : null });
+      return data({ issue: { ...of(i), parent: i.parent ? of(find(i.parent)) : null } });
     }
     if (op === 'More') {
       const conn = /issue\(id: \$id\) \{ (\w+)/.exec(query)![1] as 'comments' | 'history';
@@ -1332,24 +1341,17 @@ test('a pass stops what leads left running in the checkouts of tickets Linear co
   writeFileSync(path.join(done, 'server.log'), '');
   const pids: number[] = [];
   ctx.after(() => { for (const pid of pids) try { process.kill(pid, 'SIGKILL'); } catch {} });
-  /** Starts `command` in `cwd` the way a lead's background job ends up: in a session of its own with no terminal, its parent gone. */
-  const orphan = (cwd: string, command: string) => new Promise<number>((resolve) => {
-    const child = spawn('sh', ['-c', `${command} >/dev/null 2>&1 </dev/null & echo $!`], { cwd, detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
-    let out = '';
-    child.stdout.on('data', (chunk) => { out += chunk; });
-    child.on('close', () => { pids.push(Number(out)); resolve(Number(out)); });
-  });
-  const stopped = [await orphan(done, 'sleep 300'), await orphan(sub, 'sleep 301'), await orphan(os.tmpdir(), `tail -f ${realpathSync(done)}/server.log`)];
-  const kept = [await orphan(t.dirOf(1), 'sleep 303'), await orphan(held, 'sleep 304'), await orphan(done, `bash -c 'exec -a tmux sleep 305'`), await orphan(os.tmpdir(), 'sleep 306'), await orphan(backlog, 'sleep 308'), await orphan(unknown, 'sleep 309')];
+  const stopped = [await orphan(pids, done, 'sleep 300'), await orphan(pids, sub, 'sleep 301'), await orphan(pids, os.tmpdir(), `tail -f ${realpathSync(done)}/server.log`)];
+  const kept = [await orphan(pids, t.dirOf(1), 'sleep 303'), await orphan(pids, held, 'sleep 304'), await orphan(pids, done, `bash -c 'exec -a tmux sleep 305'`), await orphan(pids, os.tmpdir(), 'sleep 306'), await orphan(pids, backlog, 'sleep 308'), await orphan(pids, unknown, 'sleep 309')];
   // A person's shell in the checkout: `script` gives it a terminal, and the test finds its pid by its unique argument.
+  // `script` itself has none, and a person's terminal app does not name the checkout, so neither does its command line.
   if (process.platform === 'darwin') {
-    await orphan(os.tmpdir(), `script -q /dev/null sh -c 'cd ${done} && sleep 307'`);
+    await orphan(pids, os.tmpdir(), `DIR=${done} script -q /dev/null sh -c 'cd "$DIR" && sleep 307'`);
     for (let i = 0; i < 50 && !spawnSync('pgrep', ['-x', '-f', 'sleep 307']).stdout.length; i++) await new Promise((r) => setTimeout(r, 20));
     const shell = Number(spawnSync('pgrep', ['-x', '-f', 'sleep 307'], { encoding: 'utf8' }).stdout.trim());
     pids.push(shell);
     kept.push(shell);
   }
-  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
   assert.deepEqual([...stopped, ...kept].filter((pid) => !alive(pid)), [], 'every process started');
   t.printed.expectErrors = true;
   await t.run('--once');
@@ -1358,6 +1360,33 @@ test('a pass stops what leads left running in the checkouts of tickets Linear co
   assert.deepEqual(kept.filter(alive), kept, 'open ALE-1, Done ALE-8 under takeover, tmux, a process outside every checkout, one with a terminal, Backlog ALE-5 and ALE-7 that Linear cannot find stay');
   assert.deepEqual(t.errorLines(), ['ALE-7: could not confirm the ticket is closed, so what its lead left runs on Error: Linear 200: [{"message":"Entity not found"}]']);
   assert.ok(t.printed.logs.some((l) => l.startsWith(`Stopped ${stopped[0]}, left in ${realpathSync(done)} after its ticket closed: sleep 300`)), 'each stop is logged');
+});
+
+test('a pass stops what leads left in /tmp folders named for a closed ticket, and spares an open ticket, a live lead and an open sub-issue', { skip: !hasLsof && 'needs lsof' }, async (ctx) => {
+  const t = setup([issue(1, { state: 'In Progress' }), issue(9, { state: 'Done' }), issue(11, { state: 'Canceled' }), issue(8, { state: 'Done' }),
+    issue(12, { parent: 'id-1', delegate: null, state: 'In Progress' }), issue(13, { parent: 'id-1', delegate: null, state: 'Done' })]);
+  // The folder that stands in for /tmp, named the way a lead names it; lsof prints its real path.
+  const tmp = process.env.JOB_RUNNER_SCRATCH!, at = (name: string) => path.join(tmp, name);
+  for (const name of ['ale-9-rr2', 'ale11-review', 'ale-1-dev', 'ale-8-proof', 'ale-12-proof', 'ale-13', 'ale-90', 'other-9']) mkdirSync(at(name), { recursive: true });
+  writeFileSync(at('ale11-review/server.log'), '');
+  // A person holds Done ALE-8's checkout, so its tagged session stays live.
+  mkdirSync(path.join(t.dirOf(8), '.runner'), { recursive: true });
+  writeFileSync(path.join(t.dirOf(8), '.runner', 'takeover'), '');
+  t.setLive('ALE-1', 'ALE-8');
+  t.tag('ALE-1', 'ALE-8');
+  const pids: number[] = [];
+  ctx.after(() => { for (const pid of pids) try { process.kill(pid, 'SIGKILL'); } catch {} });
+  const stopped = [await orphan(pids, at('ale-9-rr2'), 'sleep 310'), await orphan(pids, os.homedir(), `tail -f ${at('ale11-review')}/server.log`), await orphan(pids, at('ale-13'), 'sleep 311')];
+  const kept = [await orphan(pids, at('ale-1-dev'), 'sleep 312'), await orphan(pids, at('ale-8-proof'), 'sleep 313'), await orphan(pids, at('ale-12-proof'), 'sleep 314'),
+    await orphan(pids, at('ale-90'), 'sleep 315'), await orphan(pids, at('other-9'), 'sleep 316'), await orphan(pids, at('ale-9-rr2'), `bash -c 'exec -a tmux sleep 317'`)];
+  assert.deepEqual([...stopped, ...kept].filter((pid) => !alive(pid)), [], 'every process started');
+  t.printed.expectErrors = true;
+  await t.run('--once');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual(stopped.filter(alive), [], 'Done ALE-9 by cwd, Canceled ALE-11 by a command line naming the folder, and Done sub-issue ALE-13 lose theirs');
+  assert.deepEqual(kept.filter(alive), kept, 'open ALE-1, ALE-8 with a live lead, open sub-issue ALE-12 of open ALE-1, ALE-90 that Linear cannot find, a folder named for no ticket, and tmux stay');
+  assert.deepEqual(t.errorLines(), ['ALE-90: could not confirm the ticket is closed, so what its lead left runs on Error: Linear 200: [{"message":"Entity not found"}]']);
+  assert.ok(t.printed.logs.some((l) => l.startsWith(`Stopped ${stopped[0]}, left in ${realpathSync(at('ale-9-rr2'))} after its ticket closed: sleep 310`)), 'each stop is logged');
 });
 
 test('a lead the runner starts carries its tag, so it can be reaped later', async () => {
