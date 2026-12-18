@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -8,7 +9,8 @@ import { promisify } from 'node:util';
  * Stops what a closed ticket's lead left running. Pi runs each bash call in its own process group, so a dev server,
  * a database or a test browser a lead starts in the background outlives the lead and its tmux session, reparented
  * to launchd. On 2026-12-15 such leftovers from Done tickets held about 3.3 GB on alex-m1 (ALE-1177). Leads also
- * start them in scratch folders in `/tmp` named for the ticket, such as `/tmp/ale-1244-rr2` (ALE-1379).
+ * start them in scratch folders in `/tmp` named for the ticket, such as `/tmp/ale-1244-rr2` (ALE-1379). Then it deletes
+ * those folders: on 2026-12-17 alex-m1 held 149 checkouts (90 GB) and 200 such folders (9.5 GB) for 4 live leads (ALE-1387).
  */
 
 const exec = promisify(execFile);
@@ -40,6 +42,9 @@ export async function processes(): Promise<Proc[]> {
   });
 }
 
+/** Whether `p` works in folder `d` or names it on its command line. */
+const uses = (p: Proc, d: string) => p.cwd === d || p.cwd.startsWith(`${d}/`) || new RegExp(`(^|[\\s'"=])${d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[/\\s'"])`).test(p.command);
+
 /**
  * The processes left in `dirs`: their working folder or command line is in one of them, and nothing up their parent
  * chain has a terminal, so no person's shell and no live Pi owns them. The caller and its parents never count.
@@ -53,27 +58,72 @@ export function leftovers(procs: Proc[], dirs: string[], self = process.pid): (P
   };
   const owned = (p: Proc) => chain(p).some((q) => q.tty || q.pid === self);
   const mine = new Set(chain(byPid.get(self) ?? { pid: self, ppid: 0, tty: false, command: '', cwd: '' }).map((p) => p.pid));
-  const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return procs.flatMap((p) => {
-    const dir = dirs.find((d) => p.cwd === d || p.cwd.startsWith(`${d}/`) || new RegExp(`(^|[\\s'"=])${escape(d)}($|[/\\s'"])`).test(p.command));
+    const dir = dirs.find((d) => uses(p, d));
     return dir && !mine.has(p.pid) && !owned(p) && !SHARED.test(p.command) ? [{ ...p, dir }] : [];
   });
 }
 
 /**
- * Kills, with SIGKILL, every process in `procs` left in a checkout or scratch folder whose ticket `closed` confirms, and returns them. It asks only
- * about tickets with leftovers, so a pass costs Linear nothing when none are left. The ticket is closed, so nothing
- * needs a clean exit, and one signal needs no grace period to time.
+ * Cleans up the checkouts and scratch folders in `candidates` whose ticket `closed` confirms, and says what it did.
+ * First it kills, with SIGKILL, every process in `procs` left in them: the ticket is closed, so nothing needs a clean
+ * exit, and one signal needs no grace period to time. Then it deletes each folder no other process uses and `unsaved`
+ * finds nothing in. It deletes in this process, not with a child `rm`, whose command line would name the folder.
  */
-export async function reap(candidates: { key: string; dir: string }[], procs: Proc[], closed: (key: string) => Promise<boolean>) {
+export async function reap(candidates: { key: string; dir: string }[], procs: Proc[], closed: (key: string) => Promise<boolean>, say: (line: string) => void) {
   // lsof prints the real path, such as /private/tmp/ale-1, and a command line may name either. A folder someone deleted has no real path, but its parent does.
-  const real = candidates.flatMap((c) => [...new Set([path.join(realpathSync(path.dirname(c.dir)), path.basename(c.dir)), c.dir])].map((dir) => ({ ...c, dir })));
-  const found = leftovers(procs, real.map((c) => c.dir)).map((p) => ({ ...p, key: real.find((c) => c.dir === p.dir)!.key }));
-  const confirmed = new Set<string>();
-  for (const key of new Set(found.map((p) => p.key))) if (await closed(key)) confirmed.add(key);
-  const stopped = found.filter((p) => confirmed.has(p.key));
-  for (const p of stopped) try { process.kill(p.pid, 'SIGKILL'); } catch { /* it already ended */ }
-  return stopped;
+  const aliases = (dir: string) => [...new Set([path.join(realpathSync(path.dirname(dir)), path.basename(dir)), dir])];
+  const real = candidates.flatMap((c) => aliases(c.dir).map((dir) => ({ ...c, dir })));
+  const asked = new Map<string, Promise<boolean>>();
+  const confirmed = (key: string) => asked.get(key) ?? asked.set(key, closed(key)).get(key)!;
+  const stopped = new Set<number>();
+  for (const p of leftovers(procs, real.map((c) => c.dir))) {
+    const key = real.find((c) => c.dir === p.dir)!.key;
+    if (!(await confirmed(key))) continue;
+    try { process.kill(p.pid, 'SIGKILL'); } catch { /* it already ended */ }
+    stopped.add(p.pid);
+    say(`Stopped ${p.pid}, left in ${p.dir} after its ticket closed: ${p.command.slice(0, 160)}`);
+  }
+  // A linked worktree, such as a reviewer's in /tmp, goes before the checkout its `.git` file points into, so git can still read it.
+  const linked = (dir: string) => { try { return lstatSync(path.join(dir, '.git')).isFile(); } catch { return false; } };
+  for (const { key, dir } of candidates.filter((c) => existsSync(c.dir)).sort((a, b) => Number(linked(b.dir)) - Number(linked(a.dir)))) {
+    if (!(await confirmed(key))) continue;
+    const user = procs.find((p) => !stopped.has(p.pid) && aliases(dir).some((d) => uses(p, d)));
+    try {
+      const why = user ? `process ${user.pid} uses it: ${user.command.slice(0, 160)}` : await unsaved(dir);
+      if (why) { say(`Kept ${dir} of closed ${key}: ${why}`); continue; }
+      const common = linked(dir) ? (await exec('git', ['-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'])).stdout.trim() : '';
+      await rm(dir, { recursive: true, force: true });
+      // The repo a linked worktree belonged to forgets it, so its branch is free to check out again.
+      if (common) await exec('git', ['-C', common, 'worktree', 'prune']).catch(() => {});
+      say(`Deleted ${dir} of closed ${key}`);
+    } catch (error) {
+      // A repo git cannot read, or a folder find cannot read, may hold work: nothing proves it does not.
+      const { stderr, message } = error as { stderr?: string; message: string };
+      say(`Kept ${dir} of closed ${key}: could not check or delete it: ${(stderr || message).trim().split('\n')[0]}`);
+    }
+  }
+}
+
+/**
+ * Why deleting `dir` would lose work, or '' when it would not. Work is uncommitted changes, a stash, or a commit that HEAD
+ * or a branch holds and no remote has, in `dir` or any repo within 4 levels of it outside `node_modules`, such
+ * as a `tart` clone in `/tmp/ale-1163` (ALE-1387), or a linked worktree, anywhere, that still needs the repo's
+ * `.git`. It throws when find or git cannot read a folder.
+ */
+export async function unsaved(dir: string) {
+  const { stdout } = await exec('find', [dir, '-maxdepth', '4', '-name', 'node_modules', '-prune', '-o', '-name', '.git', '-prune', '-print'], { maxBuffer: 16 << 20 });
+  for (const repo of stdout.split('\n').filter(Boolean).map((git) => path.dirname(git))) {
+    const git = async (...args: string[]) => (await exec('git', ['-C', repo, ...args], { maxBuffer: 64 << 20 })).stdout.trim();
+    if (await git('status', '--porcelain')) return `uncommitted changes in ${repo}`;
+    if (await git('stash', 'list')) return `a stash in ${repo}`;
+    if (await git('rev-list', '-1', 'HEAD', '--branches', '--not', '--remotes')) return `commits no remote has in ${repo}`;
+    // A linked worktree keeps its commits and index in this repo's `.git`. The first entry is this repo itself.
+    if (!lstatSync(path.join(repo, '.git')).isDirectory()) continue;
+    const other = (await git('worktree', 'list', '--porcelain')).split('\n').filter((l) => l.startsWith('worktree ')).slice(1).map((l) => l.slice(9)).find(existsSync);
+    if (other) return `the linked worktree ${other} needs ${repo}`;
+  }
+  return '';
 }
 
 /**
