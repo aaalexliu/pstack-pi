@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -13,11 +13,12 @@ after(() => {
 });
 const skip = !existsSync('/usr/bin/lockf') && 'heavy-slot needs the macOS lockf';
 
-/** A lock file and a log that each run's command appends to. */
+/** A lock file, a backpressure file and a log that each run's command appends to. */
 function setup() {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'heavy-slot-'));
   const log = path.join(dir, 'log');
-  const env: NodeJS.ProcessEnv = { ...process.env, HEAVY_SLOT_LOCK: path.join(dir, 'heavy-slot.lock') };
+  const backpressure = path.join(dir, 'backpressure');
+  const env: NodeJS.ProcessEnv = { ...process.env, HEAVY_SLOT_LOCK: path.join(dir, 'heavy-slot.lock'), JOB_RUNNER_BACKPRESSURE: backpressure };
   delete env.HEAVY_SLOT;
   const lines = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []);
   /** Starts `heavy-slot` in its own process group; `done` resolves with its exit code and stderr, or kills the group and rejects after 15 s. */
@@ -37,7 +38,9 @@ function setup() {
   };
   /** Runs `body` as KEY's heavy step, logging its start and end; `opts` go between KEY and `--`, such as `--wait 5`. */
   const step = (key: string, body: string, ...opts: string[]) => run('run', key, ...opts, '--', 'sh', '-c', `echo "${key} start" >> "$0"; ${body}; echo "${key} end" >> "$0"`, log);
-  return { lines, run, step };
+  /** Writes, or with null removes, the backpressure file `runner/slowdown.ts` keeps while the Mac is slowed down. */
+  const slowDown = (why: string | null) => (why === null ? rmSync(backpressure, { force: true }) : writeFileSync(backpressure, why));
+  return { lines, run, step, slowDown, backpressure };
 }
 
 /** Kills a run's process group and waits for it to end. */
@@ -168,6 +171,41 @@ test('a heavy-slot run inside the slot runs at once, while the slot stays busy f
   await until(() => t.lines().includes('inner ALE-1'));
   assert.equal((await t.run('run', 'ALE-2', '--', 'true').done).code, 75);
   await stop(outer);
+});
+
+test('while the backpressure file exists, a new run exits 75 at once quoting its first line, and runs once it is gone (ALE-1377)', { skip }, async () => {
+  const t = setup();
+  t.slowDown('swap-ins 900,000 pages a minute\ntop: ALE-9 next-server 2.1 GB\n');
+  const started = Date.now();
+  const refused = await t.step('ALE-1', 'true', '--wait', '10').done;
+  assert.ok(Date.now() - started < 3000, 'the refusal took more than 3 s');
+  assert.equal(refused.code, 75);
+  assert.equal(refused.stderr, `heavy-slot: ALE-1 did not start: the Mac is slowed down: swap-ins 900,000 pages a minute. Retry once ${t.backpressure} is gone, or check the head's CI run instead\n`);
+  t.slowDown('');
+  const empty = await t.step('ALE-1', 'true').done;
+  assert.equal(empty.code, 75);
+  assert.match(empty.stderr, new RegExp(`the Mac is slowed down: ${t.backpressure} exists\\. `), 'an empty file still means slowed down');
+  assert.deepEqual(t.lines(), [], 'a refused run ran its command');
+  t.slowDown(null);
+  assert.equal((await t.step('ALE-1', 'true').done).code, 0);
+  assert.deepEqual(t.lines(), ['ALE-1 start', 'ALE-1 end']);
+});
+
+test('a slowdown that starts while a run holds the slot lets it and runs inside it go on, and sends a waiter away at once (ALE-1377)', { skip }, async () => {
+  const t = setup();
+  // The holder's own heavy-slot step runs only once the Mac is slowed down.
+  const holder = t.step('ALE-1', `until [ -e "$JOB_RUNNER_BACKPRESSURE" ]; do sleep 0.1; done; "${HEAVY_SLOT}" run ALE-1 -- sh -c 'echo "inner $HEAVY_SLOT" >> "$0"' "$0"`);
+  await until(() => t.lines().includes('ALE-1 start'));
+  const waiter = t.step('ALE-2', 'true', '--wait', '20');
+  await until(() => waiter.stderr() !== '');
+  t.slowDown('swap in use 9,000 MB');
+  const started = Date.now();
+  const refused = await waiter.done;
+  assert.ok(Date.now() - started < 3000, 'the waiter kept waiting while the Mac was slowed down');
+  assert.equal(refused.code, 75);
+  assert.match(refused.stderr, /\nheavy-slot: ALE-2 did not start: the Mac is slowed down: swap in use 9,000 MB\. /);
+  assert.equal((await holder.done).code, 0);
+  assert.deepEqual(t.lines(), ['ALE-1 start', 'inner ALE-1', 'ALE-1 end']);
 });
 
 test('the command sees HEAVY_SLOT set to its key', { skip }, async () => {

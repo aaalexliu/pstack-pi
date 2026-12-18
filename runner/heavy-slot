@@ -12,6 +12,9 @@
 # it stays held while any of them runs and frees itself when the last one ends, however it ends, so no slot goes stale.
 # The lock file names its last holder. HEAVY_SLOT_LOCK overrides its path, for tests. HEAVY_SLOT_REFUSAL, when set, opens a
 # refusal: pstack's bash guard, which runs a whole call in the slot, sets it to say that nothing in the call ran.
+# While the backpressure file /tmp/runner-backpressure exists (JOB_RUNNER_BACKPRESSURE names another), the Mac is slowed
+# down, so no run gets the slot: a new run or one waiting in line exits 75 at once, quoting the file's first line. A run
+# that holds the slot goes on, and so does a run inside it (ALE-1377).
 usage() {
   echo 'usage: heavy-slot run KEY [--wait SECONDS] -- <command> [args...]' >&2
   exit 64
@@ -42,6 +45,13 @@ n=$(ls "$queue" | sort -n | tail -n 1)
 n=$((${n:-0} + 1))
 until ln "$me" "$queue/$n" 2>/dev/null; do n=$((n + 1)); done
 rm -f "$me"
+bp=${JOB_RUNNER_BACKPRESSURE:-/tmp/runner-backpressure}
+# Prints why the Mac is slowed down, the backpressure file's first line, and fails while it is not.
+slowed() {
+  [ -e "$bp" ] || return 1
+  why=$(head -n 1 "$bp" 2>/dev/null | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+  echo "${why:-$bp exists}"
+}
 # Prints the key of each run in line ahead of this one. A dead run's ticket is unlocked, so lockf takes it and, with no
 # -k, deletes it.
 ahead() {
@@ -57,17 +67,19 @@ place() {
   else echo "number $(( $(echo "$1" | wc -l) + 1 )) in line, after $(echo "$1" | paste -sd , - | sed 's/,/, /g')"
   fi
 }
-busy() {
+refuse() {
   rm -f "$queue/$n"
   [ -z "$HEAVY_SLOT_REFUSAL" ] || echo "$HEAVY_SLOT_REFUSAL" >&2
-  echo "heavy-slot: $key did not start: the heavy slot is busy, held by $(holder), and $key is $(place "$1"). Check the head's CI run instead, or rerun with --wait SECONDS, short enough that the run still fits in your timeout; lsof $lock lists what has it open" >&2
+  echo "heavy-slot: $key did not start: $1" >&2
   exit 75
 }
 # date +%s drops the fraction of the second; the + 1 stops a run started at x.9 s giving up a second early (ALE-853).
 deadline=$(( $(date +%s) + wait + 1 ))
 said=
-until line=$(ahead) && [ -z "$line" ] && lockf -s -t 0 9; do
-  [ "$wait" -gt 0 ] && [ "$(date +%s)" -lt "$deadline" ] || busy "$line"
+while :; do
+  why=$(slowed) && refuse "the Mac is slowed down: $why. Retry once $bp is gone, or check the head's CI run instead"
+  line=$(ahead) && [ -z "$line" ] && lockf -s -t 0 9 && break
+  [ "$wait" -gt 0 ] && [ "$(date +%s)" -lt "$deadline" ] || refuse "the heavy slot is busy, held by $(holder), and $key is $(place "$line"). Check the head's CI run instead, or rerun with --wait SECONDS, short enough that the run still fits in your timeout; lsof $lock lists what has it open"
   [ -n "$said" ] || echo "heavy-slot: $key waits up to $wait s for the heavy slot, held by $(holder), and is $(place "$line"); lsof $lock lists what has it open" >&2
   said=1
   # macOS lockf busy-loops on flock when it waits on an fd, burning a core, so poll once a second instead.
