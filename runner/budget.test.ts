@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { configFields, read, runner, tables } from './ledger.ts';
 
 const budget: { counts: Record<string, number>; ceilings: Record<string, number> } = JSON.parse(read('./budget.json'));
-const wayOut = 'get Alex to raise it in the decision log of ~/dev/agent-orchestration/README.md, then raise it in runner/budget.json';
+const wayOut = 'get Alex to raise it in the decision log of ~/dev/agent-memory/orchestration/README.md, then raise it in runner/budget.json';
 
 /** Strict, one in one out. The first three count rows of the mechanism ledger in the README; the last counts the `Config` type. */
 const counts: Record<string, { one: string; many: string; count: number }> = {
