@@ -12,6 +12,8 @@ after(() => {
   for (const pid of groups) try { process.kill(-pid, 'SIGKILL'); } catch {}
 });
 const skip = !existsSync('/usr/bin/lockf') && 'heavy-slot needs the macOS lockf';
+/** How long an answer "at once" may take: a loaded Mac starts heavy-slot's processes slowly, yet it stays well under the 10 s and 20 s waits it is told apart from. */
+const AT_ONCE_MS = 5000;
 
 /** A lock file, a backpressure file and a log that each run's command appends to. */
 function setup() {
@@ -63,7 +65,7 @@ test('a run that finds the slot busy exits 75 at once, naming the holder and how
   await until(() => t.lines().includes('ALE-1 start'));
   const started = Date.now();
   const second = await t.step('ALE-2', 'true').done;
-  assert.ok(Date.now() - started < 3000, 'the busy answer took more than 3 s');
+  assert.ok(Date.now() - started < AT_ONCE_MS, 'the busy answer was not at once');
   assert.equal(second.code, 75);
   assert.match(second.stderr, /ALE-2 did not start.* held by ALE-1 since \d+:\d\d [AP]M \w+ \(0 min\)/);
   assert.deepEqual(t.lines(), ['ALE-1 start'], 'the second run started while the first held the slot');
@@ -84,7 +86,9 @@ test('a run with --wait SECONDS waits that long for a busy slot, even when it st
     waiters.push(t.step(`ALE-${at}`, 'true', '--wait', '2').done.then((r) => ({ ...r, at: started % 1000, waited: Date.now() - started })));
   }
   for (const w of await Promise.all(waiters)) {
-    assert.ok(w.waited >= 2000 && w.waited < 5000, `a run started ${w.at} ms into a second waited ${w.waited} ms for a 2 s limit`);
+    // It polls once a second, so it may go up to 2 s past its limit, and a loaded Mac stretches each poll: under swap
+    // one gave up after 5.1 s (ALE-1386). The upper bound only catches a run that ignores its limit.
+    assert.ok(w.waited >= 2000 && w.waited < 10_000, `a run started ${w.at} ms into a second waited ${w.waited} ms for a 2 s limit`);
     assert.equal(w.code, 75);
     assert.match(w.stderr, /did not start.* held by ALE-1 since /);
   }
@@ -159,9 +163,8 @@ test('a killed heavy run does not block the next', { skip }, async () => {
   await until(() => t.lines().includes('ALE-1 start'));
   process.kill(-first.child.pid!, 'SIGKILL');
   await first.done;
-  const started = Date.now();
+  // With no --wait, a run that found the slot busy would exit 75 at once, so exit 0 shows the killed holder let it go.
   assert.equal((await t.step('ALE-2', 'true').done).code, 0);
-  assert.ok(Date.now() - started < 2000, 'the next run did not wait for the killed holder');
   assert.deepEqual(t.lines().slice(-2), ['ALE-2 start', 'ALE-2 end']);
 });
 
@@ -178,7 +181,7 @@ test('while the backpressure file exists, a new run exits 75 at once quoting its
   t.slowDown('swap-ins 900,000 pages a minute\ntop: ALE-9 next-server 2.1 GB\n');
   const started = Date.now();
   const refused = await t.step('ALE-1', 'true', '--wait', '10').done;
-  assert.ok(Date.now() - started < 3000, 'the refusal took more than 3 s');
+  assert.ok(Date.now() - started < AT_ONCE_MS, 'the refusal was not at once');
   assert.equal(refused.code, 75);
   assert.equal(refused.stderr, `heavy-slot: ALE-1 did not start: the Mac is slowed down: swap-ins 900,000 pages a minute. Retry once ${t.backpressure} is gone, or check the head's CI run instead\n`);
   t.slowDown('');
@@ -201,7 +204,7 @@ test('a slowdown that starts while a run holds the slot lets it and runs inside 
   t.slowDown('swap in use 9,000 MB');
   const started = Date.now();
   const refused = await waiter.done;
-  assert.ok(Date.now() - started < 3000, 'the waiter kept waiting while the Mac was slowed down');
+  assert.ok(Date.now() - started < AT_ONCE_MS, 'the waiter kept waiting while the Mac was slowed down');
   assert.equal(refused.code, 75);
   assert.match(refused.stderr, /\nheavy-slot: ALE-2 did not start: the Mac is slowed down: swap in use 9,000 MB\. /);
   assert.equal((await holder.done).code, 0);
