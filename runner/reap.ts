@@ -7,7 +7,8 @@ import { promisify } from 'node:util';
 /**
  * Stops what a closed ticket's lead left running. Pi runs each bash call in its own process group, so a dev server,
  * a database or a test browser a lead starts in the background outlives the lead and its tmux session, reparented
- * to launchd. On 2026-12-15 such leftovers from Done tickets held about 3.3 GB on alex-m1 (ALE-1177).
+ * to launchd. On 2026-12-15 such leftovers from Done tickets held about 3.3 GB on alex-m1 (ALE-1177). Leads also
+ * start them in scratch folders in `/tmp` named for the ticket, such as `/tmp/ale-1244-rr2` (ALE-1379).
  */
 
 const exec = promisify(execFile);
@@ -59,12 +60,13 @@ export function leftovers(procs: Proc[], dirs: string[], self = process.pid): (P
 }
 
 /**
- * Kills, with SIGKILL, every process left in a checkout whose ticket `closed` confirms, and returns them. It asks only
+ * Kills, with SIGKILL, every process left in a checkout or scratch folder whose ticket `closed` confirms, and returns them. It asks only
  * about tickets with leftovers, so a pass costs Linear nothing when none are left. The ticket is closed, so nothing
  * needs a clean exit, and one signal needs no grace period to time.
  */
 export async function reap(candidates: { key: string; dir: string }[], closed: (key: string) => Promise<boolean>) {
-  const real = candidates.filter((c) => existsSync(c.dir)).map((c) => ({ ...c, dir: realpathSync(c.dir) }));
+  // lsof prints the real path, such as /private/tmp/ale-1, and a command line may name either.
+  const real = candidates.filter((c) => existsSync(c.dir)).flatMap((c) => [...new Set([realpathSync(c.dir), c.dir])].map((dir) => ({ ...c, dir })));
   if (!real.length) return [];
   const found = leftovers(await processes(), real.map((c) => c.dir)).map((p) => ({ ...p, key: real.find((c) => c.dir === p.dir)!.key }));
   const confirmed = new Set<string>();
@@ -78,4 +80,17 @@ export async function reap(candidates: { key: string; dir: string }[], closed: (
 export const checkouts = (roots: string[]) => [...new Set(roots)].filter(existsSync).flatMap((root) => readdirSync(root).flatMap((name) => {
   const key = /^job-([a-z]+-\d+)(?:-|$)/i.exec(name)?.[1].toUpperCase();
   return key ? [{ key, dir: path.join(root, name) }] : [];
+}));
+
+/** How a scratch folder's name, such as `ale-1244-rr2` or `ale1101`, names a ticket of `team`: group 1 is its number. slowdown.ts reads it too. */
+export const scratchName = (team: string) => `${team}-?(\\d+)\\b`;
+
+/**
+ * The folders a lead makes in `/tmp` named for a ticket, each with its key, such as ALE-1244 for `/tmp/ale-1244-rr2`
+ * and ALE-1101 for `/tmp/ale1101`. Not `os.tmpdir()`, which on macOS is a `/var/folders` path. `JOB_RUNNER_SCRATCH`
+ * replaces `/tmp` for tests.
+ */
+export const scratch = (team: string, root = process.env.JOB_RUNNER_SCRATCH ?? '/tmp') => [root].filter(existsSync).flatMap((r) => readdirSync(r, { withFileTypes: true }).flatMap((e) => {
+  const n = e.isDirectory() && new RegExp(`^${scratchName(team)}`, 'i').exec(e.name)?.[1];
+  return n ? [{ key: `${team.toUpperCase()}-${n}`, dir: path.join(r, e.name) }] : [];
 }));
