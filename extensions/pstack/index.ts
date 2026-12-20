@@ -6,6 +6,7 @@ import { Type } from 'typebox';
 import { roles, loadModelConfig, modelConfigPath, formatModelChoice } from '../subagent/model-config.ts';
 import { registerBashHeadTail } from './bash-head-tail.ts';
 import { registerCodemodeImages } from './codemode-images.ts';
+import { registerDeadLogins } from './dead-logins.ts';
 import { registerExport } from './export-session.ts';
 import { registerImageBudget } from './image-budget.ts';
 import { registerMaskCredentials } from './mask-credentials.ts';
@@ -81,6 +82,7 @@ export default function pstack(pi: ExtensionAPI): void {
   // Before papercuts, so its trailer measures the output the model gets.
   registerBashHeadTail(pi);
   registerCodemodeImages(pi);
+  registerDeadLogins(pi);
   // After the handlers that rewrite output from files, so what they put back is masked too.
   registerMaskCredentials(pi);
   registerPapercuts(pi);

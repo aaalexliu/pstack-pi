@@ -22,6 +22,16 @@ function custom(data) {
   return { type: 'custom', customType: todoEntryType, data };
 }
 
+/**
+ * Pi runs every handler an extension registers for an event; this runs both and returns the first defined result.
+ * @param {any} first @param {any} next
+ */
+const chain = (first, next) => first ? async (/** @type {any} */ event, /** @type {any} */ ctx) => {
+  const result = await first(event, ctx);
+  const after = await next(event, ctx);
+  return result ?? after;
+} : next;
+
 test('todo reducer is immutable, versioned, bounded, and deterministic', () => {
   const first = reduceTodos(emptyTodoState, { action: 'add', item: 'Read the code' });
   const second = reduceTodos(first, { action: 'complete', item: 'Read the code' });
@@ -127,7 +137,7 @@ test('registered tool follows session branches and persists only mutations', asy
   const tools = new Map();
   const pi = {
     registerCommand() {},
-    on(/** @type {string} */ name, /** @type {any} */ handler) { handlers.set(name, handler); },
+    on(/** @type {string} */ name, /** @type {any} */ handler) { handlers.set(name, chain(handlers.get(name), handler)); },
     registerTool(/** @type {any} */ value) { tools.set(value.name, value); },
     appendEntry(/** @type {string} */ customType, /** @type {unknown} */ data) {
       const entry = { type: 'custom', customType, data };
@@ -183,7 +193,7 @@ test('codemode rules tell the model to keep each result under the output cap', a
   /** @type {Map<string, any>} */
   const handlers = new Map();
   const pi = {
-    on(/** @type {string} */ name, /** @type {any} */ handler) { handlers.set(name, handler); },
+    on(/** @type {string} */ name, /** @type {any} */ handler) { handlers.set(name, chain(handlers.get(name), handler)); },
     registerTool() {},
     registerCommand() {},
     appendEntry() {},
