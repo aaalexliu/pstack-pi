@@ -8,7 +8,6 @@ const section = 'pstack_dead_logins';
 const promptWaitMs = 3_000;
 
 type Registry = ExtensionContext['modelRegistry'];
-type DeadLogin = { provider: string; error: string };
 
 function reason(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
@@ -19,39 +18,52 @@ function reason(error: unknown): string {
   return line.length > 500 ? `${line.slice(0, 500)}...` : line;
 }
 
-/** Each provider whose stored login no longer resolves, the way `pi auth check` finds it: an expired token gets one refresh. */
-async function deadLogins(registry: Registry): Promise<DeadLogin[]> {
-  const providers = [...new Set(registry.getAll().map((model) => model.provider))]
-    .filter((provider) => registry.getProviderAuthStatus(provider).source === 'stored');
-  const checks = await Promise.all(providers.map(async (provider) => {
+/**
+ * Checks each stored login the way `pi auth check` does, so an expired token gets one refresh, and keeps `dead` current:
+ * each check records its own result when it ends, so one slow provider does not hold back the others.
+ */
+function checkLogins(registry: Registry, dead: Map<string, string>, onDead?: (provider: string, error: string) => void): Promise<unknown> {
+  let providers: string[];
+  try {
+    providers = [...new Set(registry.getAll().map((model) => model.provider))]
+      .filter((provider) => registry.getProviderAuthStatus(provider).source === 'stored');
+  } catch {
+    return Promise.resolve();
+  }
+  for (const provider of dead.keys()) if (!providers.includes(provider)) dead.delete(provider);
+  return Promise.all(providers.map(async (provider) => {
+    let error: string | undefined;
     try {
-      await registry.getProviderAuth(provider);
-      return undefined;
-    } catch (error) {
-      return { provider, error: reason(error) };
+      if (!(await registry.getProviderAuth(provider))) error = 'Pi could not resolve the stored credential';
+    } catch (cause) {
+      error = reason(cause);
     }
+    if (error === undefined) {
+      dead.delete(provider);
+      return;
+    }
+    dead.set(provider, error);
+    onDead?.(provider, error);
   }));
-  return checks.filter((check) => check !== undefined);
 }
 
 const fix = (provider: string): string => `\`pi auth login ${provider}\` (add \`--no-browser\` over ssh)`;
 
 export function registerDeadLogins(pi: ExtensionAPI): void {
+  const dead = new Map<string, string>();
+
   pi.on('session_start', (_event, ctx) => {
-    if (!ctx.hasUI) return;
-    void deadLogins(ctx.modelRegistry).catch(() => []).then((dead) => {
-      for (const { provider, error } of dead) {
-        ctx.ui.notify(`Pi's ${provider} login is dead: ${error}\nModels and tools that use it fail until you run ${fix(provider)}.`, 'warning');
-      }
-    });
+    void checkLogins(ctx.modelRegistry, dead, ctx.hasUI
+      ? (provider, error) => ctx.ui.notify(`Pi's ${provider} login is dead: ${error}\nModels and tools that use it fail until you run ${fix(provider)}.`, 'warning')
+      : undefined);
   });
 
   pi.on('before_agent_start', async (event, ctx) => {
-    // Check again, so a login made with /login since the session started clears the warning.
-    const check = deadLogins(ctx.modelRegistry).catch(() => []);
-    const dead = await Promise.race([check, new Promise<undefined>((done) => setTimeout(() => done(undefined), promptWaitMs).unref())]);
-    if (!dead?.length) return;
-    event.systemPromptOptions.sections[section] = dead.map(({ provider, error }) =>
+    // Check again, so a login made with /login since the session started clears the warning. A check
+    // that outlasts the wait still updates `dead` for the next prompt.
+    await Promise.race([checkLogins(ctx.modelRegistry, dead), new Promise((done) => setTimeout(done, promptWaitMs).unref())]);
+    if (!dead.size) return;
+    event.systemPromptOptions.sections[section] = [...dead].map(([provider, error]) =>
       `Pi's stored ${provider} login is dead (${error}). Models and tools that sign in with it fail, some with only a vague error such as "xAI search unavailable". When one fails, tell the user the ${provider} login is dead and to run ${fix(provider)}; do not spend time finding the cause.`,
     ).join('\n');
   });

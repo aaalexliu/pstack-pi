@@ -7,22 +7,25 @@ const xaiRefreshError = new Error('OAuth refresh failed for xai', {
 });
 
 /**
- * Pi's model registry with logins: `stored` logins sit in auth.json, `dead` ones throw on resolve, the rest come from the environment.
- * @param {{ stored: string[], dead?: Record<string, Error> }} logins
+ * Pi's model registry with logins: `stored` logins sit in auth.json, `dead` ones throw on resolve, `unresolved` ones resolve
+ * to nothing, as a stored `!command` key that fails does, and `slowMs` delays a provider's answer. The rest come from the environment.
+ * @param {{ stored: string[], dead?: Record<string, Error>, unresolved?: string[], slowMs?: Record<string, number> }} logins
  */
-function registry({ stored, dead = {} }) {
+function registry({ stored, dead = {}, unresolved = [], slowMs = {} }) {
   return {
     getAll: () => ['anthropic', 'openai', 'xai', 'google'].flatMap((provider) => [{ provider, id: `${provider}-a` }, { provider, id: `${provider}-b` }]),
     getProviderAuthStatus: (/** @type {string} */ provider) => stored.includes(provider) ? { configured: true, source: 'stored' } : { configured: false },
     getProviderAuth: async (/** @type {string} */ provider) => {
+      if (slowMs[provider]) await new Promise((done) => setTimeout(done, slowMs[provider]));
       if (dead[provider]) throw dead[provider];
+      if (unresolved.includes(provider)) return undefined;
       return { auth: { apiKey: 'key' } };
     },
   };
 }
 
-/** Starts a session with the pstack extension and sends one prompt; returns what the user saw and the prompt sections. */
-async function startAndPrompt(/** @type {any} */ modelRegistry, hasUI = true) {
+/** Starts a session with the pstack extension and sends `prompts` prompts; returns what the user saw and each prompt's sections. */
+async function startAndPrompt(/** @type {any} */ modelRegistry, hasUI = true, prompts = 1) {
   /** @type {Record<string, ((event: any, ctx: any) => any)[]>} */
   const handlers = {};
   const pi = new Proxy({}, {
@@ -40,11 +43,16 @@ async function startAndPrompt(/** @type {any} */ modelRegistry, hasUI = true) {
     sessionManager: { getBranch: () => [] },
   };
   for (const handler of handlers.session_start ?? []) await handler({ type: 'session_start' }, ctx);
-  /** @type {Record<string, string>} */
-  const sections = {};
-  const event = { type: 'before_agent_start', systemPromptOptions: { sections, toolGuidelines: {} } };
-  for (const handler of handlers.before_agent_start ?? []) await handler(event, ctx);
-  return { notes, sections };
+  /** @type {Record<string, string>[]} */
+  const promptSections = [];
+  for (let prompt = 0; prompt < prompts; prompt++) {
+    /** @type {Record<string, string>} */
+    const sections = {};
+    const event = { type: 'before_agent_start', systemPromptOptions: { sections, toolGuidelines: {} } };
+    for (const handler of handlers.before_agent_start ?? []) await handler(event, ctx);
+    promptSections.push(sections);
+  }
+  return { notes, sections: promptSections[0], promptSections };
 }
 
 const deadSection = (/** @type {Record<string, string>} */ sections) => Object.values(sections).filter((text) => text.includes('login is dead'));
@@ -74,4 +82,26 @@ test('without a UI, as in `pi -p` and subagents, only the agent hears of a dead 
   const { notes, sections } = await startAndPrompt(registry({ stored: ['xai'], dead: { xai: xaiRefreshError } }), false);
   assert.deepEqual(notes, []);
   assert.equal(deadSection(sections).length, 1);
+});
+
+test('a stored credential that resolves to nothing counts as dead, as `pi auth check` says not_ready', async () => {
+  const { notes, sections } = await startAndPrompt(registry({ stored: ['xai'], unresolved: ['xai'] }));
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].text, /xai login is dead: Pi could not resolve the stored credential/);
+  assert.match(deadSection(sections)[0], /xai login is dead .*`pi auth login xai`/);
+});
+
+test('a slow check holds back no other result, and a dead login found after the 3 second wait reaches the next prompt', async () => {
+  const { notes, promptSections } = await startAndPrompt(registry({
+    stored: ['anthropic', 'xai'],
+    dead: { xai: xaiRefreshError, anthropic: new Error('OAuth refresh failed for anthropic') },
+    slowMs: { anthropic: 3_100 },
+  }), true, 2);
+
+  const [first, second] = promptSections.map((sections) => deadSection(sections).join('\n'));
+  assert.match(first, /xai login is dead/);
+  assert.doesNotMatch(first, /anthropic/);
+  assert.match(second, /xai login is dead/);
+  assert.match(second, /anthropic login is dead/);
+  assert.deepEqual(notes.map((note) => note.text.split(':')[0]), ["Pi's xai login is dead", "Pi's anthropic login is dead"]);
 });
