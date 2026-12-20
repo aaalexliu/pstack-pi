@@ -242,7 +242,7 @@ test('the record names the PR head the command read, the new session and the ask
   assert.notEqual(sessionId, LEAD, 'the reviewer gets a session of its own');
   assert.equal(field(record, 'session_id'), sessionId);
   assert.deepEqual(args.slice(0, -1), ['-p', '--session-id', sessionId, '--name', 'review ALE-9 PR 7 round 1', '--model', 'review/model',
-    '--append-system-prompt', path.join(import.meta.dirname, 'prompts', 'review.md')]);
+    '--exclude-tools', 'codemode', '--append-system-prompt', path.join(import.meta.dirname, 'prompts', 'review.md')]);
   assert.match(args.at(-1)!, /^Review PR https:\/\/github.com\/owner\/repo\/pull\/7 for ALE-9, round 1, trigger first\. Head commit: a{40}\. asked_by: 11111111-2222-3333-4444-555555555555\. Base commit: b{40}\. Repro: none\. Goal: Make the thing \(https:\/\/linear.app\/x\/issue\/ALE-9\)\. Follow \S+\/prompts\/review.md\.\n\nThe ticket:\n\nThe ticket body\.$/);
   assert.equal(r.out.trim(), record);
 });
