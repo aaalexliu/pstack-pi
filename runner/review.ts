@@ -229,8 +229,10 @@ if (joined) {
   const log = roundFile.replace(/\.json$/, `-${sessionId}.log`);
   mkdirSync(path.dirname(roundFile), { recursive: true });
   const out = openSync(log, 'w');
+  // No codemode: the reviewer reads every line of each diff, so a script saves it nothing, and
+  // batching diffs into one script result passed the output cap and lost its middle (ALE-265).
   const child = spawn(process.env.JOB_RUNNER_PI || 'pi',
-    ['-p', '--session-id', sessionId, '--name', name, '--model', work.models.review, '--append-system-prompt', REVIEW_PROMPT, task],
+    ['-p', '--session-id', sessionId, '--name', name, '--model', work.models.review, '--exclude-tools', 'codemode', '--append-system-prompt', REVIEW_PROMPT, task],
     { detached: true, stdio: ['ignore', out, out], env: { ...process.env, PATH: `${import.meta.dirname}:${process.env.PATH}` } });
   reviewer = { sessionId, pid: child.pid!, started: startTime(child.pid!), name, round: String(round), trigger: fullTrigger, askedBy, log, cwd: process.cwd() };
   writeFileSync(roundFile, JSON.stringify(reviewer));
