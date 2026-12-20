@@ -8,6 +8,7 @@ import { registerBashHeadTail } from './bash-head-tail.ts';
 import { registerCodemodeImages } from './codemode-images.ts';
 import { registerExport } from './export-session.ts';
 import { registerImageBudget } from './image-budget.ts';
+import { registerMaskCredentials } from './mask-credentials.ts';
 import { registerPapercuts } from './papercuts.ts';
 import { registerReadCloseMatches } from './read-close-matches.ts';
 import { registerReadOrder } from './read-order.ts';
@@ -80,6 +81,8 @@ export default function pstack(pi: ExtensionAPI): void {
   // Before papercuts, so its trailer measures the output the model gets.
   registerBashHeadTail(pi);
   registerCodemodeImages(pi);
+  // After the handlers that rewrite output from files, so what they put back is masked too.
+  registerMaskCredentials(pi);
   registerPapercuts(pi);
   registerReadCloseMatches(pi);
   registerReadOrder(pi);
