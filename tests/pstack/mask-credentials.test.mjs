@@ -33,6 +33,8 @@ const fake = {
   envToken: 'Fak3EnvTokenValue99',
   escaped: 'Fak3EscapedSecretValue',
   bearer: 'Fak3BearerTokenValue0123456789',
+  dollar: '$fake_literal_secret',
+  quoteTail: 'fake-secret-tail',
 };
 const pem = (body = fake.pemBody) => [`-----BEGIN ${'RSA PRIVATE'} KEY-----`, body, `-----END ${'RSA PRIVATE'} KEY-----`].join('\n');
 
@@ -46,6 +48,8 @@ const leaky = [
   `remote token ${fake.github} and key ${fake.openai}, slack ${fake.slack}`,
   `id_token: ${fake.jwt}`,
   `> Authorization: Bearer ${fake.bearer}`,
+  `PASSWORD=${fake.dollar}`,
+  JSON.stringify({ message: JSON.stringify({ password: `fake-start"${fake.quoteTail}`, user: 'test2' }) }),
 ].join('\n');
 
 test('a bash result loses every credential-shaped value and says how many it masked', async () => {
@@ -55,8 +59,9 @@ test('a bash result loses every credential-shaped value and says how many it mas
   for (const value of values) assert.ok(!text.includes(value), `${value} is masked`);
   assert.match(text, /"token_type": "Bearer"/u, 'a field that only names a token type stays');
   assert.match(text, /"user":"test"/u, 'fields not named like a secret stay');
+  assert.match(text, /\\"user\\":\\"test2\\"/u, 'the field after a masked value inside a JSON string stays');
   assert.match(text, /BEGIN RSA PRIVATE KEY-----\[masked\]/u, 'the key block says what it was');
-  assert.match(text, /\[pstack-pi masked 13 credential-shaped values in this output as \[masked\]\.\]$/u);
+  assert.match(text, /\[pstack-pi masked 15 credential-shaped values in this output as \[masked\]\.\]$/u);
 });
 
 test('hashes, IDs and code that names secrets print unchanged', async () => {

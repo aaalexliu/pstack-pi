@@ -10,6 +10,8 @@ const fake = {
   aws: ['AK', 'IA', 'Z7FAKEKEYID00042'].join(''),
   pemBody: 'MIIEvQIBADANBgkqhkiG9w0BFAKEPEMBODYfakefakefake',
   password: 'hunter2-fake',
+  dollar: '$fake_literal_secret',
+  quoteTail: 'fake-secret-tail',
 };
 const ordinary = {
   sha: '680e276f3a9c1b2d4e5f60718293a4b5c6d7e8f9',
@@ -21,6 +23,8 @@ const file = [
   `aws_access_key_id = ${fake.aws}`,
   `-----BEGIN ${'PRIVATE'} KEY-----`, fake.pemBody, `-----END ${'PRIVATE'} KEY-----`,
   JSON.stringify({ login: { user: 'test', password: fake.password } }),
+  `PASSWORD=${fake.dollar}`,
+  JSON.stringify({ message: JSON.stringify({ password: `fake-start"${fake.quoteTail}` }) }),
   `commit ${ordinary.sha}`, `request ${ordinary.uuid}`, `${ordinary.sha256}  empty.txt`,
 ].join('\n');
 
@@ -36,7 +40,7 @@ function toolText(request, id) {
 function assertMasked(text, what) {
   for (const value of Object.values(fake)) assert.ok(!text.includes(value), `${what} holds no ${value}`);
   for (const value of Object.values(ordinary)) assert.ok(text.includes(value), `${what} keeps ${value}`);
-  assert.match(text, /pstack-pi masked 4 credential-shaped values/u, `${what} says what it masked`);
+  assert.match(text, /pstack-pi masked 6 credential-shaped values/u, `${what} says what it masked`);
 }
 
 // The script prints what a nested bash call returned, and whether that call saw masked output.
