@@ -675,7 +675,10 @@ test('finds each program run against a shared environment named as its own word 
     ['sh scripts/db.sh staging "SELECT 1"; sh scripts/db.sh staging "SELECT 2"', [['db.sh', 'staging']]],
     ['DEPLOY_ENV=staging bash -lc "./deploy"', [['deploy', 'staging']]],
     ['env DEPLOY_ENV=staging bash -lc "./deploy"', [['deploy', 'staging']]],
-    [`bash -c 'echo a=staging'`, [['echo', 'staging']]],
+    [`bash -c 'make deploy ENV=staging'`, [['make', 'staging']]],
+    ['for e in staging; do ./deploy $e; done', [['deploy', 'staging']]],
+    ['for k in production dev; do echo "== $k"; TOKEN=$(cat keys/$k) uv run check.py | cut -c1-80; done', [['uv', 'production']]],
+    ['for k in staging; do while read -r l; do echo "$l"; done < keys/$k; ./deploy $k; done', [['deploy', 'staging']]],
   ])) assert.deepEqual(sharedWrites(command), writes.map(([program, target]) => ({ program, target })), command);
 });
 
@@ -688,6 +691,21 @@ test('ignores staging and prod inside a longer word, a quoted phrase, a redirect
     'ls > prod',
     'cat <<EOF\nstaging\nEOF',
     'rg -n product src',
+  ]) assert.deepEqual(sharedWrites(command), [], command);
+});
+
+test('ignores staging and prod as a search pattern, a file a local tool reads, or the env of a test suite', () => {
+  for (const command of [
+    'rg staging src',
+    'grep -e prod file',
+    'rg -n -i -e merge -e production docs | head -20',
+    '~/dev/agent-memory/skills/papercut-triage/triage.py collect --grep production > /tmp/g.txt',
+    'T=triage.py; $T collect --grep=staging',
+    'git log --oneline --grep prod',
+    'for k in production dev; do cat keys/$k; done',
+    'for k in staging dev; do while read -r l; do echo "$l"; done < keys/$k; done',
+    'for k in staging; do cat keys/$k; done; ./deploy',
+    'VERCEL_ENV=production npm test',
   ]) assert.deepEqual(sharedWrites(command), [], command);
 });
 
@@ -715,7 +733,9 @@ test('the tool_call hook asks for one line per shared-environment program before
   assert.deepEqual(await call(migrate, 'Inspecting staging (hosted) with scripts/db.sh.'), staging, 'another program');
   assert.deepEqual(await call(migrate, 'Running migrate.sh against staging next.\nThe database is hosted.'), staging, 'parts on separate lines');
   assert.equal(await call(migrate, 'Running `sh scripts/migrate.sh staging` against staging (hosted Postgres).'), undefined);
+  assert.equal(await call(migrate, 'Running `migrate.sh` against staging (hosted): it adds the nickname column, then I read the schema back.'), undefined, 'text after the line');
   assert.equal(await call('scripts/db.sh local "SELECT 1"', ''), undefined);
+  assert.equal(await call('rg -n staging src', ''), undefined, 'a search pattern');
   assert.deepEqual(await call('./deploy --env=prod', 'Running deploy against staging (hosted).'), blocked(sharedWriteHint([{ program: 'deploy', target: 'prod' }])), 'another target');
   const both = 'sh scripts/migrate.sh staging; sh scripts/migrate.sh production';
   assert.deepEqual(await call(both, 'Running `sh scripts/migrate.sh staging` against staging (hosted).'), blocked(sharedWriteHint([{ program: 'migrate.sh', target: 'production' }])), 'only staging announced');
