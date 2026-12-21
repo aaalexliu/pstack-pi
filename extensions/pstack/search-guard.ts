@@ -31,8 +31,8 @@ export const sharedWriteHint = (writes: SharedWrite[]): string => {
 };
 
 const sharedTargets = new Set(['staging', 'prod', 'production']);
-// Local text and file tools and shell tests: `staging` in their words is a pattern, a file or a printed value, never a shared env they reach.
-const localTools = new Set(['rg', 'grep', 'egrep', 'fgrep', 'cat', 'head', 'tail', 'less', 'cut', 'sort', 'uniq', 'tr', 'sed', 'awk', 'wc', 'jq', 'ls', 'diff', 'echo', 'printf', 'read', 'test', '[']);
+// Local text and file tools and shell tests: `staging` in their words is a pattern, a file or a printed value, never a shared env they reach. `awk` and `sed` stay out, since each can run a command.
+const localTools = new Set(['rg', 'grep', 'egrep', 'fgrep', 'cat', 'head', 'tail', 'less', 'cut', 'sort', 'uniq', 'tr', 'wc', 'jq', 'ls', 'diff', 'echo', 'printf', 'read', 'test', '[']);
 // The value after one of these is a search pattern, as in `git log --grep prod` or `triage.py collect --grep production`.
 const patternFlags = new Set(['--grep', '--regexp', '--pattern']);
 

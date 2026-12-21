@@ -677,6 +677,7 @@ test('finds each program run against a shared environment named as its own word 
     ['env DEPLOY_ENV=staging bash -lc "./deploy"', [['deploy', 'staging']]],
     [`bash -c 'make deploy ENV=staging'`, [['make', 'staging']]],
     ['for e in staging; do ./deploy $e; done', [['deploy', 'staging']]],
+    [`awk -v env=staging 'BEGIN { system("./deploy " env) }'`, [['awk', 'staging']]],
     ['for k in production dev; do echo "== $k"; uv run check.py --env "$k" | cut -c1-80; done', [['uv', 'production']]],
     ['for e in dev prod; do for t in a b; do vercel env add T ${e} < $t; done; done', [['vercel', 'prod']]],
     ['for k in production dev; do TOKEN=$(cat keys/$k) uv run check.py; done', [['uv', 'production']]],
