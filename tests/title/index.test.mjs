@@ -5,7 +5,7 @@ import { maxTitleLength, parseReply, sanitizeTitle, titleEntryType } from '../..
 
 const opus = { provider: 'anthropic', id: 'claude-opus-5-5' };
 const haiku = { provider: 'anthropic', id: 'claude-haiku-5-5' };
-const sol = { provider: 'openai', id: 'gpt-6-sol' };
+const sol = { provider: 'openai', id: 'gpt-6.2-sol' };
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
