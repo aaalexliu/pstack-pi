@@ -677,7 +677,10 @@ test('finds each program run against a shared environment named as its own word 
     ['env DEPLOY_ENV=staging bash -lc "./deploy"', [['deploy', 'staging']]],
     [`bash -c 'make deploy ENV=staging'`, [['make', 'staging']]],
     ['for e in staging; do ./deploy $e; done', [['deploy', 'staging']]],
-    ['for k in production dev; do echo "== $k"; TOKEN=$(cat keys/$k) uv run check.py | cut -c1-80; done', [['uv', 'production']]],
+    ['for k in production dev; do echo "== $k"; uv run check.py --env "$k" | cut -c1-80; done', [['uv', 'production']]],
+    ['for e in dev prod; do for t in a b; do vercel env add T ${e} < $t; done; done', [['vercel', 'prod']]],
+    ['for k in production dev; do TOKEN=$(cat keys/$k) uv run check.py; done', [['uv', 'production']]],
+    ['for t in dev prod; do [ $t = dev ] && X=$DEV_URL || X=$PROD_URL; DATABASE_URL="$X" npx drizzle-kit migrate; done', [['npx', 'prod']]],
     ['for k in staging; do while read -r l; do echo "$l"; done < keys/$k; ./deploy $k; done', [['deploy', 'staging']]],
   ])) assert.deepEqual(sharedWrites(command), writes.map(([program, target]) => ({ program, target })), command);
 });
@@ -705,6 +708,7 @@ test('ignores staging and prod as a search pattern, a file a local tool reads, o
     'for k in production dev; do cat keys/$k; done',
     'for k in staging dev; do while read -r l; do echo "$l"; done < keys/$k; done',
     'for k in staging; do cat keys/$k; done; ./deploy',
+    `T=triage.py; for g in 'pre-commit|lefthook' production; do $T collect --grep "$g"; done`,
     'VERCEL_ENV=production npm test',
   ]) assert.deepEqual(sharedWrites(command), [], command);
 });

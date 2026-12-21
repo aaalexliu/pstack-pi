@@ -31,11 +31,15 @@ export const sharedWriteHint = (writes: SharedWrite[]): string => {
 };
 
 const sharedTargets = new Set(['staging', 'prod', 'production']);
+// Local text and file tools and shell tests: `staging` in their words is a pattern, a file or a printed value, never a shared env they reach.
+const localTools = new Set(['rg', 'grep', 'egrep', 'fgrep', 'cat', 'head', 'tail', 'less', 'cut', 'sort', 'uniq', 'tr', 'sed', 'awk', 'wc', 'jq', 'ls', 'diff', 'echo', 'printf', 'read', 'test', '[']);
+// The value after one of these is a search pattern, as in `git log --grep prod` or `triage.py collect --grep production`.
+const patternFlags = new Set(['--grep', '--regexp', '--pattern']);
 
 const maxFindDepth = 3;
 
 // `quotedStart` means a quote or backslash opens the word, so the shell leaves a leading `~` alone.
-type Word = { text: string; quoted: boolean; quotedStart: boolean };
+type Word = { text: string; quotedStart: boolean };
 // A child runs in its own shell: a subshell, substitution, pipeline member, or background job. Its `cd` stays inside it.
 // `follows` is the separator before the command's pipeline: '' at the start, or `;`, `&&`, a line break and the like.
 // `backgroundsList` marks the last command of an `&&` or `||` list that ends in `&`. `pipes` marks a command whose output goes into `|` or `|&`.
@@ -91,7 +95,7 @@ function parseScript(command: string, start: number, closer?: ')' | '`'): Parsed
   const endWord = (): void => {
     if (started) {
       if (dropNext) dropNext = false;
-      else words.push({ text, quoted, quotedStart });
+      else words.push({ text, quotedStart });
     }
     text = '';
     quoted = false;
@@ -256,7 +260,7 @@ function stripPrefixes(words: Word[]): Word[] {
   for (;;) {
     const head = rest[0];
     if (!head) return rest;
-    if (!head.quoted && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(head.text)) { rest = rest.slice(1); continue; }
+    if (!head.quotedStart && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(head.text)) { rest = rest.slice(1); continue; }
     if (prefixWords.has(head.text)) { rest = rest.slice(1); continue; }
     const name = base(head.text);
     if (optionPrefixes.has(name)) {
@@ -642,17 +646,51 @@ export function heavySlotCommand(command: string, timeout?: number, env: NodeJS.
   return `HEAVY_SLOT_REFUSAL=${quote(heavySlotRefusal)} ${run} --wait ${wait} -- bash -c ${quote(command)}`;
 }
 
+// The words of a command that may name a shared env: each one but a search pattern, as in `--grep prod` or `--pattern=prod`.
+function targetWords(words: Word[]): Word[] {
+  return words.filter((word, index) => {
+    const equals = word.text.indexOf('=');
+    return !patternFlags.has(words[index - 1]?.text ?? '') && !(equals !== -1 && patternFlags.has(word.text.slice(0, equals)));
+  });
+}
+
+function targetOf(word: Word): string | undefined {
+  const target = word.text.slice(word.text.indexOf('=') + 1).toLowerCase();
+  return sharedTargets.has(target) ? target : undefined;
+}
+
+// A `for` loop's variable and the shared envs in its list. `while` and `until` loops have neither, so each `done` closes its own loop.
+type Loop = { variable: string; targets: string[] };
+
+function mentions(words: Word[], variable: string): boolean {
+  return words.some((word) => new RegExp(`\\$\\{?${variable}\\b`, 'u').test(word.text));
+}
+
 export function sharedWrites(command: string): SharedWrite[] {
   const writes: SharedWrite[] = [];
-  const visit = (items: Item[]): void => {
+  // `inherited` holds the loops around these items. A program in a loop's body runs against the loop's shared envs, since it may
+  // reach them through another variable, as in `X=$PROD_URL`, unless it uses the loop's variable only as a search pattern.
+  const visit = (items: Item[], inherited: Loop[] = []): void => {
+    const loops: Loop[] = [];
     for (const item of items) {
+      const around = [...inherited, ...loops];
       if (item.kind === 'child') {
-        visit(item.items);
+        visit(item.items, around);
         continue;
       }
       const words = stripPrefixes(item.words);
       const head = words[0];
+      if (item.words.slice(0, item.words.length - words.length).some((word) => word.text === 'while' || word.text === 'until')) loops.push({ variable: '', targets: [] });
       if (!head) continue;
+      if (head.text === 'for') {
+        const list = words.findIndex((word) => word.text === 'in');
+        loops.push({ variable: /^[A-Za-z_]\w*$/u.test(words[1]?.text ?? '') ? words[1].text : '', targets: list === -1 ? [] : words.slice(list + 1).flatMap((word) => targetOf(word) ?? []) });
+        continue;
+      }
+      if (head.text === 'done') {
+        loops.pop();
+        continue;
+      }
       let program = base(head.text);
       let script: Word | undefined;
       if (shells.has(program)) {
@@ -664,16 +702,17 @@ export function sharedWrites(command: string): SharedWrite[] {
           // A target on the shell itself, as in `DEPLOY_ENV=staging bash -c './deploy'`, belongs to the script's first program.
           script = words[flag + 1];
           const inner = parseScript(script?.text ?? '', 0).items;
-          visit(inner);
+          visit(inner, around);
           const first = inner.find((entry) => entry.kind === 'command');
           const firstHead = first?.kind === 'command' ? stripPrefixes(first.words)[0] : undefined;
           if (firstHead) program = base(firstHead.text);
         }
       }
-      for (const word of item.words) {
-        if (word === script) continue;
-        const target = word.text.slice(word.text.indexOf('=') + 1).toLowerCase();
-        if (sharedTargets.has(target) && !writes.some((write) => write.program === program && write.target === target)) writes.push({ program, target });
+      if (localTools.has(program) || runsSuite(words)) continue;
+      const named = targetWords(item.words).filter((word) => word !== script);
+      const looped = around.filter(({ variable }) => !variable || !mentions(item.words, variable) || mentions(named, variable));
+      for (const target of [...looped.flatMap((loop) => loop.targets), ...named.flatMap((word) => targetOf(word) ?? [])]) {
+        if (!writes.some((write) => write.program === program && write.target === target)) writes.push({ program, target });
       }
     }
   };
