@@ -775,8 +775,8 @@ test('ticket follow-up files a Todo ticket delegated to the runner, in the ticke
   assert.equal(t.ops.length, calls, 'a bad priority or label calls Linear for nothing');
 });
 
-test('the runner starts a follow-up in its turn: a High one at once, a Low one once fewer than half the lead slots are busy', async () => {
-  const t = setup([issue(1)], { maxLeads: 4 });
+test('the runner starts a follow-up in its turn: a High one first, a Low one once a slot is free', async () => {
+  const t = setup([issue(1)], { maxLeads: 2 });
   await t.run('--once');
   const note = path.join(t.root, 'note.md');
   writeFileSync(note, 'Fix it.\n');
@@ -785,10 +785,10 @@ test('the runner starts a follow-up in its turn: a High one at once, a Low one o
   t.setLive('ALE-1');
   await t.run('--once');
   assert.deepEqual([high.state, low.state], ['In Progress', 'Todo']);
-  assert.deepEqual(low.comments.map((c) => c.body), ['Seen. Waiting to start: its priority is Low, so it waits until fewer than half of the 4 lead slots are busy.']);
-  t.setLive();
+  assert.deepEqual(low.comments.map((c) => c.body), ['Seen. Waiting to start: all 2 lead slots are busy (2 leads).']);
+  t.setLive('ALE-1');
   await t.run('--once');
-  assert.equal(low.state, 'In Progress', 'no lead runs now');
+  assert.equal(low.state, 'In Progress', 'one of two slots is free');
 });
 
 test('ticket edit replaces the description of the ticket or a sub-issue, or a runner comment by id, as the runner and assigning no one', async () => {
@@ -1811,33 +1811,13 @@ test('with a webhook, the heartbeat that finds a lead gone gives its slot to the
   } finally { await srv.close(); }
 });
 
-test('a Low Todo ticket waits while half the lead slots are busy, says why once, and starts once fewer are', async () => {
-  const low = issue(2, { priority: 4 });
-  const t = setup([issue(1), low], { maxLeads: 2 });
+test('a Low Todo ticket takes the last free slot when every higher ticket has started or is blocked', async () => {
+  const low = issue(3, { priority: 4 });
+  const blocked = issue(2, { priority: 2, inverse: [{ type: 'blocks', from: 'id-1' }] });
+  const t = setup([low, blocked, issue(1)], { maxLeads: 2 });
   await t.run('--once');
-  assert.deepEqual(t.leads().map((l) => /Issue (ALE-\d)/.exec(l.input)![1]), ['ALE-1'], 'one of two slots is busy');
-  t.setLive('ALE-1');
-  await t.run('--once');
-  assert.equal(t.leads().length, 1);
-  assert.equal(low.state, 'Todo');
-  assert.deepEqual(low.comments.map((c) => c.body), ['Seen. Waiting to start: its priority is Low, so it waits until fewer than half of the 2 lead slots are busy.']);
-  t.setLive();
-  await t.run('--once');
-  assert.deepEqual(t.leads().map((l) => /Issue (ALE-\d)/.exec(l.input)![1]), ['ALE-1', 'ALE-2']);
-});
-
-test('a Low ticket that already started resumes on an event while half the lead slots are busy', async () => {
-  const low = issue(1, { priority: 4 });
-  const other = issue(2, { delegate: null });
-  const t = setup([low, other], { maxLeads: 2 });
-  await t.run('--once');
-  assert.equal(low.state, 'In Progress');
-  other.delegate = RUNNER;
-  t.setLive('ALE-2');
-  mkdirSync(t.dirOf(2), { recursive: true });
-  low.comments.push({ id: 'h1', body: 'Use the blue icon.', createdAt: later(), user: { name: ALEX } });
-  await t.run('--once');
-  assert.deepEqual(t.leads().map((l) => /Issue (ALE-\d)/.exec(l.input)![1]), ['ALE-1', 'ALE-1']);
+  assert.deepEqual(t.leads().map((l) => /Issue (ALE-\d)/.exec(l.input)![1]), ['ALE-1', 'ALE-3']);
+  assert.equal(blocked.state, 'Todo');
 });
 
 test('a ticket with an event goes before a quiet ticket ahead of it in Linear order', async () => {
@@ -2521,13 +2501,9 @@ test('startBlock enforces lead slots, backpressure and swap in use', () => {
   assert.equal(startBlock({ ...base, held: held(1, 1) }), 'all 2 lead slots are busy (1 lead, 1 sub-lead)', 'a sub-lead holds a slot');
   assert.equal(startBlock({ ...base, maxLeads: 4, held: held(1, 2, 1) }), 'all 4 lead slots are busy (1 lead, 2 sub-leads, 1 reviewer)');
   assert.equal(startBlock({ ...base, maxLeads: 4, held: held(1, 2) }), null, 'a lead and its two sub-leads leave one of four slots');
-  assert.match(startBlock({ ...base, maxLeads: 8, held: held(1, 2, 1), low: true }) ?? '', /its priority is Low/, 'sub-leads and reviewers count toward half the slots too');
   assert.match(startBlock({ ...base, swapMB: 8193 }) ?? '', /uses 8,193 MB of swap, over the 8,192 MB limit/);
   assert.match(startBlock({ ...base, swapMB: 0, slowed: 'swap-ins ran high' }) ?? '', /^the Mac is slowed down: swap-ins ran high$/);
   assert.equal(startBlock({ ...base, swapMB: 4096, started: 1 }), null, 'at 4 GB or less a pass may start more than one');
-  assert.equal(startBlock({ ...base, maxLeads: 8, held: held(3), low: true }), null, 'a Low ticket starts while fewer than half the slots are busy');
-  assert.match(startBlock({ ...base, maxLeads: 8, held: held(4), low: true }) ?? '', /its priority is Low, so it waits until fewer than half of the 8 lead slots are busy/);
-  assert.equal(startBlock({ ...base, maxLeads: 8, held: held(4) }), null, 'any other ticket takes a free slot');
 });
 
 const hasTmux = (() => { try { execFileSync('tmux', ['-V'], { stdio: 'ignore' }); return true; } catch { return false; } })();
