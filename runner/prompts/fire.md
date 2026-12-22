@@ -1,6 +1,6 @@
 # Find out why a PR failed its final review
 
-A lead killed its ticket because a PR kept failing review. Find out why, so it never happens again. Do not revive the work.
+A lead killed its ticket because a PR kept failing review. Find out why, so it never happens again. Do not revive the work. This replaces `lead.md`'s start note, plan and Build steps: you investigate, ask and exit.
 
 1. Read the PR, all its review records, the killed ticket, and the session logs of its lead and reviewers. Read the prompts as they stood then, and say which of today's rules already stop this.
 2. Find the root cause: the first wrong decision, and whether the ticket, the lead, the reviewer, the judge, a prompt or a tool made it. Quote it. "The code had bugs" is not a root cause.
