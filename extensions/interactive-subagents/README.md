@@ -372,6 +372,8 @@ Defaults to `true` for any named agent; set `auto-exit: false` to keep the sessi
 - If the user sends **any input** before the agent finishes, auto-exit is permanently disabled for that session — the user takes over interactively
 - The modeHint injected into the agent's task is adjusted accordingly: autonomous agents see "Complete your task autonomously." rather than instructions to call `subagent_done`
 
+A session that stays open closes when the agent calls `subagent_done`. If the agent has written no text since its last other tool call, the first `subagent_done` is refused and asks for the report. The session then closes when that turn ends, and the parent gets the report.
+
 **When to use:**
 
 - ✅ Autonomous agents (scout, worker, reviewer) that run to completion

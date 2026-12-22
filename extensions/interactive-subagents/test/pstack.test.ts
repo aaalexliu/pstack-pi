@@ -1,13 +1,18 @@
 import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { Check } from "typebox/value";
 import interactiveSubagents, * as subagentsModule from "../pi-extension/subagents/index.ts";
 import { isMuxAvailable } from "../pi-extension/subagents/cmux.ts";
 import { spawnHeadless, waitForHeadlessExit } from "../pi-extension/subagents/headless.ts";
+import { createStatusState } from "../pi-extension/subagents/status.ts";
+import { findLastAssistantMessage, getNewEntries } from "../pi-extension/subagents/session.ts";
 import { EVIDENCE_INSTRUCTION, withEvidenceNotice } from "../pi-extension/subagents/evidence.ts";
 
 const SPAWNING_TOOLS = ["subagent", "subagent_interrupt", "subagent_resume", "subagents_list"];
@@ -513,5 +518,165 @@ setInterval(() => {}, 1000);
     } finally {
       api.runningSubagents.delete("h");
     }
+  });
+});
+
+describe("a real Pi child that calls subagent_done", { timeout: 120_000 }, () => {
+  type Reply = { text?: string; tool?: string; args?: object };
+  const piCli = fileURLToPath(new URL("../../../node_modules/@earendil-works/pi-coding-agent/dist/cli.js", import.meta.url));
+  const extensionPath = (name: string) => fileURLToPath(new URL(`../pi-extension/subagents/${name}.ts`, import.meta.url));
+  const working = { text: "Running the full check now.", tool: "bash", args: { command: "true" } };
+  const report = "REPORT: the deploy is live and all 12 checks passed.";
+  const ENV = ["PI_CODING_AGENT_DIR", "PI_SUBAGENT_MUX", "TMUX", "PI_OFFLINE"] as const;
+  const savedEnv = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
+  const savedScript = process.argv[1];
+  const cleanups: Array<() => void> = [];
+
+  /**
+   * A model that gives these replies in order. A false from `answers` leaves the request hanging, as a slow model does.
+   * A request whose task is "Nested task." gets the reply `nested` resolves to. A reply given as a function runs when its request comes.
+   */
+  async function setup(replies: Array<Reply | (() => Promise<Reply>)>, answers = () => true, nested?: Promise<Reply>) {
+    const root = mkdtempSync(join(tmpdir(), "subagent-done-"));
+    let requests = 0;
+    const server = createServer(async (request, response) => {
+      let body = "";
+      for await (const part of request) body += part;
+      if (!answers()) return;
+      const task = JSON.stringify(JSON.parse(body).messages.find((message: { role: string }) => message.role === "user"));
+      const next = task.includes("Nested task.") ? await nested : replies[requests++];
+      const reply = typeof next === "function" ? await next() : next;
+      const { text, tool, args = {} } = reply ?? { text: "Goodbye." };
+      const delta = {
+        role: "assistant",
+        ...(text ? { content: text } : {}),
+        ...(tool ? { tool_calls: [{ index: 0, id: `call-${requests}`, type: "function", function: { name: tool, arguments: JSON.stringify(args) } }] } : {}),
+      };
+      const chunk = (choice: object) => `data: ${JSON.stringify({ id: "r", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, ...choice }] })}\n\n`;
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(`${chunk({ delta, finish_reason: null })}${chunk({ delta: {}, finish_reason: tool ? "tool_calls" : "stop" })}data: [DONE]\n\n`);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => { server.close(); server.closeAllConnections(); });
+    const agentDir = join(root, "agent");
+    mkdirSync(agentDir);
+    writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { fixture: {
+      baseUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`, api: "openai-completions", apiKey: "k",
+      models: [{ id: "m", reasoning: false, input: ["text"], contextWindow: 128000, maxTokens: 1000 }],
+    } } }));
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    process.env.PI_OFFLINE = "1";
+    process.env.PI_SUBAGENT_MUX = "tmux";
+    delete process.env.TMUX;
+    return root;
+  }
+
+  /** Starts a child that stays open between turns, as one in a pane does. RPC mode needs no terminal. */
+  function startOpenChild(root: string, env: Record<string, string>, extensions = ["subagent-done"], tools = "bash,subagent_done") {
+    const sessionFile = join(root, "child.jsonl");
+    // This suite may itself run in a subagent, whose variables name that subagent's own session.
+    const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("PI_SUBAGENT_")));
+    const child = spawn(process.execPath, [piCli, "--mode", "rpc", "--session", sessionFile, "--model", "fixture/m", "--tools", tools, ...extensions.flatMap((name) => ["-e", extensionPath(name)])],
+      { cwd: root, env: { ...inherited, ...env }, stdio: ["pipe", "pipe", "ignore"] });
+    cleanups.push(() => child.kill("SIGKILL"));
+    const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+    child.stdin.on("error", () => {}); // A child that exited too soon fails the test's own checks.
+    const lines = createInterface({ input: child.stdout });
+    const event = (matches: (event: any) => boolean) => new Promise<void>((resolve) => {
+      lines.on("line", (line) => { if (matches(JSON.parse(line))) resolve(); });
+    });
+    const turnEnded = event(({ type }) => type === "agent_end");
+    /** Types a message as the user does, and waits until Pi has taken it. */
+    const type = (message: string) => {
+      const taken = event((event) => event.type === "response" && event.id === message);
+      child.stdin.write(`${JSON.stringify({ id: message, type: "prompt", message, streamingBehavior: "steer" })}\n`);
+      return taken;
+    };
+    void type("Check the deploy.");
+    return { sessionFile, exited, turnEnded, type };
+  }
+
+  afterEach(() => {
+    for (const cleanup of cleanups.splice(0)) cleanup();
+    process.argv[1] = savedScript;
+    for (const name of ENV) {
+      if (savedEnv[name] === undefined) delete process.env[name];
+      else process.env[name] = savedEnv[name];
+    }
+  });
+
+  it("without writing its report is asked for it, and the parent gets that report", async () => {
+    let heard = false;
+    const root = await setup([working, { tool: "subagent_done" }, { text: report }],
+      // The parent reads the session once the child says it is done, so a reply after that comes too late.
+      () => !heard && !existsSync(join(root, "child.jsonl.exit")));
+    const { sessionFile, exited } = startOpenChild(root, { PI_SUBAGENT_SESSION: join(root, "child.jsonl") });
+    const running = { id: "child", name: "child", task: "Check the deploy.", surface: "none", startTime: Date.now(), sessionFile,
+      statusState: createStatusState({ source: "pi", startTimeMs: Date.now() }) };
+    const result = await (subagentsModule as any).__test__.watchSubagent(running, new AbortController().signal);
+    heard = true;
+    assert.equal(result.summary, report);
+    assert.equal(await exited, 0);
+  });
+
+  it("right after its report returns that report, not a later goodbye", async () => {
+    const root = await setup([working, { text: report, tool: "subagent_done" }]);
+    process.argv[1] = piCli;
+    const tools = new Map<string, any>();
+    for (const name of CHILD_ENV) delete process.env[name];
+    interactiveSubagents({ ...fakePi().api, registerTool: (tool: any) => tools.set(tool.name, tool) });
+    const sessionFile = join(root, "parent.jsonl");
+    writeFileSync(sessionFile, "");
+    const result = await tools.get("subagent").execute("call", { name: "Check", task: "Check the deploy.", wait: true }, new AbortController().signal, undefined, {
+      cwd: root, hasUI: false, model: { provider: "fixture", id: "m" }, thinkingLevel: "off",
+      sessionManager: { getSessionFile: () => sessionFile, getSessionId: () => "parent", getSessionDir: () => root, getSessionName: () => undefined },
+    });
+    assert.equal(result.content[0].text.split("\n").at(-1), report);
+  });
+
+  const startNested = { tool: "subagent", args: { name: "Nested", task: "Nested task." } };
+  const lastMessage = (sessionFile: string) => findLastAssistantMessage(getNewEntries(sessionFile, 0));
+  const startDelegatingChild = (root: string, env: Record<string, string> = {}) =>
+    startOpenChild(root, env, ["index", "subagent-done"], "bash,subagent,subagent_done");
+
+  for (const [kind, env] of [["an open child", {}], ["an auto-exit child", { PI_SUBAGENT_AUTO_EXIT: "1" }]] as const) {
+    it(`without a report, then starts its own child, stays open until that child's result arrives: ${kind}`, async () => {
+      let finishNested = (_reply: Reply) => {};
+      const root = await setup([
+        working, { tool: "subagent_done" }, startNested, { tool: "subagent_done" }, { text: "Waiting for Nested." }, { text: report },
+      ], undefined, new Promise((resolve) => { finishNested = resolve; }));
+      const { sessionFile, exited, turnEnded } = startDelegatingChild(root, env);
+      await turnEnded;
+      finishNested({ text: "NESTED RESULT" });
+      assert.equal(await exited, 0);
+      assert.match(readFileSync(sessionFile, "utf8"), /"customType":"subagent_result".*NESTED RESULT/);
+      assert.equal(lastMessage(sessionFile), report);
+    });
+  }
+
+  it("without a report but with abandon_children closes after the report, though its own child still runs", async () => {
+    const root = await setup([startNested, { tool: "subagent_done", args: { abandon_children: true } }, { text: report }], undefined, new Promise(() => {}));
+    const { sessionFile, exited } = startDelegatingChild(root);
+    assert.equal(await exited, 0);
+    assert.equal(lastMessage(sessionFile), report);
+  });
+
+  it("without a report stays open when the user then types", async () => {
+    const root = await setup([
+      working, { tool: "subagent_done" },
+      async () => { await child.type("Which region?"); return { text: "Half a report" }; },
+      { text: "us-east-1" },
+      { text: report, tool: "subagent_done" },
+    ]);
+    const child = startOpenChild(root, {});
+    await child.turnEnded;
+    await child.type("Thanks, finish up.");
+    assert.equal(await child.exited, 0);
+    assert.equal(lastMessage(child.sessionFile), report);
+  });
+
+  it("twice with no report, and with no parent waiting, still exits", async () => {
+    const root = await setup([working, { tool: "subagent_done" }, { tool: "subagent_done" }]);
+    assert.equal(await startOpenChild(root, {}).exited, 0);
   });
 });
