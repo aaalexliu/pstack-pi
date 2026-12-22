@@ -245,7 +245,7 @@ test('a clean cut round leaves room for a rebase round; a failed one ends the ro
   const failed = setup('clean', { reviews: [...threeMustFix, posted(4, 'must-fix', 'cut')] });
   const r = failed.review(['7', '--round', '5', '--trigger', 'cut']);
   assert.equal(r.code, 1);
-  assert.match(r.err, /ask Alex/);
+  assert.match(r.err, /already had its one cut round.*judge\.md.*close the PR, file the Fire ticket and cancel this one/s);
   assert.equal(failed.starts().length, 0);
 });
 

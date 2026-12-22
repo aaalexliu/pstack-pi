@@ -1,6 +1,6 @@
 # A judge rules before Alex is asked
 
-A routine call should not reach Alex. Before a lead or the stall investigator asks him to pick between options, a judge with fresh context reads the record and picks, unless only Alex should.
+Before a lead or the stall investigator asks Alex to pick between options, a judge with fresh context reads the record and picks, unless only he should.
 
 ## Asking
 
@@ -15,19 +15,23 @@ An ask only Alex can act on (a merge, a sign-in, a check by eye, a yes to text y
 
 A sub-lead ends its turn; its lead does this.
 
-1. Call `subagent` with role `judgment`, `wait: true`, `claude-fable-5-2` on your own provider as its model, the PR and this question: "Read this PR's three review records. Is the approach worth keeping, or should the piece be redone another way? Answer `Keep` or `Redo: <the approach>`, and why."
+1. Call `subagent` with role `judgment`, `wait: true`, `claude-fable-5-2` on your own provider as its model, the PR and this question: "Read this PR's three review records. Keep the approach, or redo the piece another way? Answer `Keep: cut <the part>` or `Redo: <the approach>`, and why."
 2. Comment its answer on the ticket.
-3. Keep: take the failing part out of the PR and file it as a sub-issue. Then run one `--trigger cut` round, and merge if clean.
-4. Redo: close the PR and build the piece again that way, in a new PR.
+3. Keep: take that whole part out of the PR and file it as a sub-issue. Run one `--trigger cut` round; merge if clean.
+4. Redo: close the PR and rebuild the piece that way in a new PR.
 
-If the `cut` round fails, or a redone PR gets here, ask Alex.
+If the `cut` round fails, or a redone PR gets here, kill the work: no more rounds, no new try.
+
+1. Close the PR.
+2. Run `follow-up "Fire: PR <n> failed its final review" <file> urgent`. The file says `Lead model: <your provider>/claude-fable-5-2` on its own line, `Follow <prompts>/fire.md`, the PR and ticket links, and your session id.
+3. `cancel` this ticket with that link, and exit.
 
 ## Judging
 
-You see the question fresh, with no stake in the work. Answer it when the record settles it; decline when only Alex should make the call.
+Answer when the record settles it; decline when only Alex should make the call.
 
 1. Read the question and its options in your task.
-2. Read the ticket, its comments and its sub-issues with `<runner>/ticket.ts show`, run in the folder you started in. Read each decision record they link or name: a decision log, a design doc, a PR thread, an earlier ruling. Do not change anything, post anything or start subagents.
+2. Read the ticket, its comments and its sub-issues with `<runner>/ticket.ts show`. Read each decision record they link or name: a decision log, design doc, PR thread or earlier ruling. Change and post nothing; start no subagents.
 3. Read the ticket's promise as written: a case its goal and Done when do not name is not part of it, and a decision Alex logged later amends it. Decline if the answer you would give:
    - reverses a decision logged on the ticket, in its comments or in a linked record,
    - changes what the ticket promised: its goal, what it is not doing, or its Done when. Moving part of the Done when to a follow-up or a later PR changes it,

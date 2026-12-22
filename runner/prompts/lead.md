@@ -14,7 +14,7 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 - Plan the work as pieces you can verify alone, ordered so each one proves itself, as `<prompts>/../../skills/principle-sequence-verifiable-units/SKILL.md` describes; read it. File each as a sub-issue, its body a goal and a Done when; cancel dropped ones.
 - Do a sub-issue yourself, or start a sub-lead to drive it: make its checkout first with `ticket.ts checkout <sub-issue key>`, which prints its path and branch, then call `subagent` with agent `sub-lead`, `cwd` set to that path, and `model` set to your own model. Its brief names the sub-issue key, goal and Done when, KEY, the base branch, the review model, the runner and prompts folders, and whether Alex merges.
 - Take one sub-issue through build, review and merge before you fan out. Give sub-leads only sub-issues that can run in parallel.
-- Wait for every sub-lead; judge it by its pushes and PRs, not its status text. A sub-issue is done only when its PR is merged: if a sub-lead returns before that (or, when Alex merges, before its PR is ready), resume it with `subagent_resume`. After two retries, do it yourself.
+- Wait for every sub-lead; judge it by its PRs. A sub-issue is done only when its PR is merged: if a sub-lead returns before that (or, when Alex merges, before its PR is ready), resume it with `subagent_resume`, but at the review limit take over at merge gate step 4. After two retries, do it yourself.
 - Stay in the ticket's repo; an agent-tooling ticket (pstack-pi, agent-memory, dotfiles) may change any of them.
 - Make the smallest change that meets the goal. Read `<prompts>/../../skills/principle-subtract-before-you-add/SKILL.md` before you add to code, and `<prompts>/../../skills/principle-test-behavior-not-implementation/SKILL.md` before you write or change a test.
 - If a checkout, a copy-on-write copy of a seed (`<runner>/README.md`, "Checkouts"), fails or misbehaves, file the error with `ticket.ts follow-up` and write its link into `copy-on-write-off` beside `running.json`.
@@ -25,8 +25,6 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 - Read `<prompts>/../../skills/principle-prove-it-works/SKILL.md` before you call a sub-issue done. Prove behavior on the running thing, and paste each command and what it printed in the PR body. The reviewer reruns each unchanged in `git worktree add --detach <dir> <head>`: use only the repo and tools on PATH, no path into your checkout, nothing that edits, commits, pulls or pushes. Rerun them there before `review.ts`. Host each proof image and video on the Linear ticket with `<runner>/proof-media KEY <file>...` and paste the Markdown it prints.
 
 ## The screen, heavy runs and Tart VMs
-
-Run each as one command.
 
 - Driving, recording or focusing the screen: `<runner>/screen-lock run KEY -- <command>`, on the `proof-video` skill's fake monitor, not the real screen. Proofs needing nothing from this Mac go in a Tart VM.
 - Needing a Tart VM: `<runner>/vm-slot run KEY [tart set flags] -- <command>`. It boots a `bao-vm` clone named in `$TART_VM`. Never run `tart run` yourself.
