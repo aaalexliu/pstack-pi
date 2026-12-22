@@ -44,7 +44,7 @@ In `reviews`, a record is a review whose `body` starts with the line `runner-rev
 
    Run the audit on the runner host: `session_path` is a path there. If no record's `session_path` exists on this host, report this check once as "cannot check", not as a flag per PR.
 
-   This shows a review session was started for this head. It does not prove who posted the record: lead and reviewer post with the same `gh` login.
+   This does not prove who posted the record: lead and reviewer share a `gh` login.
 5. The checks on the merged head, as they stood at `mergedAt`, were not all green. Today's `statusCheckRollup` is not enough: a check rerun green after the merge would hide a red one. Fetch every run and status with its time:
 
    ```sh

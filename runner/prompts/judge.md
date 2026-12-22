@@ -1,6 +1,6 @@
 # A judge rules before Alex is asked
 
-A routine call should not reach Alex. Before a lead or the stall investigator asks him to pick between options, a judge with fresh context reads the record and picks, unless only Alex should.
+Before a lead or the stall investigator asks Alex to pick between options, a judge with fresh context reads the record and picks, unless only he should.
 
 ## Asking
 
@@ -15,16 +15,16 @@ An ask only Alex can act on (a merge, a sign-in, a check by eye, a yes to text y
 
 A sub-lead ends its turn; its lead does this.
 
-1. Call `subagent` with role `judgment`, `wait: true`, `claude-fable-5-2` on your own provider as its model, the PR and this question: "Read this PR's three review records. Is the approach worth keeping, or should the piece be redone another way? Answer `Keep` or `Redo: <the approach>`, and why."
+1. Call `subagent` with role `judgment`, `wait: true`, `claude-fable-5-2` on your own provider as its model, the PR and this question: "Read this PR's three review records. Keep the approach, or redo the piece another way? Answer `Keep` or `Redo: <the approach>`, and why."
 2. Comment its answer on the ticket.
-3. Keep: take the failing part out of the PR and file it as a sub-issue. Then run one `--trigger cut` round, and merge if clean.
-4. Redo: close the PR and build the piece again that way, in a new PR.
+3. Keep: take the failing part out of the PR and file it as a sub-issue. Run one `--trigger cut` round; merge if clean.
+4. Redo: close the PR and rebuild the piece that way in a new PR.
 
-If the `cut` round fails, or a redone PR gets here, ask Alex.
+If the `cut` round fails, or a redone PR gets here, close the PR, file the piece as a `follow-up` at this ticket's priority (Low if this ticket was one) with what was tried and failed, and go on. Ask Alex only when the ticket says high risk or `Needs: human review`.
 
 ## Judging
 
-You see the question fresh, with no stake in the work. Answer it when the record settles it; decline when only Alex should make the call.
+Answer when the record settles it; decline when only Alex should make the call.
 
 1. Read the question and its options in your task.
 2. Read the ticket, its comments and its sub-issues with `<runner>/ticket.ts show`, run in the folder you started in. Read each decision record they link or name: a decision log, a design doc, a PR thread, an earlier ruling. Do not change anything, post anything or start subagents.
