@@ -959,7 +959,7 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
       }
       if (!ticket) continue;
       if (!dryRun && existsSync(rf(w, 'pane'))) settle(ctx, w, ticket, newEvents(ticket, readState(config, w)?.seen ?? null));
-      const move: Move = lost && !ticket.asking ? { kind: 'ask' } : nextMove(ticket, readState(config, w)?.seen ?? null);
+      const move = nextMove(ticket, readState(config, w)?.seen ?? null);
       if (dryRun) { console.log(`${w.key}: ${move.kind}`); continue; }
       if (move.kind === 'wait') continue;
       if (move.kind === 'ask') {

@@ -2234,17 +2234,28 @@ test('a missing state file where a lead ran asks once and starts no lead on its 
   assert.match(t.asks()[0].body, /the runner lost its state \(\S+ALE-1\.json is missing\), so it counts only events from now\./);
 });
 
-test('a Todo ticket whose state file is lost asks and starts no lead on its own', async () => {
-  const job = issue(1);
-  const t = setup([job]);
+for (const live of [false, true]) test(`a Todo ticket whose state file is lost ${live ? 'under a live lead' : 'with no lead running'} waits for its blocker, then starts once: Todo alone says it is work to start`, async () => {
+  const blocker = issue(2, { delegate: null, state: 'In Progress' });
+  const job = issue(1, { inverse: [{ type: 'blocks', from: 'id-2' }], state: 'In Progress' });
+  const t = setup([job, blocker]);
   await t.run('--once');
   job.state = 'Todo';
-  rmSync(stateOf(t.config, 1));
+  writeFileSync(stateOf(t.config, 1), '[]');
+  if (live) {
+    t.setLive('ALE-1');
+    await t.run('--once');
+    t.setLive();
+  }
+  for (let pass = 0; pass < 2; pass++) await t.run('--once');
+  assert.equal(t.leads().length, 1, 'the blocker holds it');
+  assert.equal(t.asks().length, 0);
+  blocker.state = 'Done';
   await t.run('--once');
+  assert.equal(t.leads().length, 2);
+  assert.equal(job.state, 'In Progress');
   await t.run('--once');
-  assert.equal(t.leads().length, 1);
+  assert.equal(t.leads().length, 2, 'it starts once');
   assert.equal(t.asks().length, 1);
-  assert.match(t.asks()[0].body, /the runner lost its state/);
 });
 
 test('a corrupt state file under a live lead leaves the lead running; it counts only events from now, so its exit gets the ask', async () => {
