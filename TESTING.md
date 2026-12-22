@@ -13,7 +13,9 @@
 
 `scripts/run-tests.mjs` discovers test files. New files under `tests/pi/` default to the packed suite unless listed in `PI_UNIT_TESTS`. It also runs the interactive-subagents subtree's files listed in `SUBTREE_TESTS`. It drops `PI_SUBAGENT_*` and `PI_DENY_TOOLS` from the test environment, so tests run from inside a subagent still see a root Pi.
 
-`npm run check` runs `typecheck`, `sync:check`, `check:content`, and `npm test` in that order. CI runs the same command in the checkout and in a clean Git archive with no `.git` directory. A second CI job, `runner`, runs `node --test runner/*.test.ts` on Node 24; `npm run check` does not run those tests.
+`npm run check` runs `typecheck`, `sync:check`, `check:content`, and `npm test` in that order. CI runs the same command in the checkout and in a clean Git archive with no `.git` directory. A second CI job, `runner`, runs `node --test runner/*.test.ts` on Node 24; `npm run check` does not run those tests. Both jobs run on Ubuntu, where tests that need the macOS `lockf` or zsh skip, so a third job, `macos`, runs `test:fast` and the runner suite on macOS.
+
+CI runs once for each push to a pull request, and once for each push to `main`. A push to a branch with no pull request runs nothing.
 
 ## Choose local checks by change
 
