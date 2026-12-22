@@ -11,6 +11,17 @@ A routine call should not reach Alex. Before a lead or the stall investigator as
 
 An ask only Alex can act on (a merge, a sign-in, a check by eye, a yes to text you would post outside this Mac) skips the judge.
 
+## After the third must-fix round
+
+A sub-lead ends its turn; its lead does this.
+
+1. Call `subagent` with role `judgment`, `wait: true`, `claude-fable-5-2` on your own provider as its model, the PR and this question: "Read this PR's three review records. Is the approach worth keeping, or should the piece be redone another way? Answer `Keep` or `Redo: <the approach>`, and why."
+2. Comment its answer on the ticket.
+3. Keep: take the failing part out of the PR and file it as a sub-issue. Then run one `--trigger cut` round, and merge if clean.
+4. Redo: close the PR and build the piece again that way, in a new PR.
+
+If the `cut` round fails, or a redone PR gets here, ask Alex.
+
 ## Judging
 
 You see the question fresh, with no stake in the work. Answer it when the record settles it; decline when only Alex should make the call.

@@ -221,6 +221,45 @@ test("a higher round on the head an earlier round reviewed starts a new reviewer
   assert.equal(r.code, 2, r.err);
 });
 
+/** A record an earlier reviewer posted on the PR. */
+const posted = (round: number, verdict: 'clean' | 'must-fix', trigger = 'fix') => ['runner-review v1', `verdict: ${verdict}`, `caused_must_fix: ${verdict === 'clean' ? 0 : 1}`,
+  `head: ${'e'.repeat(40)}`, `round: ${round}`, `trigger: ${trigger}`, 'session_id: earlier', '', '[]'].join('\n');
+const threeMustFix = [posted(1, 'must-fix', 'first'), posted(2, 'must-fix'), posted(3, 'must-fix')];
+
+test('after three must-fix rounds on a PR, a fix or rebase round starts no reviewer and names what to do; one cut round runs', () => {
+  const t = setup('clean', { reviews: threeMustFix });
+  for (const trigger of ['fix', 'rebase']) {
+    const r = t.review(['7', '--round', '4', '--trigger', trigger]);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /had 3 must-fix rounds.*After the third must-fix round.*judge\.md.*--trigger cut/s);
+  }
+  assert.equal(t.starts().length, 0);
+  assert.equal(t.review(['7', '--round', '4', '--trigger', 'cut']).code, 0);
+  assert.equal(field(t.records().at(-1)!, 'trigger'), 'cut');
+});
+
+test('a clean cut round leaves room for a rebase round; a failed one ends the rounds', () => {
+  const clean = setup('clean', { reviews: [...threeMustFix, posted(4, 'clean', 'cut')] });
+  assert.equal(clean.review(['7', '--round', '5', '--trigger', 'cut']).code, 1, 'one cut round per PR');
+  assert.equal(clean.review(['7', '--round', '5', '--trigger', 'rebase']).code, 0);
+  const failed = setup('clean', { reviews: [...threeMustFix, posted(4, 'must-fix', 'cut')] });
+  const r = failed.review(['7', '--round', '5', '--trigger', 'cut']);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /ask Alex/);
+  assert.equal(failed.starts().length, 0);
+});
+
+test('two must-fix rounds leave room for a third, and a clean round does not count toward the three', () => {
+  const t = setup('clean', { reviews: [posted(1, 'must-fix', 'first'), posted(2, 'must-fix'), posted(3, 'clean')] });
+  assert.equal(t.review(['7', '--round', '4', '--trigger', 'rebase']).code, 0);
+});
+
+test('a cut round before the third must-fix round is a usage error', () => {
+  const t = setup('clean', { reviews: threeMustFix.slice(0, 2) });
+  assert.equal(t.review(['7', '--round', '3', '--trigger', 'cut']).code, 64);
+  assert.equal(t.starts().length, 0);
+});
+
 test('a rerun after a round that posted nothing starts a new reviewer', () => {
   const t = setup('none');
   assert.equal(t.review(['7', '--round', '1', '--trigger', 'first']).code, 1);
