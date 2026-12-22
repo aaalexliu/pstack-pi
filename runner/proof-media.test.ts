@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -45,7 +46,7 @@ function media() {
   return { dir, png, mp4 };
 }
 
-test('uploads each file to Linear, attaches it to the ticket, and prints a body line and a fetch command that sends the runner token', async () => {
+test('uploads each file to Linear, attaches it to the ticket, and prints a body line for each', async () => {
   const { dir, png, mp4 } = media();
   const linear = fakeLinear();
 
@@ -62,9 +63,7 @@ test('uploads each file to Linear, attaches it to the ticket, and prints a body 
   ]);
   assert.equal(out, [
     '![after.png](https://uploads.linear.app/org/1)',
-    `f=$(mktemp) && curl -sS -H "Authorization: Bearer $(echo token)" -o "$f" -w '%{http_code}\\n' https://uploads.linear.app/org/1 && file "$f"`,
     '[demo.mp4](https://uploads.linear.app/org/2)',
-    `f=$(mktemp) && curl -sS -H "Authorization: Bearer $(echo token)" -o "$f" -w '%{http_code}\\n' https://uploads.linear.app/org/2 && file "$f"`,
   ].join('\n'));
 });
 
@@ -82,4 +81,65 @@ test('an upload storage refuses is not attached to the ticket', async () => {
 
   await assert.rejects(proofMedia(['ALE-1', path.join(dir, 'after.png')], { config, fetchFn: linear.fetchFn }));
   assert.deepEqual(linear.attached, []);
+});
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const MP4 = Buffer.from('\0\0\0\x18ftypmp42\0\0\0\0mp42isom', 'latin1');
+
+/** Runs `proof-media fetch` on a PR with this body, against a Linear that serves after.png and demo.mp4 to the runner's token alone. */
+function fetchFrom(body: string) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'proof-media-fetch-'));
+  const file = (name: string, content: string, mode = 0o644) => {
+    writeFileSync(path.join(dir, name), content, { mode });
+    return path.join(dir, name);
+  };
+  file('body', body);
+  file('gh', `#!/bin/sh\n[ "$*" = "pr view https://github.com/acme/widget/pull/7 --json body --jq .body" ] && cat '${dir}/body'\n`, 0o755);
+  const linear = file('linear.mjs', `
+    const uploads = {
+      'https://uploads.linear.app/org/a/1': ['after.png', '${PNG.toString('base64')}'],
+      'https://uploads.linear.app/org/b/2': ['demo.mp4', '${MP4.toString('base64')}'],
+    };
+    globalThis.fetch = async (url, init) => {
+      if (init?.headers?.Authorization !== 'Bearer token') return new Response('', { status: 401 });
+      if (!uploads[url]) return new Response('', { status: 404 });
+      const [name, bytes] = uploads[url];
+      return new Response(Buffer.from(bytes, 'base64'), { headers: { 'Content-Disposition': \`inline; filename="\${name}"\` } });
+    };`);
+  const result = spawnSync(path.join(import.meta.dirname, 'proof-media'), ['fetch', 'https://github.com/acme/widget/pull/7'], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, NODE_OPTIONS: `--import=${linear}`, JOB_RUNNER_CONFIG: file('config.json', JSON.stringify(config)) },
+  });
+  return { ...result, lines: result.stdout.trimEnd().split('\n').map((line) => line.split('  ')) };
+}
+
+test('fetch downloads each Linear upload a PR body links once, an image and an MP4, and prints its status, path and type', () => {
+  const { status, stderr, lines } = fetchFrom([
+    '![the page after](https://uploads.linear.app/org/a/1)',
+    'Video (12 s): [demo.mp4](https://uploads.linear.app/org/b/2).',
+    'curl https://uploads.linear.app/org/a/1',
+    '[ticket](https://linear.app/acme/issue/ALE-1)',
+  ].join('\n'));
+
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(lines.map(([code, file]) => [code, path.basename(file)]), [['200', '1-after.png'], ['200', '2-demo.mp4']]);
+  assert.match(lines[0][2], /^PNG image data/);
+  assert.match(lines[1][2], /MP4/);
+  assert.deepEqual(readFileSync(lines[0][1]), PNG);
+  assert.deepEqual(readFileSync(lines[1][1]), MP4);
+});
+
+test('fetch exits nonzero and names the link that did not download, and still downloads the rest', () => {
+  const { status, lines } = fetchFrom('![gone](https://uploads.linear.app/org/gone/9)\n[demo.mp4](https://uploads.linear.app/org/b/2)');
+
+  assert.equal(status, 1);
+  assert.deepEqual(lines[0], ['FAILED', 'https://uploads.linear.app/org/gone/9', 'HTTP 404']);
+  assert.deepEqual(readFileSync(lines[1][1]), MP4);
+});
+
+test('fetch says so when a PR body links no Linear upload', () => {
+  const { status, stdout } = fetchFrom('No screen changed.');
+
+  assert.equal(status, 0);
+  assert.equal(stdout, 'no uploads.linear.app links in the body of https://github.com/acme/widget/pull/7\n');
 });
