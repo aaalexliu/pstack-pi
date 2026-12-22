@@ -206,7 +206,7 @@ if (!joined) {
   if (trigger === 'cut' && failed < MUST_FIX_ROUNDS) fail(`a cut round comes after ${MUST_FIX_ROUNDS} must-fix rounds; ${head.url} had ${failed}`, 64);
   const judge = path.join(import.meta.dirname, 'prompts', 'judge.md');
   const cut = past.some((r) => r.trigger === 'cut');
-  if (cut && (trigger === 'cut' || past.at(-1)?.verdict !== 'clean')) fail(`${head.url} already had its one cut round, so it gets no more. Follow the end of "After the third must-fix round" in ${judge}: close the PR and file the piece as a follow-up.`);
+  if (cut && (trigger === 'cut' || past.at(-1)?.verdict !== 'clean')) fail(`${head.url} already had its one cut round, so it gets no more. Follow the end of "After the third must-fix round" in ${judge}: ask Alex if the ticket is marked high risk or \`Needs: human review\`; otherwise close the PR and file the piece as a follow-up.`);
   if (failed >= MUST_FIX_ROUNDS && past.at(-1)?.verdict !== 'clean') {
     if (trigger !== 'cut') fail(`${head.url} had ${failed} must-fix rounds, so it gets no more fix rounds. Follow "After the third must-fix round" in ${judge}: cut the failing part out and ask for one round with --trigger cut, or redo the piece in a new PR.`);
   }

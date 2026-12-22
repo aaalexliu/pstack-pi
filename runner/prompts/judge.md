@@ -20,14 +20,14 @@ A sub-lead ends its turn; its lead does this.
 3. Keep: take the failing part out of the PR and file it as a sub-issue. Run one `--trigger cut` round; merge if clean.
 4. Redo: close the PR and rebuild the piece that way in a new PR.
 
-If the `cut` round fails, or a redone PR gets here, close the PR, file the piece as a `follow-up` at this ticket's priority (Low if this ticket was one) with what was tried and failed, and go on. Ask Alex only when the ticket says high risk or `Needs: human review`.
+If the `cut` round fails, or a redone PR gets here, ask Alex and stop if the ticket says high risk or `Needs: human review`. Otherwise close the PR, file the piece as a `follow-up` at this ticket's priority (Low if this ticket was one) with what failed, and go on. If the ticket ends with nothing merged, `cancel` it with the follow-up's link.
 
 ## Judging
 
 Answer when the record settles it; decline when only Alex should make the call.
 
 1. Read the question and its options in your task.
-2. Read the ticket, its comments and its sub-issues with `<runner>/ticket.ts show`, run in the folder you started in. Read each decision record they link or name: a decision log, a design doc, a PR thread, an earlier ruling. Do not change anything, post anything or start subagents.
+2. Read the ticket, its comments and its sub-issues with `<runner>/ticket.ts show`. Read each decision record they link or name: a decision log, design doc, PR thread or earlier ruling. Change and post nothing; start no subagents.
 3. Read the ticket's promise as written: a case its goal and Done when do not name is not part of it, and a decision Alex logged later amends it. Decline if the answer you would give:
    - reverses a decision logged on the ticket, in its comments or in a linked record,
    - changes what the ticket promised: its goal, what it is not doing, or its Done when. Moving part of the Done when to a follow-up or a later PR changes it,
