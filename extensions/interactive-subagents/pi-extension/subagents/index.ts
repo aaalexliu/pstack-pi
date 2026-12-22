@@ -77,6 +77,8 @@ const SUBAGENTS_DIR = dirname(fileURLToPath(import.meta.url));
 const WIDGET_INTERVAL_KEY = Symbol.for("pi-subagents/widget-interval");
 const STATUS_INTERVAL_KEY = Symbol.for("pi-subagents/status-interval");
 const POLL_ABORT_KEY = Symbol.for("pi-subagents/poll-abort-controller");
+/** subagent-done.ts loads as its own extension, so it reads this session's live children through here. */
+const LIVE_CHILDREN_KEY = Symbol.for("pi-subagents/live-children-refusal");
 
 {
   const prevInterval = (globalThis as any)[WIDGET_INTERVAL_KEY];
@@ -1871,6 +1873,8 @@ async function runSubagentAndWait(
 }
 
 export default function subagentsExtension(pi: ExtensionAPI) {
+  (globalThis as any)[LIVE_CHILDREN_KEY] = liveChildrenRefusal;
+
   // Capture the UI context for widget updates
   pi.on("session_start", (_event, ctx) => {
     latestCtx = ctx;

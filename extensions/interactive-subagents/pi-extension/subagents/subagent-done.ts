@@ -9,6 +9,9 @@ import { Type } from "@sinclair/typebox";
 import { writeFileSync } from "node:fs";
 import { createSubagentActivityRecorder } from "./activity.ts";
 
+/** Set by index.ts: returns a reason while this session has live children, else null. */
+const LIVE_CHILDREN_KEY = Symbol.for("pi-subagents/live-children-refusal");
+
 export function shouldMarkUserTookOver(agentStarted: boolean): boolean {
   return agentStarted;
 }
@@ -158,7 +161,7 @@ export default function (pi: ExtensionAPI) {
 
   let userTookOver = false;
   let agentStarted = false;
-  /** subagent_done was refused for want of a report, so the session closes when this turn ends. */
+  /** subagent_done was refused for want of a report, so the session closes at the next turn end with no live children. */
   let askedForReport = false;
 
   // Show widget + status bar on session start
@@ -191,8 +194,8 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("agent_end", (event, ctx) => {
     const messages = (event as any).messages as any[] | undefined;
-    const finishing = askedForReport;
-    askedForReport = false;
+    const finishing = askedForReport && !(globalThis as any)[LIVE_CHILDREN_KEY]?.();
+    if (finishing) askedForReport = false;
     const shouldExit = (autoExit || finishing) && shouldAutoExitOnAgentEnd(userTookOver, messages);
 
     if (shouldExit) {
