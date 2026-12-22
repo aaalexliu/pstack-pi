@@ -45,15 +45,7 @@ In `reviews`, a record is a review whose `body` starts with the line `runner-rev
    Run the audit on the runner host: `session_path` is a path there. If no record's `session_path` exists on this host, report this check once as "cannot check", not as a flag per PR.
 
    This shows a review session was started for this head. It does not prove who posted the record: lead and reviewer post with the same `gh` login.
-5. The record's `round` is above 3 and Alex was never asked on the ticket. Check with:
-
-   ```sh
-   curl -sf https://api.linear.app/graphql -H "Authorization: Bearer $LINEAR_TOKEN" -H 'Content-Type: application/json' \
-     -d '{"query":"query($id:String!){issue(id:$id){comments(filter:{body:{startsWith:\"**Needs \"}}){nodes{createdAt}}}}","variables":{"id":"<TEAM-n>"}}'
-   ```
-
-   An ask is a comment that starts with `**Needs @<Alex's handle>:**`, or `**Needs Alex:**` before 2026-12-05.
-6. The checks on the merged head, as they stood at `mergedAt`, were not all green. Today's `statusCheckRollup` is not enough: a check rerun green after the merge would hide a red one. Fetch every run and status with its time:
+5. The checks on the merged head, as they stood at `mergedAt`, were not all green. Today's `statusCheckRollup` is not enough: a check rerun green after the merge would hide a red one. Fetch every run and status with its time:
 
    ```sh
    gh api --paginate "repos/<owner/name>/commits/<headRefOid>/check-runs?filter=all&per_page=100" \

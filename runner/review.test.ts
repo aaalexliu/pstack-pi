@@ -240,6 +240,7 @@ test('after three must-fix rounds on a PR, a fix or rebase round starts no revie
 
 test('a clean cut round leaves room for a rebase round; a failed one ends the rounds', () => {
   const clean = setup('clean', { reviews: [...threeMustFix, posted(4, 'clean', 'cut')] });
+  assert.equal(clean.review(['7', '--round', '5', '--trigger', 'cut']).code, 1, 'one cut round per PR');
   assert.equal(clean.review(['7', '--round', '5', '--trigger', 'rebase']).code, 0);
   const failed = setup('clean', { reviews: [...threeMustFix, posted(4, 'must-fix', 'cut')] });
   const r = failed.review(['7', '--round', '5', '--trigger', 'cut']);

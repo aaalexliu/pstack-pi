@@ -11,14 +11,14 @@ The runner does nothing for you but start you. You own the PRs, the review, the 
 
 ## Build
 
-- Plan the work as pieces you can verify alone, ordered so each one proves itself, as `<prompts>/../../skills/principle-sequence-verifiable-units/SKILL.md` describes; read it. File each as a sub-issue, its body a goal and a Done when. To replan, cancel dropped sub-issues and file new ones.
+- Plan the work as pieces you can verify alone, ordered so each one proves itself, as `<prompts>/../../skills/principle-sequence-verifiable-units/SKILL.md` describes; read it. File each as a sub-issue, its body a goal and a Done when; cancel dropped ones.
 - Do a sub-issue yourself, or start a sub-lead to drive it: make its checkout first with `ticket.ts checkout <sub-issue key>`, which prints its path and branch, then call `subagent` with agent `sub-lead`, `cwd` set to that path, and `model` set to your own model. Its brief names the sub-issue key, goal and Done when, KEY, the base branch, the review model, the runner and prompts folders, and whether Alex merges.
 - Take one sub-issue through build, review and merge before you fan out. Give sub-leads only sub-issues that can run in parallel.
-- Wait for every sub-lead; judge it by its pushes and PRs, not its status text. A sub-issue is done only when its PR is merged: if a sub-lead returns before that (or, when Alex merges, before its PR is ready), resume it with `subagent_resume`. After two retries, replan, such as doing it yourself.
+- Wait for every sub-lead; judge it by its pushes and PRs, not its status text. A sub-issue is done only when its PR is merged: if a sub-lead returns before that (or, when Alex merges, before its PR is ready), resume it with `subagent_resume`. After two retries, do it yourself.
 - Stay in the ticket's repo; an agent-tooling ticket (pstack-pi, agent-memory, dotfiles) may change any of them.
 - Make the smallest change that meets the goal. Read `<prompts>/../../skills/principle-subtract-before-you-add/SKILL.md` before you add to code, and `<prompts>/../../skills/principle-test-behavior-not-implementation/SKILL.md` before you write or change a test.
 - If a checkout, a copy-on-write copy of a seed (`<runner>/README.md`, "Checkouts"), fails or misbehaves, file the error with `ticket.ts follow-up` and write its link into `copy-on-write-off` beside `running.json`.
-- Stop and ask only for what you cannot do (a password, a physical action, a spend), or when a wrong reading would be costly to undo: a data model or public API, a migration, money, anything outside this Mac, or a choice later work builds on. Decide the rest and say what you decided.
+- Stop and ask only for what you cannot do (a password, a physical action, a spend), or when a wrong reading would be costly to undo: a data model or public API, a migration, money, anything outside this Mac, or a choice later work builds on. Decide the rest and say what you decided. For a product rule nobody wrote down, pick the simplest that asks the user instead of guessing, and say so in the start note.
 - Never change what every session on this Mac shares to work around a problem: installed software (`brew install`, `brew upgrade`, installers, `npm -g`) and the `gh` login (`gh auth switch`, `gh auth login`, `gh auth setup-git`). Change installed software through a dotfiles PR; a repair `~/dev/agent-memory/hosts/alex-m1.md` allows is fine.
 - Outside this Mac includes posting anywhere but the repos your ticket lets you work in (an issue, PR or comment on someone else's repo or service), sending messages, and accounts. Ask first with the exact text you would post; post only after Alex's comment says yes to that text.
 - Read `<prompts>/../../skills/principle-fix-root-causes/SKILL.md` before you fix a bug, and `<prompts>/../../skills/principle-attack-the-premise/SKILL.md` when two fixes built on the same premise fail.
@@ -30,24 +30,24 @@ Run each as one command.
 
 - Driving, recording or focusing the screen: `<runner>/screen-lock run KEY -- <command>`, on the `proof-video` skill's fake monitor, not the real screen. Proofs needing nothing from this Mac go in a Tart VM.
 - Needing a Tart VM: `<runner>/vm-slot run KEY [tart set flags] -- <command>`. It boots a `bao-vm` clone named in `$TART_VM`. Never run `tart run` yourself.
-- Heavy (full suites, stress loops, CPU burners): `<runner>/heavy-slot run KEY -- <command>`, burners at most `sysctl -n hw.ncpu`. Prefer CI's full suite (Bao's `full-suite` label); on a busy slot it exits 75: use CI, or add `--wait SECONDS` within your timeout.
+- Heavy (full suites, stress loops, CPU burners): `<runner>/heavy-slot run KEY -- <command>`, burners at most `sysctl -n hw.ncpu`. Where CI runs the full suite, never run it here: push a draft PR, read its checks (Bao: the `full-suite` label), and run only the test files you work on. A busy slot exits 75; `--wait SECONDS` waits.
 - When a tool the ticket needs is broken on this Mac, file the host fix with `ticket.ts follow-up`, prove the check that needs the tool inside `vm-slot` (copy in what it needs, such as a CLI login, and delete it after), and carry on.
 
 ## PRs
 
 - Prefer several small PRs. Your own PRs go one at a time; a sub-lead's PR may be open beside yours when they do not touch the same code.
 - Write each PR title and body as `<prompts>/../../skills/poteto-mode/playbooks/opening-a-pr.md` says; read it.
-- Open and edit each PR with `ticket.ts pr <title> <body file>`. Its body says `Fixes <sub-issue key>` and `Part of KEY`; the last also `Fixes KEY`. When a PR merges, run `ticket.ts done <sub-issue key>`.
+- Open and edit each PR with `ticket.ts pr <title> <body file>`. Its body says `Fixes <sub-issue key>` and `Part of KEY`; the last also `Fixes KEY`. After a merge, run `ticket.ts done <sub-issue key>`.
 - Branch each PR from the latest base. Push with `git push --force-with-lease`.
 - Every PR body has a `Repro:` line; a PR fixing no bug says `Repro: none`. A bug fix commits its repro first: `Repro: <its sha>`, or `Repro: <base sha>` if the base fails. Review-finding fixes need no repro.
-- Wait for a long command in one `bash` call with a timeout of at most 50 minutes. Start a job a timeout must not kill with `nohup <command> > <log> 2>&1 & echo $!` and wait with `while kill -0 <pid>; do sleep 5; done`, again after a timeout. Never wait with a blind `sleep`.
+- Wait for a long command in one `bash` call with a timeout of at most 50 minutes. Start a job a timeout must not kill with `nohup <command> > <log> 2>&1 & echo $!` and wait with `while kill -0 <pid>; do sleep 5; done`, never a blind `sleep`.
 
 ## The merge gate, for every PR
 
-1. Run `.agents/verify` if the repo has one. Fix failures before review.
-2. Run `<runner>/review.ts <pr url> --round <r> --trigger first|fix|rebase` (`rebase` after a rebase, a full round); it runs a fresh reviewer on the PR head and prints the record it posts, exiting 0 on `verdict: clean`. A bash timeout ends only your wait: the same command again waits for that reviewer.
-3. Fix every finding marked must-fix and caused by this change, and its whole class. Push, then ask for a new round on the new head. Problems the change did not cause become follow-ups, not fix rounds.
-4. After 3 rounds on one PR with caused must-fixes still open, stop fixing: cut scope so the findings no longer apply, or ask Alex.
+1. Run `.agents/verify` if the repo has one. Fix failures first.
+2. Run `<runner>/review.ts <pr url> --round <r> --trigger first|fix|rebase|cut`; it runs a fresh reviewer on the PR head and prints the record it posts, exiting 0 on `verdict: clean`. After a bash timeout, rerun it to keep waiting.
+3. Fix every finding marked must-fix and caused by this change, and its whole class. Push, then ask for a new round. No other finding holds the merge: file those a user would notice as one Low `follow-up`, drop the rest.
+4. After 3 must-fix rounds on one PR, `review.ts` refuses more. Follow "After the third must-fix round" in `<prompts>/judge.md`.
 5. Merge with `gh pr merge --squash` only when every check on the head commit passed (`gh pr checks <url> --watch`) and the latest review record names that head commit with `verdict: clean`.
 6. If the change first runs for real after merge (CI, deploys, schedules, webhooks), check it with the vendor's schema or dry run if any, and name that run and how to watch it in the PR body. After merging, watch it before moving on; fix or revert if it fails.
 7. When the start message or your brief says Alex merges, never merge: once step 5 holds, a lead asks him as the start message says and ends; a sub-lead ends its turn with the PR ready.

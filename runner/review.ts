@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// review.ts <pr> --round <n> --trigger first|fix|rebase
+// review.ts <pr> --round <n> --trigger first|fix|rebase|cut
 // Runs one review round of the lead prompt's merge gate. It reads the PR head and base (and, for a rebase, the merge base
 // it sits on; for a later round, the head the last record reviewed). When this checkout's origin is the PR's repo and it
 // holds the PR's branch, it first waits up to a minute for GitHub to show that branch's tip as the head. It takes asked_by from $PI_SESSION_ID, gives the reviewer a new session id, runs it with `pi -p` and prompts/review.md,
@@ -15,6 +15,8 @@
 // The ticket's key, title, description and review model come from the .runner/work.json the runner writes, found as
 // `ticket.ts` finds it, so it works in a sub-lead's worktree, and in any folder from a session the runner started, too. When a `Fixes` line in the PR body names a sub-issue
 // of the ticket, that sub-issue is the reviewer's goal, and the ticket and its other sub-issues are context only.
+// After three must-fix rounds on a PR it starts no reviewer, except one `cut` round once the lead has taken the failing part out,
+// and a round on a PR whose latest record is clean, such as after a rebase.
 // The reviewer runs with this folder first on PATH, so a PR's proof that calls `vm-slot`, `screen-lock` or `heavy-slot` by bare name
 // runs as written. JOB_RUNNER_PI replaces the pi binary, and JOB_RUNNER_HEAD_WAIT_MS the minute, for tests.
 import { spawn, spawnSync } from 'node:child_process';
@@ -28,7 +30,7 @@ import { reviewsDir } from './sessions.ts';
 import { findWork } from './ticket.ts';
 
 const REVIEW_PROMPT = path.join(import.meta.dirname, 'prompts', 'review.md');
-const USAGE = 'usage: review.ts <pr url or number> --round <n> --trigger first|fix|rebase';
+const USAGE = 'usage: review.ts <pr url or number> --round <n> --trigger first|fix|rebase|cut';
 
 function fail(message: string, code = 1): never {
   console.error(`review: ${message}`);
@@ -49,7 +51,7 @@ function parseArgs(argv: string[]) {
     else rest.push(argv[i]);
   }
   const round = Number(opts.round);
-  if (rest.length !== 1 || !Number.isInteger(round) || round < 1 || !['first', 'fix', 'rebase'].includes(opts.trigger)) fail(USAGE, 64);
+  if (rest.length !== 1 || !Number.isInteger(round) || round < 1 || !['first', 'fix', 'rebase', 'cut'].includes(opts.trigger)) fail(USAGE, 64);
   return { pr: rest[0], round, trigger: opts.trigger };
 }
 
@@ -196,6 +198,19 @@ const startTime = (pid: number) => spawnSync('ps', ['-o', 'lstart=', '-p', Strin
 const running = (r: Round) => r.started !== '' && startTime(r.pid) === r.started;
 const earlier = existsSync(roundFile) ? JSON.parse(readFileSync(roundFile, 'utf8')) as Round : undefined;
 const joined = earlier && (running(earlier) || recordOf(earlier.sessionId)) ? earlier : undefined;
+
+const MUST_FIX_ROUNDS = 3;
+if (!joined) {
+  const past = records().map(fields);
+  const failed = past.filter((r) => r.verdict === 'must-fix').length;
+  if (trigger === 'cut' && failed < MUST_FIX_ROUNDS) fail(`a cut round comes after ${MUST_FIX_ROUNDS} must-fix rounds; ${head.url} had ${failed}`, 64);
+  const cut = past.some((r) => r.trigger === 'cut');
+  if (cut && (trigger === 'cut' || past.at(-1)?.verdict !== 'clean')) fail(`${head.url} already had its one cut round, so it gets no more: ask Alex.`);
+  if (failed >= MUST_FIX_ROUNDS && past.at(-1)?.verdict !== 'clean') {
+    const judge = path.join(import.meta.dirname, 'prompts', 'judge.md');
+    if (trigger !== 'cut') fail(`${head.url} had ${failed} must-fix rounds, so it gets no more fix rounds. Follow "After the third must-fix round" in ${judge}: cut the failing part out and ask for one round with --trigger cut, or redo the piece in a new PR.`);
+  }
+}
 
 const sessionId = joined?.sessionId ?? randomUUID();
 const name = `review ${work.key} PR ${head.number} round ${round}`;
