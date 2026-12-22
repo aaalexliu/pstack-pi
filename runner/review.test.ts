@@ -24,7 +24,7 @@ const SUB_ISSUES = [
 /**
  * A fake `gh` that serves one PR and its reviews from files, and a fake `pi` reviewer that posts a record the way
  * prompts/review.md says, built from its own --session-id and the facts in its task. STUB_REVIEW bends that record:
- * `must-fix`, `other-head` (it reviewed some other commit), `none` (it posted nothing), or `wait` (it posts only once the
+ * `must-fix`, `no-base` (a must-fix that does not say what the base does), `other-head` (it reviewed some other commit), `none` (it posted nothing), or `wait` (it posts only once the
  * test writes the `go` file). Each start appends its session id to pi.log. Linear, reached through a
  * fetch the command loads with --import, serves ALE-9's sub-issues, or a 500 with `linear: 'down'`. `reviews` seeds the PR's earlier reviews.
  * `slowPs` makes each `ps` take 0.3 s, as on a loaded Mac.
@@ -111,10 +111,11 @@ const fact = (re) => task.match(re)[1];
 const mode = process.env.STUB_REVIEW;
 if (mode === 'none') { console.log('I could not post.'); process.exit(1); }
 for (let waited = 0; mode === 'wait' && !fs.existsSync(${JSON.stringify(file('go'))}) && waited < 60000; waited += 50) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-const record = ['runner-review v1', 'verdict: ' + (mode === 'must-fix' ? 'must-fix' : 'clean'), 'caused_must_fix: ' + (mode === 'must-fix' ? 1 : 0),
+const record = ['runner-review v1', 'verdict: ' + (mode === 'must-fix' || mode === 'no-base' ? 'must-fix' : 'clean'), 'caused_must_fix: ' + (mode === 'must-fix' || mode === 'no-base' ? 1 : 0),
   'head: ' + (mode === 'other-head' ? 'd'.repeat(40) : fact(/Head commit: (\\w+)\\./)), 'round: ' + fact(/round (\\d+),/), 'trigger: ' + fact(/trigger (.+?)\\. Head/),
   'agent: reviewer', 'model: review/model', 'session_id: ' + args[args.indexOf('--session-id') + 1], 'session_path: /tmp/x.jsonl',
-  'session_title: ' + args[args.indexOf('--name') + 1], 'asked_by: ' + fact(/asked_by: ([\\w-]+)\\./), '', '[]'].join('\\n');
+  'session_title: ' + args[args.indexOf('--name') + 1], 'asked_by: ' + fact(/asked_by: ([\\w-]+)\\./), '',
+  JSON.stringify(mode === 'must-fix' || mode === 'no-base' ? [{ must_fix: true, caused_by_change: true, where: 'a.ts:1', what: 'It breaks.', ...(mode === 'must-fix' ? { at_base: 'It works.' } : {}), done_when: 'It works.' }] : [])].join('\\n');
 const file = ${JSON.stringify(file('reviews.json'))};
 fs.writeFileSync(file, JSON.stringify([...JSON.parse(fs.readFileSync(file, 'utf8')), { body: record }]));
 say({ role: 'assistant', stopReason: 'stop', content: record });
@@ -222,8 +223,9 @@ test("a higher round on the head an earlier round reviewed starts a new reviewer
 });
 
 /** A record an earlier reviewer posted on the PR. */
-const posted = (round: number, verdict: 'clean' | 'must-fix', trigger = 'fix') => ['runner-review v1', `verdict: ${verdict}`, `caused_must_fix: ${verdict === 'clean' ? 0 : 1}`,
-  `head: ${'e'.repeat(40)}`, `round: ${round}`, `trigger: ${trigger}`, 'session_id: earlier', '', '[]'].join('\n');
+const posted = (round: number, verdict: 'clean' | 'must-fix', trigger = 'fix', atBase: string | undefined = 'It works.') => ['runner-review v1', `verdict: ${verdict}`, `caused_must_fix: ${verdict === 'clean' ? 0 : 1}`,
+  `head: ${'e'.repeat(40)}`, `round: ${round}`, `trigger: ${trigger}`, 'session_id: earlier', '',
+  JSON.stringify(verdict === 'clean' ? [] : [{ must_fix: true, caused_by_change: true, where: 'a.ts:1', what: 'It breaks.', at_base: atBase, done_when: 'It works.' }])].join('\n');
 const threeMustFix = [posted(1, 'must-fix', 'first'), posted(2, 'must-fix'), posted(3, 'must-fix')];
 
 test('after three must-fix rounds on a PR, a fix or rebase round starts no reviewer and names what to do; one cut round runs', () => {
@@ -252,6 +254,28 @@ test('a clean cut round leaves room for a rebase round; a failed one ends the ro
 test('two must-fix rounds leave room for a third, and a clean round does not count toward the three', () => {
   const t = setup('clean', { reviews: [posted(1, 'must-fix', 'first'), posted(2, 'must-fix'), posted(3, 'clean')] });
   assert.equal(t.review(['7', '--round', '4', '--trigger', 'rebase']).code, 0);
+});
+
+test('a must-fix that does not say what the base does is refused, and asking again starts a new reviewer', () => {
+  const t = setup('no-base');
+  const r = t.review(['7', '--round', '1', '--trigger', 'first']);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /a\.ts:1.*at_base/s);
+  assert.equal(t.review(['7', '--round', '1', '--trigger', 'first'], { STUB_REVIEW: 'must-fix' }).code, 2);
+  assert.equal(t.starts().length, 2);
+});
+
+test('the first review on a PR refused for a missing at_base does not count toward the three; a second one does', () => {
+  const refused = (round: number, trigger = 'fix') => posted(round, 'must-fix', trigger, '');
+  const one = setup('clean', { reviews: [refused(1, 'first'), posted(1, 'must-fix', 'first'), posted(2, 'must-fix')] });
+  assert.equal(one.review(['7', '--round', '3', '--trigger', 'fix']).code, 0);
+  const two = setup('clean', { reviews: [refused(1, 'first'), refused(1, 'first'), posted(1, 'must-fix', 'first'), posted(2, 'must-fix')] });
+  assert.equal(two.review(['7', '--round', '3', '--trigger', 'fix']).code, 1);
+});
+
+test('a cut review refused for a missing at_base does not kill the work: the cut round runs again', () => {
+  const t = setup('clean', { reviews: [...threeMustFix, posted(4, 'must-fix', 'cut', '')] });
+  assert.equal(t.review(['7', '--round', '4', '--trigger', 'cut']).code, 0);
 });
 
 test('a cut round before the third must-fix round is a usage error', () => {
