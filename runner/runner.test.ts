@@ -2234,6 +2234,19 @@ test('a missing state file where a lead ran asks once and starts no lead on its 
   assert.match(t.asks()[0].body, /the runner lost its state \(\S+ALE-1\.json is missing\), so it counts only events from now\./);
 });
 
+test('a Todo ticket whose state file is lost asks and starts no lead on its own', async () => {
+  const job = issue(1);
+  const t = setup([job]);
+  await t.run('--once');
+  job.state = 'Todo';
+  rmSync(stateOf(t.config, 1));
+  await t.run('--once');
+  await t.run('--once');
+  assert.equal(t.leads().length, 1);
+  assert.equal(t.asks().length, 1);
+  assert.match(t.asks()[0].body, /the runner lost its state/);
+});
+
 test('a corrupt state file under a live lead leaves the lead running; it counts only events from now, so its exit gets the ask', async () => {
   const t = setup([issue(1, { state: 'In Progress' })]);
   await t.run('--once');
@@ -2415,7 +2428,7 @@ test('--dry-run prints each move and writes nothing', async () => {
   assert.ok(!existsSync(t.config.worktreeRoot));
 });
 
-const ticket = (fields: Partial<Ticket>): Ticket => ({ state: 'started', priority: 0, asking: false, description: '', createdAt: '2026-01-01T00:00:00Z', mine: [], children: [], events: [], blockers: [], ...fields });
+const ticket = (fields: Partial<Ticket>): Ticket => ({ id: 'id-1', state: 'started', priority: 0, asking: false, description: '', createdAt: '2026-01-01T00:00:00Z', mine: [], children: [], events: [], blockers: [], ...fields });
 
 test('nextMove follows the model: start on an event, else wait on an open ask, else ask', () => {
   const started = '2026-01-02T00:00:00Z';
@@ -2431,6 +2444,9 @@ test('nextMove follows the model: start on an event, else wait on an open ask, e
   const open = { id: 'id-2', identifier: 'ALE-2', url: 'u2', state: { type: 'started' } };
   assert.deepEqual(nextMove(ticket({ state: 'unstarted', blockers: [open] }), null).kind, 'hold');
   assert.deepEqual(nextMove(ticket({ state: 'started', blockers: [open] }), null).kind, 'start', 'only a Todo ticket waits on its blockers');
+  assert.equal(nextMove(ticket({ state: 'unstarted' }), started).kind, 'start', 'a ticket back in Todo is work to start');
+  assert.equal(nextMove(ticket({ state: 'unstarted', asking: true }), started).kind, 'wait', 'an open ask still waits for its answer');
+  assert.equal(nextMove(ticket({ state: 'unstarted', description: 'Start at: 2999-01-01' }), started).kind, 'hold', 'its Start at line holds it');
 });
 
 test('nextMove holds a Todo ticket until the time on its Start at line, in local time, and holds one whose line it cannot read', () => {
