@@ -1,6 +1,8 @@
 import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +10,7 @@ import { Check } from "typebox/value";
 import interactiveSubagents, * as subagentsModule from "../pi-extension/subagents/index.ts";
 import { isMuxAvailable } from "../pi-extension/subagents/cmux.ts";
 import { spawnHeadless, waitForHeadlessExit } from "../pi-extension/subagents/headless.ts";
+import { createStatusState } from "../pi-extension/subagents/status.ts";
 import { EVIDENCE_INSTRUCTION, withEvidenceNotice } from "../pi-extension/subagents/evidence.ts";
 
 const SPAWNING_TOOLS = ["subagent", "subagent_interrupt", "subagent_resume", "subagents_list"];
@@ -513,5 +516,106 @@ setInterval(() => {}, 1000);
     } finally {
       api.runningSubagents.delete("h");
     }
+  });
+});
+
+describe("a real Pi child that calls subagent_done", { timeout: 120_000 }, () => {
+  type Reply = { text?: string; tool?: string };
+  const piCli = fileURLToPath(new URL("../../../node_modules/@earendil-works/pi-coding-agent/dist/cli.js", import.meta.url));
+  const extension = fileURLToPath(new URL("../pi-extension/subagents/subagent-done.ts", import.meta.url));
+  const working = { text: "Running the full check now.", tool: "bash" };
+  const report = "REPORT: the deploy is live and all 12 checks passed.";
+  const ENV = ["PI_CODING_AGENT_DIR", "PI_SUBAGENT_MUX", "TMUX", "PI_OFFLINE"] as const;
+  const savedEnv = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
+  const savedScript = process.argv[1];
+  const cleanups: Array<() => void> = [];
+
+  /** A model that gives these replies in order. A false from `answers` leaves the request hanging, as a slow model does. */
+  async function setup(replies: Reply[], answers = () => true) {
+    const root = mkdtempSync(join(tmpdir(), "subagent-done-"));
+    let requests = 0;
+    const server = createServer((request, response) => {
+      request.resume();
+      if (!answers()) return;
+      const { text, tool } = replies[requests++] ?? { text: "Goodbye." };
+      const args = tool === "bash" ? { command: "true" } : {};
+      const delta = {
+        role: "assistant",
+        ...(text ? { content: text } : {}),
+        ...(tool ? { tool_calls: [{ index: 0, id: `call-${requests}`, type: "function", function: { name: tool, arguments: JSON.stringify(args) } }] } : {}),
+      };
+      const chunk = (choice: object) => `data: ${JSON.stringify({ id: "r", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, ...choice }] })}\n\n`;
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(`${chunk({ delta, finish_reason: null })}${chunk({ delta: {}, finish_reason: tool ? "tool_calls" : "stop" })}data: [DONE]\n\n`);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => { server.close(); server.closeAllConnections(); });
+    const agentDir = join(root, "agent");
+    mkdirSync(agentDir);
+    writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { fixture: {
+      baseUrl: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`, api: "openai-completions", apiKey: "k",
+      models: [{ id: "m", reasoning: false, input: ["text"], contextWindow: 128000, maxTokens: 1000 }],
+    } } }));
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    process.env.PI_OFFLINE = "1";
+    process.env.PI_SUBAGENT_MUX = "tmux";
+    delete process.env.TMUX;
+    return root;
+  }
+
+  /** Starts a child that stays open between turns, as one in a pane does. RPC mode needs no terminal. */
+  function startOpenChild(root: string, env: Record<string, string>) {
+    const sessionFile = join(root, "child.jsonl");
+    // This suite may itself run in a subagent, whose variables name that subagent's own session.
+    const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("PI_SUBAGENT_")));
+    const child = spawn(process.execPath, [piCli, "--mode", "rpc", "--session", sessionFile, "--model", "fixture/m", "--tools", "bash,subagent_done", "-e", extension],
+      { cwd: root, env: { ...inherited, ...env }, stdio: ["pipe", "ignore", "ignore"] });
+    cleanups.push(() => child.kill("SIGKILL"));
+    const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+    child.stdin.write(`${JSON.stringify({ type: "prompt", message: "Check the deploy." })}\n`);
+    return { sessionFile, exited };
+  }
+
+  afterEach(() => {
+    for (const cleanup of cleanups.splice(0)) cleanup();
+    process.argv[1] = savedScript;
+    for (const name of ENV) {
+      if (savedEnv[name] === undefined) delete process.env[name];
+      else process.env[name] = savedEnv[name];
+    }
+  });
+
+  it("without writing its report is asked for it, and the parent gets that report", async () => {
+    let heard = false;
+    const root = await setup([working, { tool: "subagent_done" }, { text: report }],
+      // The parent reads the session once the child says it is done, so a reply after that comes too late.
+      () => !heard && !existsSync(join(root, "child.jsonl.exit")));
+    const { sessionFile, exited } = startOpenChild(root, { PI_SUBAGENT_SESSION: join(root, "child.jsonl") });
+    const running = { id: "child", name: "child", task: "Check the deploy.", surface: "none", startTime: Date.now(), sessionFile,
+      statusState: createStatusState({ source: "pi", startTimeMs: Date.now() }) };
+    const result = await (subagentsModule as any).__test__.watchSubagent(running, new AbortController().signal);
+    heard = true;
+    assert.equal(result.summary, report);
+    assert.equal(await exited, 0);
+  });
+
+  it("right after its report returns that report, not a later goodbye", async () => {
+    const root = await setup([working, { text: report, tool: "subagent_done" }]);
+    process.argv[1] = piCli;
+    const tools = new Map<string, any>();
+    for (const name of CHILD_ENV) delete process.env[name];
+    interactiveSubagents({ ...fakePi().api, registerTool: (tool: any) => tools.set(tool.name, tool) });
+    const sessionFile = join(root, "parent.jsonl");
+    writeFileSync(sessionFile, "");
+    const result = await tools.get("subagent").execute("call", { name: "Check", task: "Check the deploy.", wait: true }, new AbortController().signal, undefined, {
+      cwd: root, hasUI: false, model: { provider: "fixture", id: "m" }, thinkingLevel: "off",
+      sessionManager: { getSessionFile: () => sessionFile, getSessionId: () => "parent", getSessionDir: () => root, getSessionName: () => undefined },
+    });
+    assert.equal(result.content[0].text.split("\n").at(-1), report);
+  });
+
+  it("twice with no report, and with no parent waiting, still exits", async () => {
+    const root = await setup([working, { tool: "subagent_done" }, { tool: "subagent_done" }]);
+    assert.equal(await startOpenChild(root, {}).exited, 0);
   });
 });
