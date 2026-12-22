@@ -71,7 +71,7 @@ export type Event = { at: string; what: string; issue?: string; comment?: { id: 
  * What Linear says about a ticket this poll. `state` is the state type: `unstarted` for Todo, `started` for In Progress or In Review. `priority` is 1 for Urgent down to 4 for Low, and 0 for none.
  * `asking` says an ask is open: the newest comment opening with `**Needs @<Alex's handle>:**`, or `**Needs Alex:**` before [ALE-769](https://linear.app/aaalexliu/issue/ALE-769), has no comment by Alex after it. `events` and `mine`, the runner's comments, cover the ticket and its sub-issues back to the lead's last start.
  */
-export type Ticket = { state: string; priority: number; asking: boolean; description: string; createdAt: string; mine: Comment[]; children: Child[]; events: Event[]; blockers: Blocker[] | null };
+export type Ticket = { id: string; state: string; priority: number; asking: boolean; description: string; createdAt: string; mine: Comment[]; children: Child[]; events: Event[]; blockers: Blocker[] | null };
 /** A ticket as the runner sees it this poll. With no repo label, `repo` and `branch` are empty and `dir` is a folder with no repo. */
 export type Work = { id: string; key: string; title: string; url: string; description: string; repo: string; branch: string; dir: string; models: { lead: string; review: string } };
 /**
@@ -484,7 +484,9 @@ const touched = (issue: Issue) => [issue, ...issue.children.nodes].map(newest).s
 export function newEvents(ticket: Ticket, attempted: string | null): Event[] {
   const since = attempted ?? '';
   const filed = since ? [] : [{ at: ticket.createdAt, what: ticket.description.includes(ROUTINE_MARK) ? 'A routine filed this ticket.' : 'The ticket was filed.' }];
-  return [...filed, ...ticket.events.filter((e) => e.at > since)];
+  const events = [...filed, ...ticket.events.filter((e) => e.at > since)];
+  if (events.length || ticket.state !== 'unstarted' || ticket.asking) return events;
+  return [{ at: since, issue: ticket.id, what: 'The ticket is back in Todo, and nothing holds it now.' }];
 }
 
 /**
@@ -930,7 +932,7 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
     // and the runner unassigns him while it runs.
     const asking = (issue.asked.nodes[0]?.createdAt ?? '') > (issue.answered.nodes[0]?.createdAt ?? '');
     if (!dryRun && isLive && !asking && issue.assignee?.name === config.askAssignee) await linear.unassign(issue.id);
-    const ticket = seen && { state: issue.state.type, priority: issue.priority, asking, description: w.description, createdAt: issue.createdAt, children: issue.children.nodes, blockers: blockersOf(issue), ...seen };
+    const ticket = seen && { id: issue.id, state: issue.state.type, priority: issue.priority, asking, description: w.description, createdAt: issue.createdAt, children: issue.children.nodes, blockers: blockersOf(issue), ...seen };
     if (isLive) tickets.push({ w, live: true, ticket: ticket && ticket.events.length ? ticket : null });
     else if (ticket) tickets.push({ w, live: false, lost, ticket });
   }
