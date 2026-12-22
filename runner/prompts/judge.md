@@ -15,12 +15,16 @@ An ask only Alex can act on (a merge, a sign-in, a check by eye, a yes to text y
 
 A sub-lead ends its turn; its lead does this.
 
-1. Call `subagent` with role `judgment`, `wait: true`, `claude-fable-5-2` on your own provider as its model, the PR and this question: "Read this PR's three review records. Keep the approach, or redo the piece another way? Answer `Keep` or `Redo: <the approach>`, and why."
+1. Call `subagent` with role `judgment`, `wait: true`, `claude-fable-5-2` on your own provider as its model, the PR and this question: "Read this PR's three review records. Keep the approach, or redo the piece another way? Answer `Keep: cut <the part>` or `Redo: <the approach>`, and why."
 2. Comment its answer on the ticket.
-3. Keep: take the failing part out of the PR and file it as a sub-issue. Run one `--trigger cut` round; merge if clean.
+3. Keep: take that whole part out of the PR and file it as a sub-issue. Run one `--trigger cut` round; merge if clean.
 4. Redo: close the PR and rebuild the piece that way in a new PR.
 
-If the `cut` round fails, or a redone PR gets here, ask Alex and stop if the ticket says high risk or `Needs: human review`. Otherwise close the PR, file the piece as a `follow-up` at this ticket's priority (Low if this ticket was one) with what failed, and go on. If the ticket ends with nothing merged, `cancel` it with the follow-up's link.
+If the `cut` round fails, or a redone PR gets here, kill the work: no more rounds, no new try.
+
+1. Close the PR.
+2. Run `follow-up "Fire: PR <n> failed its final review" <file> urgent`. The file says `Lead model: <your provider>/claude-fable-5-2` on its own line, `Follow <prompts>/fire.md`, the PR and ticket links, and your session id.
+3. `cancel` this ticket with that link, and exit.
 
 ## Judging
 
