@@ -534,9 +534,9 @@ describe("a real Pi child that calls subagent_done", { timeout: 120_000 }, () =>
 
   /**
    * A model that gives these replies in order. A false from `answers` leaves the request hanging, as a slow model does.
-   * A request whose task is "Nested task." gets the reply `nested` resolves to.
+   * A request whose task is "Nested task." gets the reply `nested` resolves to. A reply given as a function runs when its request comes.
    */
-  async function setup(replies: Reply[], answers = () => true, nested?: Promise<Reply>) {
+  async function setup(replies: Array<Reply | (() => Promise<Reply>)>, answers = () => true, nested?: Promise<Reply>) {
     const root = mkdtempSync(join(tmpdir(), "subagent-done-"));
     let requests = 0;
     const server = createServer(async (request, response) => {
@@ -544,7 +544,8 @@ describe("a real Pi child that calls subagent_done", { timeout: 120_000 }, () =>
       for await (const part of request) body += part;
       if (!answers()) return;
       const task = JSON.stringify(JSON.parse(body).messages.find((message: { role: string }) => message.role === "user"));
-      const reply = task.includes("Nested task.") ? await nested : replies[requests++];
+      const next = task.includes("Nested task.") ? await nested : replies[requests++];
+      const reply = typeof next === "function" ? await next() : next;
       const { text, tool, args = {} } = reply ?? { text: "Goodbye." };
       const delta = {
         role: "assistant",
@@ -579,11 +580,20 @@ describe("a real Pi child that calls subagent_done", { timeout: 120_000 }, () =>
       { cwd: root, env: { ...inherited, ...env }, stdio: ["pipe", "pipe", "ignore"] });
     cleanups.push(() => child.kill("SIGKILL"));
     const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
-    const turnEnded = new Promise<void>((resolve) => {
-      createInterface({ input: child.stdout }).on("line", (line) => { if (JSON.parse(line).type === "agent_end") resolve(); });
+    child.stdin.on("error", () => {}); // A child that exited too soon fails the test's own checks.
+    const lines = createInterface({ input: child.stdout });
+    const event = (matches: (event: any) => boolean) => new Promise<void>((resolve) => {
+      lines.on("line", (line) => { if (matches(JSON.parse(line))) resolve(); });
     });
-    child.stdin.write(`${JSON.stringify({ type: "prompt", message: "Check the deploy." })}\n`);
-    return { sessionFile, exited, turnEnded };
+    const turnEnded = event(({ type }) => type === "agent_end");
+    /** Types a message as the user does, and waits until Pi has taken it. */
+    const type = (message: string) => {
+      const taken = event((event) => event.type === "response" && event.id === message);
+      child.stdin.write(`${JSON.stringify({ id: message, type: "prompt", message, streamingBehavior: "steer" })}\n`);
+      return taken;
+    };
+    void type("Check the deploy.");
+    return { sessionFile, exited, turnEnded, type };
   }
 
   afterEach(() => {
@@ -624,22 +634,45 @@ describe("a real Pi child that calls subagent_done", { timeout: 120_000 }, () =>
     assert.equal(result.content[0].text.split("\n").at(-1), report);
   });
 
-  it("without a report, then starts its own child, stays open until that child's result arrives", async () => {
-    let finishNested = (_reply: Reply) => {};
-    const root = await setup([
-      working,
-      { tool: "subagent_done" },
-      { tool: "subagent", args: { name: "Nested", task: "Nested task." } },
-      { tool: "subagent_done" },
-      { text: "Waiting for Nested." },
-      { text: report },
-    ], undefined, new Promise((resolve) => { finishNested = resolve; }));
-    const { sessionFile, exited, turnEnded } = startOpenChild(root, {}, ["index", "subagent-done"], "bash,subagent,subagent_done");
-    await turnEnded;
-    finishNested({ text: "NESTED RESULT" });
+  const startNested = { tool: "subagent", args: { name: "Nested", task: "Nested task." } };
+  const lastMessage = (sessionFile: string) => findLastAssistantMessage(getNewEntries(sessionFile, 0));
+  const startDelegatingChild = (root: string, env: Record<string, string> = {}) =>
+    startOpenChild(root, env, ["index", "subagent-done"], "bash,subagent,subagent_done");
+
+  for (const [kind, env] of [["an open child", {}], ["an auto-exit child", { PI_SUBAGENT_AUTO_EXIT: "1" }]] as const) {
+    it(`without a report, then starts its own child, stays open until that child's result arrives: ${kind}`, async () => {
+      let finishNested = (_reply: Reply) => {};
+      const root = await setup([
+        working, { tool: "subagent_done" }, startNested, { tool: "subagent_done" }, { text: "Waiting for Nested." }, { text: report },
+      ], undefined, new Promise((resolve) => { finishNested = resolve; }));
+      const { sessionFile, exited, turnEnded } = startDelegatingChild(root, env);
+      await turnEnded;
+      finishNested({ text: "NESTED RESULT" });
+      assert.equal(await exited, 0);
+      assert.match(readFileSync(sessionFile, "utf8"), /"customType":"subagent_result".*NESTED RESULT/);
+      assert.equal(lastMessage(sessionFile), report);
+    });
+  }
+
+  it("without a report but with abandon_children closes after the report, though its own child still runs", async () => {
+    const root = await setup([startNested, { tool: "subagent_done", args: { abandon_children: true } }, { text: report }], undefined, new Promise(() => {}));
+    const { sessionFile, exited } = startDelegatingChild(root);
     assert.equal(await exited, 0);
-    assert.match(readFileSync(sessionFile, "utf8"), /"customType":"subagent_result".*NESTED RESULT/);
-    assert.equal(findLastAssistantMessage(getNewEntries(sessionFile, 0)), report);
+    assert.equal(lastMessage(sessionFile), report);
+  });
+
+  it("without a report stays open when the user then types", async () => {
+    const root = await setup([
+      working, { tool: "subagent_done" },
+      async () => { await child.type("Which region?"); return { text: "Half a report" }; },
+      { text: "us-east-1" },
+      { text: report, tool: "subagent_done" },
+    ]);
+    const child = startOpenChild(root, {});
+    await child.turnEnded;
+    await child.type("Thanks, finish up.");
+    assert.equal(await child.exited, 0);
+    assert.equal(lastMessage(child.sessionFile), report);
   });
 
   it("twice with no report, and with no parent waiting, still exits", async () => {
