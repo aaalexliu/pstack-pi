@@ -161,8 +161,11 @@ export default function (pi: ExtensionAPI) {
 
   let userTookOver = false;
   let agentStarted = false;
-  /** subagent_done was refused for want of a report, so the session closes at the next turn end with no live children. */
-  let askedForReport = false;
+  /**
+   * Set when subagent_done is refused for want of a report. The session then closes at the next turn end,
+   * once its own children have returned or it chose to abandon them.
+   */
+  let closing: { abandonChildren: boolean } | undefined;
 
   // Show widget + status bar on session start
   pi.on("session_start", (_event, ctx) => {
@@ -176,7 +179,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("input", () => {
     recorder.input();
-    askedForReport = false;
+    closing = undefined;
     // Ignore the initial task message that starts an autonomous subagent.
     // Only inputs after the first agent run has started count as user takeover.
     if (!shouldMarkUserTookOver(agentStarted)) return;
@@ -194,9 +197,9 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("agent_end", (event, ctx) => {
     const messages = (event as any).messages as any[] | undefined;
-    const finishing = askedForReport && !(globalThis as any)[LIVE_CHILDREN_KEY]?.();
-    if (finishing) askedForReport = false;
-    const shouldExit = (autoExit || finishing) && shouldAutoExitOnAgentEnd(userTookOver, messages);
+    const finishing = closing !== undefined && (closing.abandonChildren || !(globalThis as any)[LIVE_CHILDREN_KEY]?.());
+    const shouldExit = (closing ? finishing : autoExit) && shouldAutoExitOnAgentEnd(userTookOver, messages);
+    if (finishing) closing = undefined;
 
     if (shouldExit) {
       // Surface stopReason: "error" turns (auto-retry exhausted, provider
@@ -338,9 +341,9 @@ export default function (pi: ExtensionAPI) {
         Type.Boolean({ description: "Exit even though sub-agents you started are still live. Their results are lost." }),
       ),
     }),
-    async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
-      if (!askedForReport && !hasWrittenReport(ctx.sessionManager.getBranch())) {
-        askedForReport = true;
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      if (!closing && !hasWrittenReport(ctx.sessionManager.getBranch())) {
+        closing = { abandonChildren: params.abandon_children === true };
         throw new Error(
           "subagent_done refused: you have written no report since your last tool call, and the caller gets only your last text. " +
             "Write the full report now as plain text, even if you wrote it earlier. The session closes when this turn ends.",
