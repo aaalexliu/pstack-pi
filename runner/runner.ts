@@ -360,13 +360,12 @@ export function renderStatus(w: Pick<Work, 'key' | 'dir' | 'branch'>, sessionId:
 }
 
 /**
- * Why a lead cannot start now, or null. `held` counts what holds the lead slots; `low` marks a Low ticket's first start;
+ * Why a lead cannot start now, or null. `held` counts what holds the lead slots;
  * `slowed` is the backpressure file's first line, `swapMB` swap in use now, `started` this pass's starts.
  */
-export function startBlock(o: { held: Record<'lead' | 'sub-lead' | 'reviewer', number>; maxLeads: number; low?: boolean; slowed?: string | null; swapMB: number; started: number }): string | null {
+export function startBlock(o: { held: Record<'lead' | 'sub-lead' | 'reviewer', number>; maxLeads: number; slowed?: string | null; swapMB: number; started: number }): string | null {
   const busy = Object.values(o.held).reduce((sum, n) => sum + n, 0);
   if (busy >= o.maxLeads) return `all ${o.maxLeads} lead slots are busy (${Object.entries(o.held).filter(([, n]) => n).map(([what, n]) => `${n} ${what}${n === 1 ? '' : 's'}`).join(', ')})`;
-  if (o.low && busy * 2 >= o.maxLeads) return `its priority is Low, so it waits until fewer than half of the ${o.maxLeads} lead slots are busy`;
   if (o.slowed) return `the Mac is slowed down: ${o.slowed}`;
   const used = `the Mac uses ${Math.round(o.swapMB).toLocaleString('en-US')} MB of swap`;
   if (o.swapMB > 8192) return `${used}, over the 8,192 MB limit`;
@@ -972,7 +971,7 @@ async function poll(ctx: Ctx, dryRun: boolean, say: (line: string) => void, opts
       await react(ctx, move.events);
       // Swap, the backpressure file, sub-leads and reviewers are read fresh for each start: a reading from before the last start would let a pass start a burst.
       const reason = move.kind === 'hold' ? move.reason : startBlock({
-        held: { lead: running.length, 'sub-lead': await subLeads(), reviewer: reviewers(config.toolQuietMinutes * 60_000) }, maxLeads: config.maxLeads, low: ticket.state === 'unstarted' && ticket.priority === 4, slowed: slowedDown(), swapMB: await swapUsedMB(), started });
+        held: { lead: running.length, 'sub-lead': await subLeads(), reviewer: reviewers(config.toolQuietMinutes * 60_000) }, maxLeads: config.maxLeads, slowed: slowedDown(), swapMB: await swapUsedMB(), started });
       if (reason) {
         say(`Not starting ${w.key} yet: ${reason}`);
         await ack(ctx, w, ticket, move.events, reason);

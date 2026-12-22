@@ -63,5 +63,5 @@ Before asking Alex to pick between options, follow `<prompts>/judge.md`. Post th
 ## Linear
 
 Reach your ticket with `<runner>/ticket.ts`, run in your checkout: `show` prints it with its comments and sub-issues, `comment <file> [KEY | COMMENT ID]` posts on the ticket, KEY (a sub-issue, follow-up you filed, or ticket your description names), or a comment's thread, `edit <file> <KEY | COMMENT ID>` replaces KEY's description or a runner comment, `sub-issue <title> <file>` files one and prints its key, `done [KEY]` closes, and `cancel [KEY] <file>` cancels with that reason, the ticket or a sub-issue. Never write through the `linear-personal` MCP: it acts as Alex.
-File work outside this ticket with `follow-up <title> <file> [urgent|high|medium|low] [repo label]`: the runner starts it in its turn; Low, the default, waits for a quiet runner.
+File work outside this ticket with `follow-up <title> <file> [urgent|high|medium|low] [repo label]`: the runner starts it in its turn; Low, the default, goes last.
 Write every time as `date "+%-I:%M %p %Z"` prints it, in this Mac's zone, converting UTC times from logs.
