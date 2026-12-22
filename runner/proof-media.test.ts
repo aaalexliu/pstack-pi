@@ -113,11 +113,12 @@ function fetchFrom(body: string) {
   return { ...result, lines: result.stdout.trimEnd().split('\n').map((line) => line.split('  ')) };
 }
 
-test('fetch downloads each Linear upload a PR body links once, an image and an MP4, whatever the case of the host, and prints its status, path and type', () => {
+test('fetch downloads each Linear upload a PR body links once, an image and an MP4, whatever the case of the host and the Markdown around it, and prints its status, path and type', () => {
   const { status, stderr, lines } = fetchFrom([
     '![the page after](https://uploads.linear.app/org/a/1)',
     'Video (12 s): [demo.mp4](https://Uploads.Linear.App/org/b/2).',
-    'curl https://uploads.linear.app/org/a/1',
+    '|https://uploads.linear.app/org/a/1|PNG|',
+    '_https://uploads.linear.app/org/a/1_, **https://uploads.linear.app/org/a/1?signature=x**',
     '[ticket](https://linear.app/acme/issue/ALE-1)',
   ].join('\n'));
 

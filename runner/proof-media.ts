@@ -56,7 +56,7 @@ async function fetchProof(argv: string[]): Promise<void> {
   const [prUrl] = argv;
   if (argv.length !== 1 || !/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(prUrl)) throw new Usage(USAGE);
   const body = execFileSync('gh', ['pr', 'view', prUrl, '--json', 'body', '--jq', '.body'], { encoding: 'utf8' });
-  const links = [...new Set((body.match(/https:\/\/uploads\.linear\.app\/[^\s<>()[\]"'`]*[\w/]/gi) ?? []).map((link) => new URL(link).href))];
+  const links = [...new Set((body.match(/https:\/\/uploads\.linear\.app\/[\w./%-]*[a-z0-9]/gi) ?? []).map((link) => new URL(link).href))];
   if (!links.length) {
     console.log(`no uploads.linear.app links in the body of ${prUrl}`);
     return;
