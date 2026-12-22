@@ -1672,6 +1672,42 @@ test('a Canceled blocker gets one ask naming it and no lead; Alex\'s answer star
   assert.equal(t.asks().length, 1);
 });
 
+test('a ticket moved back to Todo behind an open blocker waits after its lead saw the move and exited, and starts once when the blocker is Done', async () => {
+  const blocker = issue(2, { delegate: null, state: 'In Progress' });
+  const job = issue(1);
+  const t = setup([job, blocker]);
+  const agent = path.join(t.root, 'agent');
+  process.env.PI_CODING_AGENT_DIR = agent;
+  const srv = await t.serve();
+  try {
+    await srv.audit();
+    assert.equal(t.leads().length, 1);
+    t.setLive('ALE-1');
+    job.state = 'Todo';
+    job.inverse = [{ type: 'blocks', from: 'id-2' }];
+    job.history.push({ createdAt: later(), actor: { name: ALEX }, toState: { name: 'Todo' } });
+    await srv.post({ type: 'Issue', data: { id: 'id-1' } });
+    const typed = t.tmux().filter((a) => a[0] === 'send-keys').map((a) => a.at(-1)!);
+    assert.match(typed[0], /Todo/, 'the live lead got the move');
+    leadLog(agent, t.dirOf(1), [typed[0]]);
+    t.setLive();
+    for (let pass = 0; pass < 3; pass++) await srv.audit();
+    assert.equal(t.asks().length, 0, 'no ask while the blocker is open');
+    assert.equal(t.leads().length, 1, 'no lead while the blocker is open');
+    assert.equal(job.state, 'Todo');
+    assert.deepEqual(job.comments.filter((c) => c.body.startsWith('Seen.')).map((c) => c.body), ['Seen. Waiting to start: blocked by [ALE-2](https://linear.app/x/issue/ALE-2).']);
+    blocker.state = 'Done';
+    await srv.post({ type: 'Issue', data: { id: 'id-2' } });
+    assert.equal(t.leads().length, 2, 'the blocker reaching Done starts the lead');
+    assert.equal(job.state, 'In Progress');
+    assert.match(t.leads()[1].input, /Events since your last start:\n- \S+ The ticket is back in Todo, and nothing holds it now\.\n\n/);
+    for (let pass = 0; pass < 2; pass++) await srv.audit();
+    assert.equal(t.leads().length, 2, 'it starts once');
+    assert.equal(t.asks().length, 1, 'a started ticket whose lead exits with nothing handed in still asks');
+    assert.ok(!t.printed.logs.some((l) => l.startsWith('missed: ALE-1') && l.includes('back in Todo')), t.printed.logs.join('\n'));
+  } finally { await srv.close(); delete process.env.PI_CODING_AGENT_DIR; }
+});
+
 test('two screen tickets start together, and running.json lists the running leads with the screen flag', async () => {
   const screen = 'Make it work.\nNeeds: screen';
   const t = setup([issue(1, { description: screen }), issue(2, { description: screen }), issue(3)], { maxLeads: 3 });
