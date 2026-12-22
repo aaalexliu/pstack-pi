@@ -68,6 +68,21 @@ export function findLatestAssistantError(
   return null;
 }
 
+/**
+ * Whether the child has written text since its last call to a tool other than subagent_done.
+ * Earlier text is a progress line, not the report.
+ */
+function hasWrittenReport(branch: any[]): boolean {
+  for (const { type, message } of branch.toReversed()) {
+    if (type !== "message" || message.role !== "assistant") continue;
+    for (const block of message.content.toReversed()) {
+      if (block.type === "text" && block.text.trim()) return true;
+      if (block.type === "toolCall" && block.name !== "subagent_done") return false;
+    }
+  }
+  return false;
+}
+
 export function parseDeniedTools(rawValue: string | undefined): string[] {
   return (rawValue ?? "")
     .split(",")
@@ -143,6 +158,8 @@ export default function (pi: ExtensionAPI) {
 
   let userTookOver = false;
   let agentStarted = false;
+  /** subagent_done was refused for want of a report, so the session closes when this turn ends. */
+  let askedForReport = false;
 
   // Show widget + status bar on session start
   pi.on("session_start", (_event, ctx) => {
@@ -156,6 +173,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("input", () => {
     recorder.input();
+    askedForReport = false;
     // Ignore the initial task message that starts an autonomous subagent.
     // Only inputs after the first agent run has started count as user takeover.
     if (!shouldMarkUserTookOver(agentStarted)) return;
@@ -173,7 +191,9 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("agent_end", (event, ctx) => {
     const messages = (event as any).messages as any[] | undefined;
-    const shouldExit = autoExit && shouldAutoExitOnAgentEnd(userTookOver, messages);
+    const finishing = askedForReport;
+    askedForReport = false;
+    const shouldExit = (autoExit || finishing) && shouldAutoExitOnAgentEnd(userTookOver, messages);
 
     if (shouldExit) {
       // Surface stopReason: "error" turns (auto-retry exhausted, provider
@@ -197,6 +217,8 @@ export default function (pi: ExtensionAPI) {
           // Best effort — even without the sidecar, watcher's session-file
           // fallback can still recover the errorMessage.
         }
+      } else if (finishing && sessionFile) {
+        writeFileSync(`${sessionFile}.exit`, JSON.stringify({ type: "done" }));
       }
 
       recorder.agentEndDone();
@@ -306,13 +328,21 @@ export default function (pi: ExtensionAPI) {
     description:
       "Call this tool when you have completed your task. " +
       "It will close this session and return your results to the main session. " +
-      "Your LAST assistant message before calling this becomes the summary returned to the caller.",
+      "Write your report as text first, in the same message as this call: the caller gets only your last text. " +
+      "With no text since your last other tool call, the first call is refused so you can write it.",
     parameters: Type.Object({
       abandon_children: Type.Optional(
         Type.Boolean({ description: "Exit even though sub-agents you started are still live. Their results are lost." }),
       ),
     }),
     async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
+      if (!askedForReport && !hasWrittenReport(ctx.sessionManager.getBranch())) {
+        askedForReport = true;
+        throw new Error(
+          "subagent_done refused: you have written no report since your last tool call, and the caller gets only your last text. " +
+            "Write the full report now as plain text, even if you wrote it earlier. The session closes when this turn ends.",
+        );
+      }
       const sessionFile = process.env.PI_SUBAGENT_SESSION;
       recorder.subagentDone();
       if (sessionFile) {
@@ -322,6 +352,8 @@ export default function (pi: ExtensionAPI) {
       return {
         content: [{ type: "text", text: "Shutting down subagent session." }],
         details: {},
+        // Without this, Pi asks the model for one more message, which would replace the report.
+        terminate: true,
       };
     },
   });
