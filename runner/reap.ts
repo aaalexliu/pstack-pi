@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { rename, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -64,22 +64,28 @@ export function leftovers(procs: Proc[], dirs: string[], self = process.pid): (P
   });
 }
 
+/** Ends the name of a folder `reap` is deleting. */
+const DELETING = '.deleting';
+
 /**
- * Cleans up the checkouts and scratch folders in `candidates` whose ticket `closed` confirms, and says what it did.
- * First it kills, with SIGKILL, every process in `procs` left in them: the ticket is closed, so nothing needs a clean
- * exit, and one signal needs no grace period to time. Then it deletes each folder no other process uses and `unsaved`
- * finds nothing in. It deletes in this process, not with a child `rm`, whose command line would name the folder.
+ * Cleans up the checkouts and scratch folders in `candidates` whose ticket is over, as `ticket` reads it, and says what it did.
+ * First it kills, with SIGKILL, every process in `procs` left in the folders of a ticket that is closed or no longer the
+ * runner's: nothing needs a clean exit, and one signal needs no grace period to time. Then it deletes each folder of a
+ * closed ticket that no other process uses and `unsaved` finds nothing in. It deletes in this process, not with a child
+ * `rm`, whose command line would name the folder. It renames the folder first, so a pass that finds a delete cut short
+ * finishes it, rather than reading the missing files as uncommitted changes.
  */
-export async function reap(candidates: { key: string; dir: string }[], procs: Proc[], closed: (key: string) => Promise<boolean>, say: (line: string) => void) {
+export async function reap(candidates: { key: string; dir: string }[], procs: Proc[], ticket: (key: string) => Promise<{ closed: boolean; delegated: boolean } | null>, say: (line: string) => void) {
   // lsof prints the real path, such as /private/tmp/ale-1, and a command line may name either. A folder someone deleted has no real path, but its parent does.
   const aliases = (dir: string) => [...new Set([path.join(realpathSync(path.dirname(dir)), path.basename(dir)), dir])];
   const real = candidates.flatMap((c) => aliases(c.dir).map((dir) => ({ ...c, dir })));
-  const asked = new Map<string, Promise<boolean>>();
-  const confirmed = (key: string) => asked.get(key) ?? asked.set(key, closed(key)).get(key)!;
+  const asked = new Map<string, ReturnType<typeof ticket>>();
+  const read = (key: string) => asked.get(key) ?? asked.set(key, ticket(key)).get(key)!;
   const stopped = new Set<number>();
   for (const p of leftovers(procs, real.map((c) => c.dir))) {
     const key = real.find((c) => c.dir === p.dir)!.key;
-    if (!(await confirmed(key))) continue;
+    const t = await read(key);
+    if (!t || (!t.closed && t.delegated)) continue;
     try { process.kill(p.pid, 'SIGKILL'); } catch { /* it already ended */ }
     stopped.add(p.pid);
     say(`Stopped ${p.pid}, left in ${p.dir} after its ticket closed: ${p.command.slice(0, 160)}`);
@@ -87,13 +93,15 @@ export async function reap(candidates: { key: string; dir: string }[], procs: Pr
   // A linked worktree, such as a reviewer's in /tmp, goes before the checkout its `.git` file points into, so git can still read it.
   const linked = (dir: string) => { try { return lstatSync(path.join(dir, '.git')).isFile(); } catch { return false; } };
   for (const { key, dir } of candidates.filter((c) => existsSync(c.dir)).sort((a, b) => Number(linked(b.dir)) - Number(linked(a.dir)))) {
-    if (!(await confirmed(key))) continue;
+    if (!(await read(key))?.closed) continue;
     const user = procs.find((p) => !stopped.has(p.pid) && aliases(dir).some((d) => uses(p, d)));
     try {
-      const why = user ? `process ${user.pid} uses it: ${user.command.slice(0, 160)}` : await unsaved(dir);
+      const why = user ? `process ${user.pid} uses it: ${user.command.slice(0, 160)}` : dir.endsWith(DELETING) ? '' : await unsaved(dir);
       if (why) { say(`Kept ${dir} of closed ${key}: ${why}`); continue; }
-      const common = linked(dir) ? (await exec('git', ['-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'])).stdout.trim() : '';
-      await rm(dir, { recursive: true, force: true });
+      const common = linked(dir) && !dir.endsWith(DELETING) ? (await exec('git', ['-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'])).stdout.trim() : '';
+      const going = dir.endsWith(DELETING) ? dir : dir + DELETING;
+      await rename(dir, going);
+      await rm(going, { recursive: true, force: true });
       // The repo a linked worktree belonged to forgets it, so its branch is free to check out again.
       if (common) await exec('git', ['-C', common, 'worktree', 'prune']).catch(() => {});
       say(`Deleted ${dir} of closed ${key}`);

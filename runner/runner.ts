@@ -889,8 +889,8 @@ async function reapClosed(ctx: Ctx, open: Issue[], say: (line: string) => void) 
   const live = new Set((await leadSessions()).map((s) => s.key)), procs = await processes();
   const left = [...checkouts([ctx.config.worktreeRoot, ...Object.values(ctx.config.repos).map((r) => r.worktreeRoot ?? ctx.config.worktreeRoot)], procs), ...scratch(ctx.config.team, procs)]
     .filter(({ key, dir }) => !keys.has(key) && !live.has(key) && !['takeover', 'held'].some((m) => existsSync(path.join(dir, '.runner', m))));
-  const closed = (key: string) => ctx.linear.ticket(key).then((t) => t.closed || !t.delegated, (error) => { console.error(`${key}: could not confirm the ticket is closed, so what its lead left stays`, error); return false; });
-  await reap(left, procs, closed, say);
+  const ticket = (key: string) => ctx.linear.ticket(key).catch((error) => { console.error(`${key}: could not confirm the ticket is closed, so what its lead left stays`, error); return null; });
+  await reap(left, procs, ticket, say);
 }
 
 /**

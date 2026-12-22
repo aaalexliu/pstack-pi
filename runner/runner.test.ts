@@ -1415,11 +1415,13 @@ test('a pass stops what leads left in a checkout or /tmp folder someone already 
 });
 
 test('a pass deletes the checkouts and /tmp folders of tickets Linear confirms closed, unless they hold work or a process uses them', { skip: !hasLsof && 'needs lsof' }, async (ctx) => {
-  const t = setup([issue(1, { state: 'In Progress' }), ...[8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19].map((n) => issue(n, { state: n === 16 ? 'Canceled' : 'Done' }))]);
+  const t = setup([issue(1, { state: 'In Progress' }), ...[8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19].map((n) => issue(n, { state: n === 16 ? 'Canceled' : 'Done' })), issue(20, { state: 'In Progress', delegate: null })]);
   const tmp = process.env.JOB_RUNNER_SCRATCH!, wt = (name: string) => path.join(t.config.worktreeRoot, name), at = (name: string) => path.join(tmp, name);
   const commit = (dir: string, file: string) => { writeFileSync(path.join(dir, file), 'x\n'); git(dir, 'add', '-A'); git(dir, '-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', file); };
   const clone = (dir: string) => { execFileSync('git', ['clone', '-q', path.join(t.root, 'origin.git'), dir], { stdio: 'ignore' }); return dir; };
-  const deleted = [clone(wt('job-ale-9-clean')), wt('job-ale-9-clean-ALE-10'), at('ale-9-rr2'), at('ale16-proof')];
+  const deleted = [clone(wt('job-ale-9-clean')), wt('job-ale-9-clean-ALE-10'), at('ale-9-rr2'), at('ale16-proof'), clone(wt('job-ale-9-cut-short.deleting'))];
+  // A delete the runner did not finish: tracked files are gone, which git reads as uncommitted changes.
+  rmSync(path.join(deleted[4], 'work.txt'));
   // With copies off, a sub-lead's checkout is a linked worktree of the repo; a reviewer's is one of the lead's checkout.
   git(t.repo, 'worktree', 'add', '-q', '--detach', deleted[1], 'origin/main');
   git(deleted[0], 'worktree', 'add', '-q', '--detach', deleted[2], 'origin/main');
@@ -1444,7 +1446,7 @@ test('a pass deletes the checkouts and /tmp folders of tickets Linear confirms c
   writeFileSync(path.join(wt('job-ale-13-stash'), 'work.txt'), 'stashed\n');
   git(wt('job-ale-13-stash'), '-c', 'user.name=t', '-c', 'user.email=t@e', 'stash', '-q');
   commit(clone(path.join(wt('job-ale-14-nested'), 'deps', 'tart')), 'local.txt');
-  const untouched = [clone(wt('job-ale-1-open')), clone(wt('job-ale-8-held')), clone(at('ale-90-unknown'))];
+  const untouched = [clone(wt('job-ale-1-open')), clone(wt('job-ale-8-held')), clone(at('ale-90-unknown')), clone(at('ale-20-mine'))];
   mkdirSync(path.join(untouched[1], '.runner'));
   writeFileSync(path.join(untouched[1], '.runner', 'takeover'), '');
   const pids: number[] = [];
@@ -1453,7 +1455,7 @@ test('a pass deletes the checkouts and /tmp folders of tickets Linear confirms c
   t.printed.expectErrors = true;
   await t.run('--once');
   assert.ok(!alive(stopped) && alive(user), 'a leftover dies first; tmux, which every session shares, is never killed');
-  assert.deepEqual(deleted.filter(existsSync), [], 'Done ALE-9: its clean checkout, its sub-lead checkout and its reviewer worktree in /tmp; Canceled ALE-16: a plain /tmp folder');
+  assert.deepEqual(deleted.filter(existsSync), [], 'Done ALE-9: its clean checkout, its sub-lead checkout and its reviewer worktree in /tmp; Canceled ALE-16: a plain /tmp folder; and a delete cut short');
   const keyOf = (dir: string) => `ALE-${/ale-?(\d+)/.exec(path.basename(dir))![1]}`;
   assert.deepEqual(t.printed.logs.filter((l) => l.startsWith('Deleted ')).sort(), deleted.map((d) => `Deleted ${d} of closed ${keyOf(d)}`).sort(), 'one line per folder');
   assert.doesNotMatch(git(t.repo, 'worktree', 'list'), /ALE-10/, 'the repo forgets the deleted worktree');
@@ -1462,8 +1464,8 @@ test('a pass deletes the checkouts and /tmp folders of tickets Linear confirms c
     assert.ok(t.printed.logs.some((l) => l.startsWith(`Kept ${dir} of closed ${keyOf(dir)}: ${why}`)), `${dir} is logged as kept: ${why}`);
   }
   assert.ok(t.printed.logs.includes(`Kept ${wt('job-ale-14-nested')} of closed ALE-14: commits no remote has in ${path.join(wt('job-ale-14-nested'), 'deps', 'tart')}`), 'a nested repo is named');
-  assert.deepEqual(untouched.filter((d) => !existsSync(d)), [], 'open ALE-1, Done ALE-8 under takeover and ALE-90 that Linear cannot find stay');
-  assert.deepEqual(t.printed.logs.filter((l) => /^Kept .*(ale-1-open|ale-8-held|ale-90)/.test(l)), [], 'and are not logged as kept');
+  assert.deepEqual(untouched.filter((d) => !existsSync(d)), [], 'open ALE-1, open ALE-20 that nobody delegated to the runner, Done ALE-8 under takeover and ALE-90 that Linear cannot find stay');
+  assert.deepEqual(t.printed.logs.filter((l) => /^Kept .*(ale-1-open|ale-8-held|ale-90|ale-20)/.test(l)), [], 'and are not logged as kept');
   assert.deepEqual(t.errorLines(), ['ALE-90: could not confirm the ticket is closed, so what its lead left stays Error: Linear 200: [{"message":"Entity not found"}]']);
 });
 
