@@ -120,9 +120,9 @@ run)
   if [ ! -e "$d/$last.linux" ] && [ $up -ge 2 ]; then echo 'Error: The number of VMs exceeds the system limit' >&2; exit 1; fi
   rm -f "$d/$last.up" "$d/$last.broken"
   echo $$ > "$d/$last.pid"
-  if [ -e '${dir}/start-window' ]; then
+  if [ -e '${dir}/hold-start' ]; then
     : > "$d/$last.starting"
-    sleep "$(cat '${dir}/start-window')"
+    while [ -e '${dir}/hold-start' ] && [ ! -e "$d/$last.broken" ] && [ ! -e "$d/$last.stop" ]; do sleep 0.05; done
     rm -f "$d/$last.starting"
     if [ -e "$d/$last.broken" ]; then
       rm -f "$d/$last.pid"
@@ -219,6 +219,9 @@ esac
     tart,
     localTart,
     release: (key: string) => writeFileSync(path.join(dir, key), ''),
+    holdStarts: () => writeFileSync(path.join(dir, 'hold-start'), ''),
+    letStartsEnd: () => rmSync(path.join(dir, 'hold-start')),
+    starting: (vm: string) => existsSync(path.join(vms, `${vm}.starting`)),
     env,
   };
 }
@@ -412,10 +415,10 @@ test(
   opts,
   async () => {
     const t = setup(3);
-    writeFileSync(path.join(t.dir, 'start-window'), '2');
+    t.holdStarts();
     const hold = (key: string) => t.step(key, `until [ -e ${key} ]; do sleep 0.05; done`);
     const first = hold('ALE-1');
-    await until(() => /^tart run /m.test(t.calls()));
+    await until(() => t.starting('vm-slot-1'));
     const second = hold('ALE-2');
     let ended = 0;
     const done = [first, second].map(async (run) => {
@@ -423,6 +426,8 @@ test(
       ended++;
       return result;
     });
+    await until(() => second.stderr().includes('waits') || ended > 0);
+    t.letStartsEnd();
     await until(() => t.lines().length === 2 || ended > 0);
     assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-2 start vm-slot-2'], first.stderr() + second.stderr());
     assert.equal(
@@ -444,10 +449,11 @@ test(
   opts,
   async () => {
     const t = setup();
-    writeFileSync(path.join(t.dir, 'start-window'), '1');
+    t.holdStarts();
     const once = t.step('ALE-1', 'true');
-    await until(() => /^tart run /m.test(t.calls()));
+    await until(() => t.starting('vm-slot-1'));
     t.list();
+    t.letStartsEnd();
     const result = await once.done;
     assert.equal(result.code, 0, result.stderr);
     assert.match(
@@ -457,6 +463,7 @@ test(
     assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-1 end']);
     await until(() => t.list().length === 1);
 
+    t.holdStarts();
     const always = t.step('ALE-2', 'true');
     let ended = false;
     const done = always.done.then((result) => {
