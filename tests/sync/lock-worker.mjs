@@ -3,6 +3,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { mock } from 'node:test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseJson } from '../../scripts/json.mjs';
 
 const [args, gateKind, gatePath] = process.argv.slice(2);
 const readFile = fs.readFile;
@@ -18,8 +19,9 @@ async function pause() {
 }
 /** @param {Parameters<typeof fs.readFile>} args */
 async function gatedRead(...args) {
+  const [file] = args;
   const bytes = await readFile(...args);
-  if (gateKind === 'read' && String(args[0]).endsWith(gatePath)) await pause();
+  if (gateKind === 'read' && typeof file === 'string' && file.endsWith(gatePath)) await pause();
   return bytes;
 }
 mock.method(fs, 'readFile', gatedRead);
@@ -32,10 +34,12 @@ fs.rm = async (...args) => {
   return rm(...args);
 };
 syncBuiltinESMExports();
+/** @type {string[]} */
+const syncArgs = parseJson(args);
 process.argv = [
   process.execPath,
   fileURLToPath(new URL('../../scripts/sync-upstream.mjs', import.meta.url)),
-  ...JSON.parse(args),
+  ...syncArgs,
 ];
 await import('../../scripts/sync-upstream.mjs');
 process.once('beforeExit', () => process.disconnect?.());

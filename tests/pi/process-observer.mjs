@@ -156,8 +156,8 @@ export class ProcessObserver {
         if (previous) assert.equal(previous.start, row.start, 'PID was reused during observation');
         else {
           assert.ok(state.identities.length < OBSERVATION_LIMITS.maxIdentities, 'Process identity limit exceeded');
-          const { pi: _pi, depth: _depth, ...identity } = row;
-          state.identities.push(identity);
+          const { pid, ppid, pgid, start, command } = row;
+          state.identities.push({ pid, ppid, pgid, state: row.state, start, command });
         }
       }
       assert.ok(livePi.length <= 5, 'Observed a sixth Pi');

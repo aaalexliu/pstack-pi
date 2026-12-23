@@ -97,7 +97,9 @@ export class ProductionObserver {
       if (table.some((current) => current.pid === row.pid && current.start === row.start)) {
         try {
           process.kill(row.pid, 'SIGKILL');
-        } catch {}
+        } catch {
+          continue;
+        }
       }
     }
   }

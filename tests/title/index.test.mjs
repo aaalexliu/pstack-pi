@@ -14,9 +14,13 @@ function reply(text, stopReason = 'stop') {
   return { role: 'assistant', content: [{ type: 'text', text }], stopReason };
 }
 
+/** @typedef {(event: object, ctx: object) => void} Hook */
+/** @typedef {ReturnType<typeof reply>} Reply */
+/** @typedef {{ model: typeof opus, context: { messages: { content: string }[] }, options: { signal: AbortSignal } }} Call */
+
 /**
  * A fake Pi with one session. `answer(call)` returns the model's reply for a request.
- * @param {{ name?: string, entries?: any[], branch?: any[], model?: any, mode?: string, hasUI?: boolean, haikuAuth?: boolean, answer?: (call: any) => any }} options
+ * @param {{ name?: string, entries?: object[], branch?: object[], model?: typeof opus, mode?: string, hasUI?: boolean, haikuAuth?: boolean, answer?: (call: Call) => Reply | Promise<Reply> }} options
  */
 function harness({
   name,
@@ -28,22 +32,22 @@ function harness({
   haikuAuth = true,
   answer = () => reply('{"newTask":true,"title":"Fixing login redirect"}'),
 } = {}) {
-  /** @type {Map<string, Function[]>} */
+  /** @type {Map<string, Hook[]>} */
   const handlers = new Map();
-  /** @type {any[]} */
+  /** @type {Call[]} */
   const calls = [];
-  /** @type {any[]} */
+  /** @type {{ customType: string, data: object }[]} */
   const appended = [];
   /** @type {string[]} */
   const notes = [];
   /** @type {string[]} */
   const titles = [];
   let sessionName = name;
-  const emit = (/** @type {string} */ type, /** @type {any} */ event) => {
+  const emit = (/** @type {string} */ type, /** @type {object} */ event) => {
     for (const handler of handlers.get(type) ?? []) handler({ type, ...event }, ctx);
   };
   const pi = {
-    on(/** @type {string} */ type, /** @type {Function} */ handler) {
+    on(/** @type {string} */ type, /** @type {Hook} */ handler) {
       handlers.set(type, [...(handlers.get(type) ?? []), handler]);
     },
     getSessionName: () => sessionName,
@@ -51,18 +55,22 @@ function harness({
       sessionName = value;
       emit('session_info_changed', { name: value });
     },
-    appendEntry(/** @type {string} */ customType, /** @type {any} */ data) {
+    appendEntry(/** @type {string} */ customType, /** @type {object} */ data) {
       appended.push({ customType, data });
     },
   };
   const registry = {
     find: (/** @type {string} */ provider, /** @type {string} */ id) =>
       [opus, haiku, sol].find((m) => m.provider === provider && m.id === id),
-    hasConfiguredAuth: (/** @type {any} */ m) => m !== haiku || haikuAuth,
-    async complete(/** @type {any} */ m, /** @type {any} */ context, /** @type {any} */ options) {
+    hasConfiguredAuth: (/** @type {typeof opus} */ m) => m !== haiku || haikuAuth,
+    async complete(
+      /** @type {Call['model']} */ m,
+      /** @type {Call['context']} */ context,
+      /** @type {Call['options']} */ options,
+    ) {
       const call = { model: m, context, options };
       calls.push(call);
-      return answer(call);
+      return await answer(call);
     },
   };
   const ctx = {
@@ -150,7 +158,7 @@ test('a resumed session keeps renaming the name it set before', async () => {
 });
 
 test('a newer prompt replaces a request still in flight', async () => {
-  /** @type {Array<(value: any) => void>} */
+  /** @type {Array<(value: Reply) => void>} */
   const pending = [];
   const pi = harness({
     answer: (call) =>
@@ -169,7 +177,7 @@ test('a newer prompt replaces a request still in flight', async () => {
 });
 
 test('a /name during a request wins', async () => {
-  /** @type {(value: any) => void} */
+  /** @type {(value: Reply) => void} */
   let resolve = () => {};
   const pi = harness({
     answer: () =>

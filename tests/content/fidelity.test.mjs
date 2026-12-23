@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { parseJson } from '../../scripts/json.mjs';
 import { parseManifest } from '../../scripts/sync-upstream.mjs';
 
 /** @param {string} path */
 const read = (path) => readFile(new URL(`../../${path}`, import.meta.url), 'utf8');
 const manifest = parseManifest(JSON.parse(await read('sync/manifest.json')));
 /** @type {Record<string, {upstream: Record<string, string>, pi: Record<string, string>}>} */
-const contracts = JSON.parse(await read('tests/content/workflow-contracts.json'));
+const contracts = parseJson(await read('tests/content/workflow-contracts.json'));
 const earlierTransforms = [
   'skills/create-verification-skill/references/feature-map-example/search.md',
   'skills/interrogate/SKILL.md',

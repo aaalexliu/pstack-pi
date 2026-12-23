@@ -24,14 +24,14 @@ const post = (fixture, payload) =>
 test('concurrent fixture rejects unbounded scripts, duplicate markers, and excess reply bytes before listening', async () => {
   for (const routes of [
     [],
-    Array(18).fill({ marker: 'same', steps: [step] }),
+    Array.from({ length: 18 }, () => ({ marker: 'same', steps: [step] })),
     [
       { marker: 'same', steps: [step] },
       { marker: 'same', steps: [step] },
     ],
     [{ marker: '', steps: [step] }],
     [{ marker: 'x', steps: [] }],
-    [{ marker: 'x', steps: Array(33).fill(step) }],
+    [{ marker: 'x', steps: Array.from({ length: 33 }, () => step) }],
     [{ marker: 'x', steps: [{ ...step, reply: { kind: 'text', text: 'x'.repeat(32769) } }] }],
   ])
     await assert.rejects(

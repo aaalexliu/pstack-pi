@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
+import { parseJson } from '../../scripts/json.mjs';
 import { FIXTURE_KEY, FIXTURE_USAGE } from './provider.mjs';
 
 /** @typedef {{prompt_tokens: number, completion_tokens: number, total_tokens: number, prompt_tokens_details?: {cached_tokens: number}, completion_tokens_details?: {reasoning_tokens: number}}} WireUsage */
@@ -25,7 +26,7 @@ export async function startConcurrentProvider(routes) {
     requests: 0,
     retainedBytes: 0,
     closed: false,
-    /** @type {Record<string, unknown>[]} */ decodedRequests: [],
+    /** @type {import('./provider.mjs').WireRequest[]} */ decodedRequests: [],
     /** @type {string[]} */ errors: [],
     /** @type {string[]} */ arrivals: [],
     /** @type {string[]} */ completions: [],
@@ -48,15 +49,16 @@ export async function startConcurrentProvider(routes) {
         assert.equal(request.headers.authorization, `Bearer ${FIXTURE_KEY}`);
         const chunks = [];
         let bytes = 0;
-        for await (const chunk of request) {
+        for await (const chunk of /** @type {AsyncIterable<Buffer>} */ (request)) {
           bytes += chunk.length;
           assert.ok(bytes <= 256 * 1024);
           chunks.push(chunk);
         }
-        const payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+        /** @type {import('./provider.mjs').WireRequest} */
+        const payload = parseJson(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
         assert.ok(payload && typeof payload === 'object' && !Array.isArray(payload));
         assert.ok(Array.isArray(payload.messages));
-        const user = payload.messages.findLast((/** @type {{role: string}} */ message) => message.role === 'user');
+        const user = payload.messages.findLast((message) => message.role === 'user');
         assert.ok(user, 'Missing final user marker');
         const content = user.content;
         const marker =
@@ -65,9 +67,9 @@ export async function startConcurrentProvider(routes) {
             : Array.isArray(content) && content.length === 1 && content[0].type === 'text'
               ? content[0].text
               : undefined;
-        assert.equal(typeof marker, 'string', 'Expected exact final user marker');
+        assert.ok(typeof marker === 'string', 'Expected exact final user marker');
         // A subagent child gets its task wrapped in instructions, so a marker may also be one whole line of the message.
-        const lines = marker.split('\n').filter((/** @type {string} */ line) => scripts.has(line));
+        const lines = marker.split('\n').filter((line) => scripts.has(line));
         const script = scripts.get(marker) ?? (lines.length === 1 ? scripts.get(lines[0]) : undefined);
         assert.ok(script, 'Unknown final user marker');
         const step = script.steps[script.next++];

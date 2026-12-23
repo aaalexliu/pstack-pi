@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
+import { parseJson } from '../../scripts/json.mjs';
 import { runPiSmoke } from './runner.mjs';
 
 // Fake values, built in pieces so secret scanners do not flag this file.
@@ -32,12 +33,10 @@ const file = [
   `${ordinary.sha256}  empty.txt`,
 ].join('\n');
 
-/** @param {Record<string, unknown>} request @param {string} id */
+/** @param {import('./provider.mjs').WireRequest} request @param {string} id */
 function toolText(request, id) {
   assert.ok(Array.isArray(request.messages));
-  const result = request.messages.find(
-    (/** @type {any} */ message) => message.role === 'tool' && message.tool_call_id === id,
-  );
+  const result = request.messages.find((message) => message.role === 'tool' && message.tool_call_id === id);
   assert.ok(result, `the model gets the ${id} result`);
   return typeof result.content === 'string' ? result.content : JSON.stringify(result.content);
 }
@@ -63,7 +62,8 @@ test('packed real Pi masks credentials in bash and codemode results, for the mod
     setup: async (paths) => {
       await writeFile(join(paths.cwd, 'creds.txt'), file);
       const settingsPath = join(paths.profile, 'settings.json');
-      const settings = JSON.parse(await readFile(settingsPath, 'utf8'));
+      /** @type {object} */
+      const settings = parseJson(await readFile(settingsPath, 'utf8'));
       await writeFile(settingsPath, JSON.stringify({ ...settings, defaultTools: ['+codemode'] }));
     },
     fixture: {

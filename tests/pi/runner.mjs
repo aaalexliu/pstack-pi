@@ -10,9 +10,12 @@ export { jsonlParser } from './jsonl.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { FIXTURE_KEY, FIXTURE_MODEL, FIXTURE_TEXT, FIXTURE_USAGE, startProvider } from './provider.mjs';
+import { parseJson } from '../../scripts/json.mjs';
 import { checkContent, checkPackedContent, expectedPackFiles, isExecutable } from '../../scripts/check-content.mjs';
 
 /** @typedef {Record<string, unknown> & { type: string }} PiEvent */
+/** @typedef {PiEvent & { skills: { name: string, baseDir: string, disableModelInvocation: boolean }[], diagnostics: unknown[], extensions: string[], errors: unknown[] }} PiResources */
+/** @typedef {{ name: string, dependencies?: Record<string, string> }} PackageManifest */
 /** @typedef {{ text: string, bytes: number, truncated: boolean }} Diagnostics */
 /**
  * @typedef {object} PiTestRun
@@ -23,7 +26,7 @@ import { checkContent, checkPackedContent, expectedPackFiles, isExecutable } fro
  * @property {Diagnostics} stdout
  * @property {Diagnostics} stderr
  * @property {string[]} diagnostics
- * @property {PiEvent | null} resources
+ * @property {PiResources | null} resources
  * @property {{ code: number | null, signal: NodeJS.Signals | null } | null} exit
  * @property {{ limitMs: number, expired: boolean }} timeout
  * @property {{ signals: string[], remainingPids: number[], groupAlive: boolean, providerClosed: boolean, tempRemoved: boolean }} cleanup
@@ -118,7 +121,8 @@ async function packOnce({ sourceRoot, files, content, hold }) {
   const packHold = hold ?? (await mkdtemp(join(await realpath(tmpdir()), 'pstack-pi-pack-')));
   try {
     const env = packEnv(packHold);
-    const packed = JSON.parse(
+    /** @type {[{ filename: string, shasum: string, files: { path: string }[] }]} */
+    const [packed] = parseJson(
       runCommand(
         env,
         sourceRoot,
@@ -126,8 +130,8 @@ async function packOnce({ sourceRoot, files, content, hold }) {
         ['pack', '--json', '--ignore-scripts', '--pack-destination', packHold],
         NPM_PACK_TIMEOUT_MS,
       ),
-    )[0];
-    const packFiles = packed.files.map(/** @param {{ path: string }} file */ (file) => file.path).sort();
+    );
+    const packFiles = packed.files.map((file) => file.path).sort();
     assert.deepEqual(packFiles, [...files].sort());
     const tarball = join(packHold, packed.filename);
     const inventory = runCommand(env, packHold, 'tar', ['-tf', tarball]);
@@ -150,7 +154,8 @@ async function packOnce({ sourceRoot, files, content, hold }) {
         `Packed bytes differ: ${name}`,
       );
     }
-    const manifest = JSON.parse(await readFile(join(extracted, 'package.json'), 'utf8'));
+    /** @type {PackageManifest} */
+    const manifest = parseJson(await readFile(join(extracted, 'package.json'), 'utf8'));
     assert.equal(manifest.name, '@aaalexliu/pstack-pi');
     assert.equal(manifest.dependencies, undefined, 'The packed package must not need an install step');
     return { hold: packHold, tarball, files: packFiles, inventory, shasum: packed.shasum };
@@ -278,7 +283,7 @@ export class PiTestError extends Error {
  * @typedef {{kind: 'packed'}} TestLaunch
  */
 /**
- * @param {{ startFixture?: typeof startProvider, thinkingLevel?: 'off' | 'high', configureModels?: (paths: PiTestRun['paths'], baseUrl: string) => Promise<void>, launch?: TestLaunch, expectedExit?: {code: number | null, signal: NodeJS.Signals | null}, launchEnvironment?: NodeJS.ProcessEnv, observer?: import('./process-observer.mjs').ProcessObserver, verifyStopped?: (run: PiTestRun) => Promise<void>, fixture?: import("./provider.mjs").FixtureOptions, timeoutMs?: number, executable?: string, prompt?: string, packageFixture?: {root: string, files: string[]}, discoverResources?: boolean, allowDiagnostics?: boolean, expectedText?: string, expectedRequests?: number, setup?: (paths: PiTestRun['paths']) => Promise<void>, verify?: (run: PiTestRun) => Promise<void>, keepArtifacts?: boolean, onSpawn?: (pid: number) => void }} options
+ * @param {{ startFixture?: typeof startProvider, thinkingLevel?: 'off' | 'high', configureModels?: (paths: PiTestRun['paths'], baseUrl: string) => Promise<void>, launch?: TestLaunch, expectedExit?: {code: number | null, signal: NodeJS.Signals | null}, launchEnvironment?: NodeJS.ProcessEnv, observer?: import('./process-observer.mjs').ProcessObserver, verifyStopped?: (run: PiTestRun) => Promise<void>, fixture?: import("./provider.mjs").FixtureOptions, timeoutMs?: number, executable?: string, prompt?: string, packageFixture?: {root: string, files: string[]}, discoverResources?: boolean, allowDiagnostics?: boolean, expectedText?: string, expectedRequests?: number, setup?: (paths: PiTestRun['paths']) => Promise<void>, verify?: (run: PiTestRun) => void | Promise<void>, keepArtifacts?: boolean, onSpawn?: (pid: number) => void }} options
  * @returns {Promise<PiTestRun>}
  */
 export async function runPiSmoke({
@@ -388,7 +393,8 @@ export async function runPiSmoke({
     if (keepArtifacts && dirname(prepared.tarball) !== root) {
       await copyFile(prepared.tarball, join(root, basename(prepared.tarball)));
     }
-    const manifest = JSON.parse(await readFile(join(run.paths.package, 'package.json'), 'utf8'));
+    /** @type {PackageManifest} */
+    const manifest = parseJson(await readFile(join(run.paths.package, 'package.json'), 'utf8'));
     assert.equal(manifest.name, '@aaalexliu/pstack-pi');
     assert.equal(manifest.dependencies, undefined, 'The packed package must not need an install step');
     await writeFile(
@@ -445,8 +451,9 @@ export async function runPiSmoke({
         assert.equal(run.resources, null, 'Expected one resource record');
         assert.equal(event.type, 'resources');
         assert.ok(Array.isArray(event.diagnostics) && Array.isArray(event.errors));
-        run.resources = event;
-        run.diagnostics.push(...[...event.diagnostics, ...event.errors].map((item) => JSON.stringify(item)));
+        const resources = /** @type {PiResources} */ (event);
+        run.resources = resources;
+        run.diagnostics.push(...[...resources.diagnostics, ...resources.errors].map((item) => JSON.stringify(item)));
       });
       resourceParser.write(Buffer.from(resourceOutput));
       resourceParser.end();
@@ -531,15 +538,15 @@ export async function runPiSmoke({
       }
       pi.once('error', reject);
       pi.stdin.on('error', reject);
-      pi.stdout.on('data', (chunk) => {
+      pi.stdout.on('data', (/** @type {Buffer} */ chunk) => {
         capture(run.stdout, chunk);
         try {
           parser.write(chunk);
         } catch (error) {
-          reject(error);
+          reject(error instanceof Error ? error : new Error(String(error)));
         }
       });
-      pi.stderr.on('data', (chunk) => {
+      pi.stderr.on('data', (/** @type {Buffer} */ chunk) => {
         capture(run.stderr, chunk);
         if (run.stderr.bytes > MAX_OUTPUT) reject(new Error('Pi stderr exceeded 1 MiB'));
       });
@@ -569,7 +576,7 @@ export async function runPiSmoke({
       );
       assert.ok(terminal, 'Pi did not emit a terminal assistant message');
       const message = record(terminal.message);
-      assert.equal(message.stopReason, 'stop', `Pi failed the assistant turn: ${message.errorMessage}`);
+      assert.equal(message.stopReason, 'stop', `Pi failed the assistant turn: ${String(message.errorMessage)}`);
       assert.equal(message.provider, 'pi-fixture');
       assert.equal(message.model, FIXTURE_MODEL);
       assert.ok(Array.isArray(message.content));
@@ -616,7 +623,7 @@ export async function runPiSmoke({
             .map((line) => line.trim().split(/\s+/).map(Number))
             .filter(([, group]) => group === pgid)
             .map(([pid]) => pid);
-          throw new Error('Pi process group survived cleanup');
+          failures.push(new Error('Pi process group survived cleanup'));
         }
       }
     } catch (error) {

@@ -1,17 +1,22 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
+import { parseJson } from '../../scripts/json.mjs';
 
 export const FIXTURE_TEXT = 'Pi package smoke ✓\u2028LF framing\u2029verified.';
 export const FIXTURE_MODEL = 'pi-smoke-model';
 export const FIXTURE_KEY = 'pi-smoke-literal-key';
 export const FIXTURE_USAGE = { input: 11, output: 7, totalTokens: 18 };
 
+/** @typedef {{role: string, tool_call_id?: string, content: string | {type: string, text?: string}[]}} WireMessage */
+/** @typedef {{type: string, anyOf?: {const: string}[], enum?: string[]}} WireParameter */
+/** @typedef {{function: {name: string, description: string, parameters: {type: string, required: string[], properties?: Record<string, WireParameter>}}}} WireTool */
+/** @typedef {{model: string, stream: boolean, stream_options?: {include_usage: boolean}, messages: WireMessage[], tools?: WireTool[]}} WireRequest */
 /** @typedef {{id: string, name: string, arguments: Record<string, unknown>}} FixtureTool */
 /** @typedef {{kind: 'stall'} | {kind: 'text', text: string} | ({kind: 'tool'} & FixtureTool) | {kind: 'tools', calls: FixtureTool[]}} FixtureReply */
-/** @typedef {{reply: FixtureReply, check?: (payload: Record<string, unknown>) => void | Promise<void>}} ScriptStep */
+/** @typedef {{reply: FixtureReply, check?: (payload: WireRequest) => void | Promise<void>}} ScriptStep */
 /** @typedef {{ text?: string, mode?: "text" | "error" | "stall", script?: ScriptStep[] }} FixtureOptions */
-/** @typedef {{ requests: number, decodedRequests: Record<string, unknown>[], retainedBytes: number, errors: string[], closed: boolean }} FixtureState */
+/** @typedef {{ requests: number, decodedRequests: WireRequest[], retainedBytes: number, errors: string[], closed: boolean }} FixtureState */
 
 /** @param {FixtureOptions} options */
 export async function startProvider({ text = FIXTURE_TEXT, mode = 'text', script } = {}) {
@@ -36,23 +41,19 @@ export async function startProvider({ text = FIXTURE_TEXT, mode = 'text', script
         assert.equal(request.headers.authorization, `Bearer ${FIXTURE_KEY}`);
         const chunks = [];
         let bytes = 0;
-        for await (const chunk of request) {
+        for await (const chunk of /** @type {AsyncIterable<Buffer>} */ (request)) {
           bytes += chunk.length;
           assert.ok(bytes <= 256 * 1024, 'Fixture request exceeded 256 KiB');
           chunks.push(chunk);
         }
-        const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        /** @type {WireRequest} */
+        const payload = parseJson(Buffer.concat(chunks).toString('utf8'));
         assert.ok(payload !== null && typeof payload === 'object' && !Array.isArray(payload));
         assert.equal(payload.model, FIXTURE_MODEL);
         assert.equal(payload.stream, true);
         assert.equal(payload.stream_options?.include_usage, true);
         assert.ok(Array.isArray(payload.messages));
-        assert.ok(
-          payload.messages.some(
-            /** @param {{ role?: string }} message */
-            (message) => message.role === 'user',
-          ),
-        );
+        assert.ok(payload.messages.some((message) => message.role === 'user'));
         assert.ok(
           state.decodedRequests.length < 16 && state.retainedBytes + bytes <= 1024 * 1024,
           'Fixture capture limit exceeded',

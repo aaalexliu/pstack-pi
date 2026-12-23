@@ -3,15 +3,14 @@ import { readdir, readFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { parseJson } from '../../scripts/json.mjs';
 import { FIXTURE_MODEL } from './provider.mjs';
 import { runPiSmoke } from './runner.mjs';
 
-/** @param {Record<string, unknown>} request @param {string} id */
+/** @param {import('./provider.mjs').WireRequest} request @param {string} id */
 function toolResult(request, id) {
   assert.ok(Array.isArray(request.messages));
-  const result = request.messages.find(
-    (/** @type {any} */ message) => message.role === 'tool' && message.tool_call_id === id,
-  );
+  const result = request.messages.find((message) => message.role === 'tool' && message.tool_call_id === id);
   assert.ok(result, `Missing tool result ${id}`);
   return typeof result.content === 'string' ? result.content : JSON.stringify(result.content);
 }
@@ -42,14 +41,12 @@ test('packed real Pi leaves fast results bare, journals version 3 papercuts, dro
           },
           check: (request) => {
             assert.ok(Array.isArray(request.tools));
-            const tool = request.tools.find((/** @type {any} */ tool) => tool.function.name === 'pstack_papercut');
+            const tool = request.tools.find((tool) => tool.function.name === 'pstack_papercut');
             assert.ok(tool);
             assert.match(tool.function.description, /extra steps, blocked you, or gave a wrong result/u);
             assert.deepEqual(tool.function.parameters.required.sort(), ['culprit', 'impact', 'note']);
             assert.ok(Array.isArray(request.messages));
-            const system = JSON.stringify(
-              request.messages.filter((/** @type {any} */ message) => message.role === 'system'),
-            );
+            const system = JSON.stringify(request.messages.filter((message) => message.role === 'system'));
             for (const hint of [
               'even if you recover',
               'Set culprit to the one thing',
@@ -108,16 +105,17 @@ test('packed real Pi leaves fast results bare, journals version 3 papercuts, dro
       assert.deepEqual(ends.map((event) => [event.toolName, event.isError]).sort(), [
         ['bash', false],
         ['bash', true],
-        ...Array(8).fill(['pstack_papercut', false]),
+        ...Array.from({ length: 8 }, () => ['pstack_papercut', false]),
       ]);
       const directory = path.join(run.paths.profile, 'pstack-pi', 'papercuts');
       const [file, ...rest] = await readdir(directory);
       assert.deepEqual(rest, []);
       assert.match(file, /^[0-9a-f-]+\.\d+\.jsonl$/u);
+      /** @type {{ version: number, build: string, cwd: string, host: string, model: string, note: string, callId: string, culprit: object, impact: string }[]} */
       const records = (await readFile(path.join(directory, file), 'utf8'))
         .trim()
         .split('\n')
-        .map((line) => JSON.parse(line));
+        .map((line) => parseJson(line));
       assert.deepEqual(
         records.map((record) => record.note).sort(),
         [note, ...['a', 'b', 'c', 'd', 'e', 'f'].map((id) => `Distinct problem ${id}.`)].sort(),
