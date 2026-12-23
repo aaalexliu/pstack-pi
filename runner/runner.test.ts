@@ -1903,6 +1903,44 @@ test("ticket checkout gives a sub-lead its own copy of the lead's repo, or a lin
   assert.ok(!existsSync(path.join(t.config.worktreeRoot, 'copy-on-write-off')));
 });
 
+test("ticket checkout makes a clean copy while the lead's own rebase or bisect is paused, and leaves it paused", async () => {
+  const t = setup([issue(1)]);
+  await t.run('--once');
+  const lead = t.dirOf(1);
+  const identity = ['-c', 'user.name=t', '-c', 'user.email=t@e'];
+  const commit = (text: string) => {
+    writeFileSync(path.join(lead, 'work.txt'), `${text}\n`);
+    git(lead, 'add', 'work.txt');
+    git(lead, ...identity, 'commit', '-q', '-m', text);
+  };
+  const checkoutIsCleanAndLeadUntouched = async (n: number, paused: RegExp) => {
+    t.addIssue(issue(n, { parent: 'id-1', delegate: null, labels: [] }));
+    const state = () => [git(lead, 'status'), git(lead, 'for-each-ref'), git(lead, 'rev-parse', 'HEAD')];
+    const before = state();
+    assert.match(before[0]!, paused);
+    assert.match(await t.ticket(lead, 'checkout', `ALE-${n}`), /a copy-on-write copy with its own \.git\.$/);
+    const sub = `${lead}-ALE-${n}`;
+    assert.equal(git(sub, 'branch', '--format=%(refname:short)'), `job/ale-1-job-number-1-ale-${n}`);
+    assert.doesNotMatch(git(sub, 'status'), paused);
+    assert.deepEqual(state(), before, 'the lead is still paused, on the same branches');
+  };
+
+  const own = git(lead, 'branch', '--show-current');
+  git(lead, 'checkout', '-q', '-b', 'side');
+  commit('side');
+  git(lead, 'checkout', '-q', own);
+  commit('own');
+  assert.throws(() => git(lead, ...identity, 'rebase', '-q', 'side'));
+  await checkoutIsCleanAndLeadUntouched(50, /You are currently rebasing/);
+
+  git(lead, 'rebase', '--abort');
+  assert.equal(git(lead, 'log', '-1', '--format=%s', own), 'own', 'the paused rebase could still be aborted');
+  commit('second');
+  commit('third');
+  git(lead, 'bisect', 'start', 'HEAD', 'HEAD~3');
+  await checkoutIsCleanAndLeadUntouched(51, /You are currently bisecting/);
+});
+
 test('ticket checks its arguments and its file before it calls Linear', async () => {
   const t = setup([issue(1)]);
   await t.run('--once');
