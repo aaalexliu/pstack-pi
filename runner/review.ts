@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-// review.ts <pr> --round <n> --trigger first|fix|rebase|cut
+// review.ts <pr> --round <n> --trigger first|fix|rebase|cut [--same-head <why>]
 // Runs one review round of the lead prompt's merge gate. It reads the PR head and base (and, for a rebase, the merge base
 // it sits on; for a later round, the head the last record reviewed). When this checkout's origin is the PR's repo and it
 // holds the PR's branch, it first waits up to a minute for GitHub to show that branch's tip as the head. It takes asked_by from $PI_SESSION_ID, gives the reviewer a new session id, runs it with `pi -p` and prompts/review.md,
 // and waits. The reviewer runs in its own process session with its output in a log file, so a caller killed by a bash
 // timeout leaves it running. A file per PR head and round in the temp folder names that reviewer: a later call for the
 // same head and round waits on it, or reads its record if it already posted, and starts a new reviewer only when it
-// ended with no record. A higher round on the same head starts its own reviewer. The runner reads these files too: a running reviewer holds a lead slot.
+// ended with no record. It refuses a new `fix` round on the head of the last record, since the lead's push has not landed, unless the PR body
+// was edited after that record or --same-head says why; the reviewer gets that reason. The runner reads these files too: a running reviewer holds a lead slot.
 // Then it finds that session's record on the PR, checks the record names the same head, session, round and
 // asker, and prints it. Exit 0 on `verdict: clean`, 2 on `must-fix`, 1 when the record is missing or wrong, 64 on bad use.
 // Before any reviewer starts, the PR body must say, once and outside code fences, `Repro: <sha>`, naming a commit of the PR before its last
@@ -31,7 +32,7 @@ import { reviewsDir } from './sessions.ts';
 import { findWork } from './ticket.ts';
 
 const REVIEW_PROMPT = path.join(import.meta.dirname, 'prompts', 'review.md');
-const USAGE = 'usage: review.ts <pr url or number> --round <n> --trigger first|fix|rebase|cut';
+const USAGE = 'usage: review.ts <pr url or number> --round <n> --trigger first|fix|rebase|cut [--same-head "<why>"]';
 
 function fail(message: string, code = 1): never {
   console.error(`review: ${message}`);
@@ -48,18 +49,20 @@ function parseArgs(argv: string[]) {
   const opts: Record<string, string> = {};
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--round' || argv[i] === '--trigger') opts[argv[i].slice(2)] = argv[++i] ?? '';
+    if (['--round', '--trigger', '--same-head'].includes(argv[i])) opts[argv[i].slice(2)] = argv[++i] ?? '';
     else rest.push(argv[i]);
   }
   const round = Number(opts.round);
+  const sameHead = opts['same-head']?.trim();
   if (
     rest.length !== 1 ||
     !Number.isInteger(round) ||
     round < 1 ||
-    !['first', 'fix', 'rebase', 'cut'].includes(opts.trigger)
+    !['first', 'fix', 'rebase', 'cut'].includes(opts.trigger) ||
+    sameHead === ''
   )
     fail(USAGE, 64);
-  return { pr: rest[0], round, trigger: opts.trigger };
+  return { pr: rest[0], round, trigger: opts.trigger, sameHead };
 }
 
 /** The record's header lines, up to the first blank line, as fields. */
@@ -90,7 +93,7 @@ function withoutBase(body: string): string[] {
   }
 }
 
-const { pr, round, trigger } = parseArgs(process.argv.slice(2));
+const { pr, round, trigger, sameHead } = parseArgs(process.argv.slice(2));
 const askedBy = process.env.PI_SESSION_ID;
 if (!askedBy)
   fail('PI_SESSION_ID is not set; run this from the lead or sub-lead Pi session that asks for the review', 64);
@@ -104,8 +107,10 @@ try {
 
 /** The runner-review records on the PR, oldest first. */
 function records() {
-  const { reviews } = JSON.parse(run('gh', ['pr', 'view', pr, '--json', 'reviews'])) as { reviews: { body: string }[] };
-  return reviews.map((r) => r.body).filter((body) => body.startsWith('runner-review v1'));
+  const { reviews } = JSON.parse(run('gh', ['pr', 'view', pr, '--json', 'reviews'])) as {
+    reviews: { body: string; submittedAt: string }[];
+  };
+  return reviews.filter((r) => r.body.startsWith('runner-review v1'));
 }
 
 type Head = {
@@ -329,6 +334,7 @@ type Round = {
 const roundFile = path.join(reviewsDir(), `${repo.replace('/', '-')}-${head.number}-${head.headRefOid}-r${round}.json`);
 const recordOf = (sessionId: string) =>
   records()
+    .map((r) => r.body)
     .filter((body) => fields(body).session_id === sessionId)
     .at(-1);
 // Pi renames its process, so ps shows no session id; a process with the reviewer's pid and start time is the reviewer,
@@ -343,8 +349,21 @@ const joined = earlier && (running(earlier) || recordOf(earlier.sessionId)) ? ea
 const MUST_FIX_ROUNDS = 3;
 // The first record refused for a missing at_base is left out, so one careless review costs no round; a second one counts, so asking again cannot loop.
 const all = records();
-const refused = all.findIndex((body) => withoutBase(body).length > 0);
-const past = all.filter((_, i) => i !== refused).map(fields);
+const refused = all.findIndex((r) => withoutBase(r.body).length > 0);
+const past = all.filter((_, i) => i !== refused).map((r) => fields(r.body));
+// A refused review is not the last one, or the next round would see an empty diff and pass a fix nobody read.
+const last = all.filter((r) => !withoutBase(r.body).length && fields(r.body).head).at(-1);
+const lastFields = last && fields(last.body);
+/** Whether the PR body was edited after `time`. `gh pr view` has no field for it. */
+function bodyEditedSince(time: string) {
+  const [owner, name] = repo.split('/');
+  const query = `{ repository(owner: "${owner}", name: "${name}") { pullRequest(number: ${head.number}) { lastEditedAt } } }`;
+  const { data } = JSON.parse(run('gh', ['api', 'graphql', '-f', `query=${query}`])) as {
+    data: { repository: { pullRequest: { lastEditedAt: string | null } } };
+  };
+  const edited = data.repository.pullRequest.lastEditedAt;
+  return edited !== null && Date.parse(edited) > Date.parse(time);
+}
 if (!joined) {
   const failed = past.filter((r) => r.verdict === 'must-fix').length;
   if (trigger === 'cut' && failed < MUST_FIX_ROUNDS)
@@ -361,21 +380,27 @@ if (!joined) {
         `${head.url} had ${failed} must-fix rounds, so it gets no more fix rounds. Follow "After the third must-fix round" in ${judge}: cut the failing part out and ask for one round with --trigger cut, or redo the piece in a new PR.`,
       );
   }
+  if (
+    trigger === 'fix' &&
+    !sameHead &&
+    last &&
+    lastFields?.head === head.headRefOid &&
+    !bodyEditedSince(last.submittedAt)
+  )
+    fail(
+      `nothing was pushed to ${head.url} since its last review: round ${lastFields.round} already reviewed its head, ${lastFields.head}. Commit, then push, then ask again, each after the one before it has ended, not as parallel tool calls. If the fix changes no code, edit the PR body first, or pass --same-head "<why this head needs a new round>".`,
+    );
 }
 
 const sessionId = joined?.sessionId ?? randomUUID();
 const name = `review ${work.key} PR ${head.number} round ${round}`;
 // The reviewer reads the diff file by file against the base, and a later round starts from the last head reviewed.
-// A refused review does not move that start, or the next one would see an empty diff and pass a fix nobody read.
-const lastHead =
-  round > 1
-    ? all
-        .filter((body) => !withoutBase(body).length)
-        .map((body) => fields(body).head)
-        .filter(Boolean)
-        .at(-1)
-    : undefined;
-const facts = `round ${round}, trigger ${fullTrigger}. Head commit: ${head.headRefOid}. asked_by: ${askedBy}. Base commit: ${head.baseRefOid}.${lastHead ? ` Last reviewed head: ${lastHead}.` : ''} ${repro}`;
+const lastHead = round > 1 ? lastFields?.head : undefined;
+const why =
+  sameHead && lastHead === head.headRefOid
+    ? ` Why the same head gets a new round: ${sameHead.replace(/\.$/, '')}.`
+    : '';
+const facts = `round ${round}, trigger ${fullTrigger}. Head commit: ${head.headRefOid}. asked_by: ${askedBy}. Base commit: ${head.baseRefOid}.${lastHead ? ` Last reviewed head: ${lastHead}.` : ''}${why} ${repro}`;
 const task = (
   goals.length
     ? [
