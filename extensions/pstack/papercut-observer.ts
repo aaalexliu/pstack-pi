@@ -1,13 +1,11 @@
 import { formatDuration } from './papercut-model.ts';
 
-/** Calls at least this slow get a trailer, because a model cannot feel time. */
 const slowToolCallMs = 10_000;
 
 function formatToolTrailer(durationMs: number): string {
   return `[pstack: took ${formatDuration(durationMs)}]`;
 }
 
-/** Times each tool call by id and returns a trailer for the slow ones. */
 export class PapercutObserver {
   private readonly starts = new Map<string, number>();
 

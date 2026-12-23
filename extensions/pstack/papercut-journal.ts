@@ -16,11 +16,6 @@ function isMissingDirectory(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
 
-/**
- * Append-only JSONL journal of papercut records.
- * Each session and process appends to its own file, so concurrent Pi processes never interleave lines.
- * Reads keep only the earliest record per papercut key, so bursts in older journals count once.
- */
 export class PapercutJournal {
   private readonly journalDirectory: string;
   private readonly processId: number;

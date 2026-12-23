@@ -28,7 +28,6 @@ type UsageBucket = Readonly<{
   tokens: UsageTotals;
 }>;
 
-/** Roles Pi's HTML export actually mounts with id="entry-...". toolResult/system render as empty. */
 const exportNavigableRoles = new Set(['user', 'assistant', 'bashExecution']);
 
 function isExportNavigableRole(role: string): boolean {
@@ -364,7 +363,6 @@ export function injectTimeline(html: string, buckets: readonly UsageBucket[]): s
     out = out.replace(/<\/head>/i, `<style id="pstack-timeline-css">${timelineCss}</style>\n</head>`);
   }
   if (!out.includes('id="pstack-timeline"')) {
-    // Mount on <body>, not inside #content: the export page scrolls the document.
     out = out.replace(
       /<body([^>]*)>/i,
       `<body$1>\n<div id="pstack-timeline" hidden></div>\n<script type="application/json" id="pstack-timeline-data">${payload}</script>`,

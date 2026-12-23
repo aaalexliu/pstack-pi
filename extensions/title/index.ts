@@ -12,9 +12,7 @@ import {
 import { replyText, smallModel } from '../shared/model.ts';
 
 const requestTimeoutMs = 30_000;
-// Pi writes its own title after every session_start handler has finished, and other
-// extensions can make that take a while. Write ours again until Pi is surely done.
-const startTitleDelaysMs = [0, 500, 2000, 5000];
+const titleRewriteDelaysMs = [0, 500, 2000, 5000];
 export const spinnerFrames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 export const spinnerIntervalMs = 80;
 
@@ -55,20 +53,18 @@ export default function title(pi: ExtensionAPI): void {
     autoTitle = restoreAutoTitle(ctx.sessionManager.getEntries());
     warned = false;
     if (ctx.mode !== 'tui') return;
-    titleTimers = startTitleDelaysMs.map((delay) => {
+    titleTimers = titleRewriteDelaysMs.map((delay) => {
       const timer = setTimeout(() => showTitle(ctx), delay);
       timer.unref?.();
       return timer;
     });
   });
 
-  // Pi rewrites its title on this event before extensions see it.
   pi.on('session_info_changed', (event, ctx) => {
     if (event.name !== autoTitle) cancel();
     showTitle(ctx);
   });
 
-  // A braille spinner leads the title while the agent works.
   pi.on('agent_start', (_event, ctx) => {
     stopSpinner();
     if (ctx.mode === 'tui') {

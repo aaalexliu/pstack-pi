@@ -48,7 +48,6 @@ async function git(directory: string, args: readonly string[]): Promise<string[]
   }
 }
 
-/** The installed pstack-pi: its commit when it is a git checkout, else its package version. */
 export async function readPstackBuild(root = packageRoot): Promise<string> {
   if (existsSync(join(root, '.git'))) {
     const [head] = (await git(root, ['rev-parse', '--short=7', 'HEAD'])) ?? [];
@@ -58,7 +57,6 @@ export async function readPstackBuild(root = packageRoot): Promise<string> {
   return `pstack-pi@${version}`;
 }
 
-/** The git root and head commit of `cwd`, or undefined outside a repository. */
 async function readRepo(cwd: string): Promise<CurrentPapercutRecord['repo']> {
   const [root, head] = (await git(cwd, ['rev-parse', '--show-toplevel', '--short=7', 'HEAD'])) ?? [];
   return root && head ? { root, head } : undefined;
@@ -76,7 +74,6 @@ export function registerPapercuts(pi: ExtensionAPI, rootDirectory = join(getAgen
     recordedThisTurn = 0;
   });
 
-  // Calls nested in another tool, such as a codemode script, never reach the model, so they get no trailer.
   pi.on('tool_execution_start', (event) => {
     if (event.toolName === papercutToolName || event.parentToolCallId) return;
     observer.start(event.toolCallId, performance.now());
@@ -105,7 +102,6 @@ export function registerPapercuts(pi: ExtensionAPI, rootDirectory = join(getAgen
       const culprit = params.culprit.name ? { ...params.culprit, name: params.culprit.name.trim() } : params.culprit;
       const note = normalizePapercutNote(params.note);
       const fix = params.fix ? normalizePapercutNote(params.fix) : undefined;
-      // Pi runs one turn's tool calls concurrently, so the claim must happen before the first await.
       const key = papercutKey({ sessionId, culprit, note });
       const refusal = recordedKeys.has(key)
         ? 'duplicate'

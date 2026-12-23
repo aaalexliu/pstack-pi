@@ -3,7 +3,6 @@ import { Text } from '@earendil-works/pi-tui';
 import { replyText, smallModel } from '../shared/model.ts';
 import { cleanRecap, needsRecap, recapEntryType, systemPrompt, transcript } from './summary.ts';
 
-/** Claude Code's away-summary delay. */
 export const idleMs = 180_000;
 const requestTimeoutMs = 60_000;
 const statusKey = 'pstack-recap';
@@ -22,7 +21,6 @@ export default function recap(pi: ExtensionAPI): void {
     job = undefined;
   };
 
-  /** Resolves to an error message, or undefined when it wrote a recap or had nothing to do. */
   const write = async (ctx: ExtensionContext, manual: boolean): Promise<string | undefined> => {
     const model = smallModel(ctx.modelRegistry, ctx.model);
     if (!model) return undefined;

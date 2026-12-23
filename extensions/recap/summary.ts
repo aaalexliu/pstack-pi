@@ -67,7 +67,6 @@ const isConversation = (entry: Entry) => {
   return entry.type === 'message' && (role === 'user' || role === 'assistant');
 };
 
-/** True when the branch has conversation newer than its last recap. */
 export function needsRecap(branch: readonly Entry[]): boolean {
   let index = branch.length - 1;
   for (; index >= 0; index--) {
@@ -78,7 +77,6 @@ export function needsRecap(branch: readonly Entry[]): boolean {
   return false;
 }
 
-/** The newest part of the conversation, as plain text for the recap model. */
 export function transcript(branch: readonly Entry[], sessionName: string | undefined): string {
   const body = branch
     .flatMap((entry) => (entry.type === 'message' && entry.message ? lines(entry.message) : []))
