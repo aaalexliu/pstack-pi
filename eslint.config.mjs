@@ -35,6 +35,14 @@ const bannedSyntax = [
     message: 'Open a file only to read it here; write it through runner/state-files.ts, so the facts budget counts it.',
     selectors: ["CallExpression[callee.name='openSync'][arguments.1.value!='r']"],
   },
+  {
+    home: 'memory',
+    message: 'Keep state in the object that newMemory in runner/memory.ts returns, so the facts budget counts it.',
+    selectors: ['Program', 'Program > ExportNamedDeclaration'].flatMap((top) => [
+      `${top} > VariableDeclaration[kind!='const']`,
+      `${top} > VariableDeclaration > VariableDeclarator > NewExpression[callee.name=/^(Weak)?(Map|Set)$/]`,
+    ]),
+  },
 ];
 
 const readsOfFs = [

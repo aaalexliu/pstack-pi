@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { Fetch } from './linear.ts';
+import { marks } from './marks.ts';
 import { exactSession, shQuote } from './shell.ts';
 
 const exec = promisify(execFile);
@@ -59,7 +60,7 @@ export const tmuxKillSession = (name: string, cwd: string) =>
   run(bin('tmux'), ['kill-session', '-t', exactSession(name)], cwd);
 
 export const tmuxTagSession = (name: string, cwd: string) =>
-  run(bin('tmux'), ['set-option', '-t', `${exactSession(name)}:`, '@job-runner', name], cwd);
+  run(bin('tmux'), ['set-option', '-t', `${exactSession(name)}:`, marks.tmuxTag, name], cwd);
 
 export const tmuxSendKeys = (target: string, cwd: string, ...keys: string[]) =>
   must(bin('tmux'), ['send-keys', '-t', target, ...keys], cwd);
