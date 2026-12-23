@@ -1,7 +1,9 @@
 // vdisplay WIDTH HEIGHT: adds a fake monitor with macOS's private CGVirtualDisplay API, the one DeskPad and
 // BetterDisplay use, and keeps it until this process ends. Once the monitor is up it prints one JSON line:
 // its id, its bounds in global points, `screen`, its index among the active displays (screencapture -D takes
-// screen + 1), and `menubar`, the height of the macOS menu bar drawn at its top.
+// screen + 1), and `menubar`, the height of the macOS menu bar drawn at its top. When macOS makes the real screen
+// mirror the fake monitor, it first turns that off; if the mirror stays or comes back, it exits 1 and says so.
+// vdisplay unmirror ID: turns that mirror off and exits; the first form runs it.
 // vdisplay main: prints the same line for the main display and exits, for a VM whose whole screen is the proof's.
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
@@ -56,10 +58,34 @@ static void print_display(CGDirectDisplayID id) {
   fflush(stdout);
 }
 
+static void turn_off_mirror(CGDirectDisplayID id) {
+  CGDirectDisplayID ids[32];
+  uint32_t count = 0;
+  CGDisplayConfigRef config;
+  CGGetOnlineDisplayList(32, ids, &count);
+  if (CGBeginDisplayConfiguration(&config) != kCGErrorSuccess) return;
+  for (uint32_t i = 0; i < count; i++) {
+    CGDirectDisplayID shown = CGDisplayMirrorsDisplay(ids[i]);
+    if (shown == id || (ids[i] == id && shown != kCGNullDirectDisplay))
+      CGConfigureDisplayMirrorOfDisplay(config, ids[i], kCGNullDirectDisplay);
+  }
+  CGCompleteDisplayConfiguration(config, kCGConfigureForSession);  // so no saved display setting changes
+}
+
+static void stop_if_mirrored(CGDirectDisplayID id) {
+  if (!CGDisplayIsInMirrorSet(id)) return;
+  fprintf(stderr, "vdisplay: stopped, because the real screen mirrors the fake monitor and the film would show it\n");
+  exit(1);
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool {
     if (argc > 1 && strcmp(argv[1], "main") == 0) {
       print_display(CGMainDisplayID());
+      return 0;
+    }
+    if (argc > 2 && strcmp(argv[1], "unmirror") == 0) {
+      turn_off_mirror(atoi(argv[2]));
       return 0;
     }
     unsigned width = argc > 1 ? atoi(argv[1]) : 1440, height = argc > 2 ? atoi(argv[2]) : 900;
@@ -81,9 +107,22 @@ int main(int argc, char **argv) {
       fprintf(stderr, "vdisplay: macOS refused to add the fake monitor\n");
       return 1;
     }
+    CGDirectDisplayID id = display.displayID;
+    dispatch_source_t watch = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(watch, DISPATCH_TIME_NOW, NSEC_PER_SEC / 10, 0);
+    dispatch_source_set_event_handler(watch, ^{ stop_if_mirrored(id); });
+    dispatch_block_t start = ^{
+      stop_if_mirrored(id);
+      print_display(id);
+      dispatch_resume(watch);
+    };
     // macOS adds the monitor and its menu bar a moment after applySettings returns.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-      print_display(display.displayID);
+      if (!CGDisplayIsInMirrorSet(id)) return start();
+      // A process that changes the displays no longer sees changes others make, and this one has to keep watching.
+      NSArray *unmirror = @[ @"unmirror", @(id).stringValue ];
+      [NSTask launchedTaskWithExecutableURL:NSBundle.mainBundle.executableURL arguments:unmirror error:nil terminationHandler:nil];
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), start);
     });
     dispatch_main();
   }

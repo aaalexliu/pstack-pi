@@ -14,6 +14,12 @@ description: Film a UI proof video on a Mac without the screen a person uses, on
 
 The fake monitor is a display that macOS treats as real, made with its private `CGVirtualDisplay` API (the one DeskPad and BetterDisplay use). The recorder films only it, never the screen a person uses.
 
+macOS may make the real screen a mirror of the new monitor, so that a film of one shows the other. The script checks for that three times:
+
+1. When the monitor appears, it turns off any mirror between the two. The person's screen may change resolution for about two seconds.
+2. Two seconds later, if they still mirror, it exits 1 before filming: `vdisplay: stopped, because the real screen mirrors the fake monitor and the film would show it`.
+3. While filming, it looks ten times a second. If a mirror starts, it removes the monitor, and when the `with` block ends it deletes the film and exits 1.
+
 ## Before you start
 
 - macOS with `clang`, `uv` and Google Chrome; the ffmpeg comes from the `imageio-ffmpeg` wheel. agent-desktop only if a step drives a Mac app other than Chrome.

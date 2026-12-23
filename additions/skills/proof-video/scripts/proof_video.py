@@ -321,8 +321,7 @@ class Recorder:
         self._monitor = subprocess.Popen([_helper(), *args], stdout=subprocess.PIPE, text=True)  # noqa: S603
         line = _pipe(self._monitor.stdout).readline()
         if not line:
-            problem = "vdisplay could not find or add the display to film"
-            raise RuntimeError(problem)
+            sys.exit(self._monitor.wait())
         self.display = json.loads(line)
         quiet = ["-hide_banner", "-loglevel", "error"]
         screen = ["-f", "avfoundation", "-capture_cursor", "0", "-framerate", str(CAPTURE_FPS), "-pixel_format", "nv12"]
@@ -344,6 +343,9 @@ class Recorder:
         time.sleep(1)
         stop = time.time()
         self._film.communicate(b"q", timeout=60)
+        monitor_gone = not self.main and self._monitor.poll() is not None
+        if monitor_gone:
+            (self.out / "raw.mkv").unlink(missing_ok=True)
         try:
             if self._chrome:
                 self._close_chrome()
@@ -352,6 +354,8 @@ class Recorder:
             self._monitor.wait()
             log = {"display": self.display, "stop": stop, "look": self.look, "events": self.events}
             (self.out / "events.json").write_text(json.dumps(log, indent=1))
+        if monitor_gone:
+            sys.exit("proof_video: deleted the film: the fake monitor went away, and ffmpeg then films the real screen")
         if not self.main:
             compose(self.out)
         return False
