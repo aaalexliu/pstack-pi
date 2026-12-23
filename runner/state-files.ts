@@ -28,29 +28,48 @@ function writeWhole(file: string, content: string) {
   renameSync(temp, file);
 }
 
-const stateFile = <At extends unknown[]>(locate: (...at: At) => string) => ({
+export type Fires = Record<string, Record<string, number>>;
+
+function fired(entry: string) {
+  const today = dayOf(new Date());
+  const day = (stateFiles['fires.json'].unsaved[today] ??= {});
+  day[entry] = (day[entry] ?? 0) + 1;
+}
+
+export const dayOf = (at: Date) =>
+  [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+
+export const counted = <Call extends (...args: never[]) => unknown>(entry: string, call: Call) =>
+  Object.assign(
+    ((...args) => {
+      fired(entry);
+      return call(...args);
+    }) as Call,
+    { entry },
+  );
+
+const stateFile = <At extends unknown[]>(name: string, locate: (...at: At) => string) => ({
   path: locate,
-  exists: (...at: At) => existsSync(locate(...at)),
-  read: (...at: At) => (existsSync(locate(...at)) ? readFileSync(locate(...at), 'utf8') : null),
-  write: (content: string, ...at: At) => writeWhole(locate(...at), content),
-  remove: (...at: At) => rmSync(locate(...at), { force: true }),
+  exists: counted(name, (...at: At) => existsSync(locate(...at))),
+  read: counted(name, (...at: At) => (existsSync(locate(...at)) ? readFileSync(locate(...at), 'utf8') : null)),
+  write: counted(name, (content: string, ...at: At) => writeWhole(locate(...at), content)),
+  remove: counted(name, (...at: At) => rmSync(locate(...at), { force: true })),
 });
 
 export const runnerFolder = (w: Lead) => path.join(w.dir, '.runner');
 export const makeRunnerFolder = (w: Lead) => mkdirSync(runnerFolder(w), { recursive: true });
 
-const ofLead = (name: string) => stateFile((w: Lead) => path.join(runnerFolder(w), name));
+const ofLead = (name: string) => stateFile(name, (w: Lead) => path.join(runnerFolder(w), name));
 
-const inRoot = <At extends [Root, ...string[]]>(locate: (...at: At) => string) => {
-  const file = stateFile(locate);
-  return {
-    ...file,
-    write(content: string, ...at: At) {
-      mkdirSync(path.dirname(locate(...at)), { recursive: true });
-      file.write(content, ...at);
-    },
-  };
-};
+const inRoot = <At extends [Root, ...string[]]>(name: string, locate: (...at: At) => string) => ({
+  ...stateFile(name, locate),
+  write: counted(name, (content: string, ...at: At) => {
+    mkdirSync(path.dirname(locate(...at)), { recursive: true });
+    writeWhole(locate(...at), content);
+  }),
+});
+
+const fireLog = inRoot('fires.json', (c: Root) => path.join(c.worktreeRoot, 'fires.json'));
 
 export const stateFiles = {
   'session-id': ofLead('session-id'),
@@ -66,9 +85,12 @@ export const stateFiles = {
   held: ofLead('held'),
   passed: ofLead('passed'),
   'stall.json': ofLead('stall.json'),
-  '.state/KEY.json': inRoot((c: Root, key: string) => path.join(c.worktreeRoot, '.state', `${key}.json`)),
-  'copy-on-write-off': inRoot((c: Root) => path.join(c.worktreeRoot, 'copy-on-write-off')),
-  'running.json': inRoot((c: Root) => path.join(c.worktreeRoot, 'running.json')),
+  '.state/KEY.json': inRoot('.state/KEY.json', (c: Root, key: string) =>
+    path.join(c.worktreeRoot, '.state', `${key}.json`),
+  ),
+  'copy-on-write-off': inRoot('copy-on-write-off', (c: Root) => path.join(c.worktreeRoot, 'copy-on-write-off')),
+  'running.json': inRoot('running.json', (c: Root) => path.join(c.worktreeRoot, 'running.json')),
+  'fires.json': { path: fireLog.path, read: fireLog.read, unsaved: {} as Fires },
 };
 
 export const heldByPerson = (w: Lead) => stateFiles.takeover.exists(w) || stateFiles.held.exists(w);

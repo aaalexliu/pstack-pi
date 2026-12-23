@@ -33,6 +33,7 @@ import {
 } from './runner.ts';
 import { ticket as ticketCommand } from './ticket.ts';
 import { copiesOff } from './checkout.ts';
+import { saveFires } from './fire-log.ts';
 import { stateFiles } from './state-files.ts';
 
 type FakeComment = {
@@ -2768,6 +2769,33 @@ test('with a webhook, each backup poll that succeeds pings pingUrl once; a faile
     t.faults.splice(t.faults.indexOf('NoCursor'), 1);
     await srv.audit();
     assert.deepEqual(t.pings, [PING, PING]);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('the runner writes its fires after each poll with no webhook and each backup poll with one, one that fails too, and never on --dry-run', async () => {
+  const t = setup([issue(1)]);
+  const fires = () => {
+    const file = path.join(t.config.worktreeRoot, 'fires.json');
+    if (!existsSync(file)) return null;
+    const [[, counts] = []] = Object.entries(JSON.parse(readFileSync(file, 'utf8')) as Record<string, object>);
+    return counts as { commentCreate: number; tmuxNewSession: number; tokenCommand: number };
+  };
+  await t.run('--dry-run');
+  assert.equal(fires(), null);
+  saveFires({ worktreeRoot: mkdtempSync(path.join(os.tmpdir(), 'job-runner-fires-')) });
+  await t.run('--once');
+  const first = fires()!;
+  assert.equal(first.tmuxNewSession, 1, 'one lead started');
+  assert.equal(first.commentCreate, 1, 'its status comment');
+  const srv = await t.serve();
+  try {
+    t.faults.push('NoCursor');
+    t.printed.expectErrors = true;
+    await srv.audit();
+    assert.deepEqual(t.errorLines(), ['backup poll failed Error: Linear gave no cursor']);
+    assert.ok(fires()!.tokenCommand > first.tokenCommand);
   } finally {
     await srv.close();
   }

@@ -1,13 +1,13 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, mkdirSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { rename, rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { Fetch } from './linear.ts';
 import { marks } from './marks.ts';
 import { exactSession, shQuote } from './shell.ts';
+import { counted } from './state-files.ts';
 import { limit, timers } from './timers.ts';
 
 const exec = promisify(execFile);
@@ -45,70 +45,89 @@ async function stdoutOf(cmd: string, args: string[], cwd: string): Promise<strin
 export const tmuxRead = (command: 'has-session' | 'list-panes' | 'list-sessions', ...args: string[]) =>
   run(bin('tmux'), [command, ...args], process.cwd());
 
-export const tmuxNewSession = (o: { name: string; folder: string; script: string; cwd: string; flags?: string[] }) =>
-  must(
-    bin('tmux'),
-    [
-      'new-session',
-      ...['-d', '-s', o.name, '-x', '200', '-y', '50', '-c', o.folder],
-      ...(o.flags ?? []),
-      `sh ${shQuote(o.script)}`,
-    ],
-    o.cwd,
-  );
+export const tmuxNewSession = counted(
+  'tmuxNewSession',
+  (o: { name: string; folder: string; script: string; cwd: string; flags?: string[] }) =>
+    must(
+      bin('tmux'),
+      [
+        'new-session',
+        ...['-d', '-s', o.name, '-x', '200', '-y', '50', '-c', o.folder],
+        ...(o.flags ?? []),
+        `sh ${shQuote(o.script)}`,
+      ],
+      o.cwd,
+    ),
+);
 
-export const tmuxKillSession = (name: string, cwd: string) =>
-  run(bin('tmux'), ['kill-session', '-t', exactSession(name)], cwd);
+export const tmuxKillSession = counted('tmuxKillSession', (name: string, cwd: string) =>
+  run(bin('tmux'), ['kill-session', '-t', exactSession(name)], cwd),
+);
 
-export const tmuxTagSession = (name: string, cwd: string) =>
-  run(bin('tmux'), ['set-option', '-t', `${exactSession(name)}:`, marks.tmuxTag, name], cwd);
+export const tmuxTagSession = counted('tmuxTagSession', (name: string, cwd: string) =>
+  run(bin('tmux'), ['set-option', '-t', `${exactSession(name)}:`, marks.tmuxTag, name], cwd),
+);
 
-export const tmuxSendKeys = (target: string, cwd: string, ...keys: string[]) =>
-  must(bin('tmux'), ['send-keys', '-t', target, ...keys], cwd);
+export const tmuxSendKeys = counted('tmuxSendKeys', (target: string, cwd: string, ...keys: string[]) =>
+  must(bin('tmux'), ['send-keys', '-t', target, ...keys], cwd),
+);
 
-export const tmuxSetEnvironment = (name: string) =>
-  `${shQuote(bin('tmux'))} set-environment -t ${shQuote(exactSession(name))}`;
+export const tmuxSetEnvironment = counted(
+  'tmuxSetEnvironment',
+  (name: string) => `${shQuote(bin('tmux'))} set-environment -t ${shQuote(exactSession(name))}`,
+);
 
 const piCommand = (args: string[]) => [bin('pi'), ...args].map(shQuote).join(' ');
 
-export const leadPi = (args: string[], input: string) => piCommand([...args, `@${input}`]);
+export const leadPi = counted('leadPi', (args: string[], input: string) => piCommand([...args, `@${input}`]));
 
-export const heldPi = (args: string[]) => piCommand(args);
+export const heldPi = counted('heldPi', (args: string[]) => piCommand(args));
 
-export const investigatorPi = (args: string[], input: string) => piCommand(['-p', ...args, `@${input}`]);
+export const investigatorPi = counted('investigatorPi', (args: string[], input: string) =>
+  piCommand(['-p', ...args, `@${input}`]),
+);
 
-export const tokenCommand = (command: string) => must('/bin/sh', ['-c', command], process.cwd());
+export const tokenCommand = counted('tokenCommand', (command: string) =>
+  must('/bin/sh', ['-c', command], process.cwd()),
+);
 
-export const routineTokenCommand = (command: string) =>
-  execFileSync('/bin/sh', ['-c', command], { encoding: 'utf8', timeout: timers.routineCall }).trim();
+export const routineTokenCommand = counted('routineTokenCommand', (command: string) =>
+  execFileSync('/bin/sh', ['-c', command], { encoding: 'utf8', timeout: timers.routineCall }).trim(),
+);
 
-export const scriptTokenCommand = (env: string, command: string, stderr: string) => [
+export const scriptTokenCommand = counted('scriptTokenCommand', (env: string, command: string, stderr: string) => [
   `${env}=$(sh -c ${shQuote(command)} 2>${shQuote(stderr)}) || failed ${shQuote(`the ${env} command \`${command.replace(/\s*\n\s*/g, ' ')}\``)}`,
   `export ${env}`,
-];
+]);
 
-export const swapUsage = async () => (await run(bin('sysctl'), ['-n', 'vm.swapusage'], process.cwd())).out;
+export const swapUsage = counted(
+  'swapUsage',
+  async () => (await run(bin('sysctl'), ['-n', 'vm.swapusage'], process.cwd())).out,
+);
 
 const uid = () => String(os.userInfo().uid);
 
-export const listProcesses = async () =>
-  (await exec('ps', ['-x', '-U', uid(), '-o', 'pid=,ppid=,tty=,command='], { maxBuffer: 64 << 20 })).stdout;
+export const listProcesses = counted(
+  'listProcesses',
+  async () => (await exec('ps', ['-x', '-U', uid(), '-o', 'pid=,ppid=,tty=,command='], { maxBuffer: 64 << 20 })).stdout,
+);
 
-export const listWorkingFolders = () =>
+export const listWorkingFolders = counted('listWorkingFolders', () =>
   exec('lsof', ['-a', '-d', 'cwd', '-u', uid(), '-Fpn'], { maxBuffer: 64 << 20 }).then(
     (r) => r.stdout,
     (e: { stdout?: string }) => e.stdout ?? '',
-  );
+  ),
+);
 
-export function killLeftover(pid: number) {
+export const killLeftover = counted('killLeftover', function killLeftover(pid: number) {
   try {
     process.kill(pid, 'SIGKILL');
   } catch {
     return;
   }
-}
+});
 
-export const findGitFolders = async (dir: string) =>
+export const findGitFolders = counted('findGitFolders', async (dir: string) =>
   (
     await exec(
       'find',
@@ -117,7 +136,8 @@ export const findGitFolders = async (dir: string) =>
     )
   ).stdout
     .split('\n')
-    .filter(Boolean);
+    .filter(Boolean),
+);
 
 const gitBy = {
   spawn: (dir: string, args: string[]) => must('git', args, dir),
@@ -132,104 +152,157 @@ type GitBy = typeof gitBy;
 const git = <By extends keyof GitBy>(by: By, dir: string, args: string[]) =>
   gitBy[by](dir, args) as ReturnType<GitBy[By]>;
 
-export const gitGetOrigin = <By extends keyof GitBy>(by: By, dir: string) =>
-  git(by, dir, ['remote', 'get-url', 'origin']);
+export const gitGetOrigin = counted('gitGetOrigin', <By extends keyof GitBy>(by: By, dir: string) =>
+  git(by, dir, ['remote', 'get-url', 'origin']),
+);
 
-export const gitRevParse = <By extends keyof GitBy>(by: By, dir: string, ...args: string[]) =>
-  git(by, dir, ['rev-parse', ...args]);
+export const gitRevParse = counted('gitRevParse', <By extends keyof GitBy>(by: By, dir: string, ...args: string[]) =>
+  git(by, dir, ['rev-parse', ...args]),
+);
 
-export const gitOnBranch = async (dir: string) =>
-  (await git('spawnResult', dir, ['symbolic-ref', '-q', 'HEAD'])).code === 0;
+export const gitOnBranch = counted(
+  'gitOnBranch',
+  async (dir: string) => (await git('spawnResult', dir, ['symbolic-ref', '-q', 'HEAD'])).code === 0,
+);
 
-export const gitDiff = <By extends keyof GitBy>(by: By, dir: string, from: string, to: string, ...paths: string[]) =>
-  git(by, dir, ['diff', '--quiet', from, to, '--', ...paths]);
+export const gitDiff = counted(
+  'gitDiff',
+  <By extends keyof GitBy>(by: By, dir: string, from: string, to: string, ...paths: string[]) =>
+    git(by, dir, ['diff', '--quiet', from, to, '--', ...paths]),
+);
 
-export const gitStatus = <By extends keyof GitBy>(by: By, dir: string, ...args: string[]) =>
-  git(by, dir, ['status', '--porcelain', ...args]);
+export const gitStatus = counted('gitStatus', <By extends keyof GitBy>(by: By, dir: string, ...args: string[]) =>
+  git(by, dir, ['status', '--porcelain', ...args]),
+);
 
-export const gitListStash = (dir: string) => git('execFileCLarge', dir, ['stash', 'list']);
+export const gitListStash = counted('gitListStash', (dir: string) => git('execFileCLarge', dir, ['stash', 'list']));
 
-export const gitFindUnpushed = (dir: string) =>
-  git('execFileCLarge', dir, ['rev-list', '-1', 'HEAD', '--branches', '--not', '--remotes']);
+export const gitFindUnpushed = counted('gitFindUnpushed', (dir: string) =>
+  git('execFileCLarge', dir, ['rev-list', '-1', 'HEAD', '--branches', '--not', '--remotes']),
+);
 
-export const gitListWorktrees = (dir: string) => git('execFileCLarge', dir, ['worktree', 'list', '--porcelain']);
+export const gitListWorktrees = counted('gitListWorktrees', (dir: string) =>
+  git('execFileCLarge', dir, ['worktree', 'list', '--porcelain']),
+);
 
-export const gitClone = (base: string, from: string, to: string) =>
+export const gitClone = counted('gitClone', (base: string, from: string, to: string) =>
   git('execFile', path.dirname(to), [
     ...['clone', '-q', '--no-checkout', '--single-branch', '--branch', base],
     ...[from, to],
-  ]);
+  ]),
+);
 
-export const gitConfig = (dir: string, key: string, value: string) => git('execFile', dir, ['config', key, value]);
+export const gitConfig = counted('gitConfig', (dir: string, key: string, value: string) =>
+  git('execFile', dir, ['config', key, value]),
+);
 
-export const gitSetOrigin = (dir: string, url: string) => git('execFile', dir, ['remote', 'set-url', 'origin', url]);
+export const gitSetOrigin = counted('gitSetOrigin', (dir: string, url: string) =>
+  git('execFile', dir, ['remote', 'set-url', 'origin', url]),
+);
 
-export const gitFetch = <By extends keyof GitBy>(by: By, dir: string, ...args: string[]) =>
-  git(by, dir, ['fetch', ...args]);
+export const gitFetch = counted('gitFetch', <By extends keyof GitBy>(by: By, dir: string, ...args: string[]) =>
+  git(by, dir, ['fetch', ...args]),
+);
 
-export const gitCheckout = <By extends keyof GitBy>(by: By, dir: string, ...args: string[]) =>
-  git(by, dir, ['checkout', ...args]);
+export const gitCheckout = counted('gitCheckout', <By extends keyof GitBy>(by: By, dir: string, ...args: string[]) =>
+  git(by, dir, ['checkout', ...args]),
+);
 
-export const gitListBranches = (dir: string) =>
-  git('execFile', dir, ['for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads']);
+export const gitListBranches = counted('gitListBranches', (dir: string) =>
+  git('execFile', dir, ['for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads']),
+);
 
-export const gitDeleteBranches = (dir: string, ...branches: string[]) =>
-  git('execFile', dir, ['branch', '-q', '-D', ...branches]);
+export const gitDeleteBranches = counted('gitDeleteBranches', (dir: string, ...branches: string[]) =>
+  git('execFile', dir, ['branch', '-q', '-D', ...branches]),
+);
 
-export const gitResetBisect = (dir: string, branch: string) => git('execFile', dir, ['bisect', 'reset', branch]);
+export const gitResetBisect = counted('gitResetBisect', (dir: string, branch: string) =>
+  git('execFile', dir, ['bisect', 'reset', branch]),
+);
 
-export const gitClean = (dir: string) => git('execFile', dir, ['clean', '-q', '-f', '-d']);
+export const gitClean = counted('gitClean', (dir: string) => git('execFile', dir, ['clean', '-q', '-f', '-d']));
 
-export const gitClearStash = (dir: string) => git('execFile', dir, ['stash', 'clear']);
+export const gitClearStash = counted('gitClearStash', (dir: string) => git('execFile', dir, ['stash', 'clear']));
 
-export const gitPruneWorktrees = <By extends keyof GitBy>(by: By, dir: string) => git(by, dir, ['worktree', 'prune']);
+export const gitPruneWorktrees = counted('gitPruneWorktrees', <By extends keyof GitBy>(by: By, dir: string) =>
+  git(by, dir, ['worktree', 'prune']),
+);
 
-export const gitAddWorktree = (dir: string, ...args: string[]) => git('spawn', dir, ['worktree', 'add', ...args]);
+export const gitAddWorktree = counted('gitAddWorktree', (dir: string, ...args: string[]) =>
+  git('spawn', dir, ['worktree', 'add', ...args]),
+);
 
-export const npmCi = (dir: string) => stdoutOf('npm', ['ci', '--no-audit', '--no-fund'], dir);
+export const npmCi = counted('npmCi', (dir: string) => stdoutOf('npm', ['ci', '--no-audit', '--no-fund'], dir));
 
-export const copyFolder = (from: string, to: string) =>
+export const copyFolder = counted('copyFolder', (from: string, to: string) =>
   stdoutOf(
     'cp',
     process.platform === 'darwin' ? ['-c', '-R', from, to] : ['-R', '--reflink=auto', from, to],
     path.dirname(to),
-  );
+  ),
+);
 
 const removeNow = (dir: string) => rmSync(dir, { recursive: true, force: true });
 
-export const removeStaleSeed = (seed: string) => removeNow(seed);
+export const removeStaleSeed = counted('removeStaleSeed', (seed: string) => removeNow(seed));
 
-export const removeFailedInstall = (seed: string) => removeNow(path.join(seed, 'node_modules'));
+export const removeFailedInstall = counted('removeFailedInstall', (seed: string) =>
+  removeNow(path.join(seed, 'node_modules')),
+);
 
-export const removeCopiedRunnerFolder = (dir: string) => removeNow(path.join(dir, '.runner'));
+export const removeCopiedRunnerFolder = counted('removeCopiedRunnerFolder', (dir: string) =>
+  removeNow(path.join(dir, '.runner')),
+);
 
-export const removeCopiedWorktrees = (dir: string) => removeNow(path.join(dir, '.git', 'worktrees'));
+export const removeCopiedWorktrees = counted('removeCopiedWorktrees', (dir: string) =>
+  removeNow(path.join(dir, '.git', 'worktrees')),
+);
 
-export const removeCopiedRebase = (dir: string) => removeNow(path.join(dir, '.git', 'rebase-merge'));
+export const removeCopiedRebase = counted('removeCopiedRebase', (dir: string) =>
+  removeNow(path.join(dir, '.git', 'rebase-merge')),
+);
 
-export const removeCopiedPatches = (dir: string) => removeNow(path.join(dir, '.git', 'rebase-apply'));
+export const removeCopiedPatches = counted('removeCopiedPatches', (dir: string) =>
+  removeNow(path.join(dir, '.git', 'rebase-apply')),
+);
 
-export const removeCopiedSequence = (dir: string) => removeNow(path.join(dir, '.git', 'sequencer'));
+export const removeCopiedSequence = counted('removeCopiedSequence', (dir: string) =>
+  removeNow(path.join(dir, '.git', 'sequencer')),
+);
 
-export const removeFailedCopy = (dir: string) => removeNow(dir);
+export const removeFailedCopy = counted('removeFailedCopy', (dir: string) => removeNow(dir));
 
-export const renameClosedFolder = (dir: string, going: string) => rename(dir, going);
+export const renameClosedFolder = counted('renameClosedFolder', (dir: string, going: string) => rename(dir, going));
 
-export const removeClosedFolder = (going: string) => rm(going, { recursive: true, force: true });
+export const removeClosedFolder = counted('removeClosedFolder', (going: string) =>
+  rm(going, { recursive: true, force: true }),
+);
 
 const makeParent = (dir: string) => mkdirSync(path.dirname(dir), { recursive: true });
 
-export const makeSeedsFolder = (seed: string) => makeParent(seed);
+export const makeSeedsFolder = counted('makeSeedsFolder', (seed: string) => makeParent(seed));
 
-export const makeCheckoutsFolder = (checkout: string) => makeParent(checkout);
+export const makeCheckoutsFolder = counted('makeCheckoutsFolder', (checkout: string) => makeParent(checkout));
 
-export const makeGitInfoFolder = (exclude: string) => makeParent(exclude);
+export const makeGitInfoFolder = counted('makeGitInfoFolder', (exclude: string) => makeParent(exclude));
 
-export const makeNoRepoFolder = (dir: string) => mkdirSync(path.join(dir, '.runner'), { recursive: true });
+export const makeNoRepoFolder = counted('makeNoRepoFolder', (dir: string) =>
+  mkdirSync(path.join(dir, '.runner'), { recursive: true }),
+);
 
-export const excludeRunnerFolder = (exclude: string) => appendFileSync(exclude, '\n.runner/\n');
+export const excludeRunnerFolder = counted('excludeRunnerFolder', (exclude: string) =>
+  appendFileSync(exclude, '\n.runner/\n'),
+);
 
-export async function ping(pingUrl: string, fetchFn: Fetch) {
+export function writeFireLog(file: string, fires: string) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(`${file}.tmp`, fires);
+  renameSync(`${file}.tmp`, file);
+}
+
+type Get = (url: string, init: { signal: ReturnType<typeof limit> }) => Promise<{ ok: boolean; status: number }>;
+
+export const ping = counted('ping', async function ping(pingUrl: string, fetchFn: Get) {
   try {
     const res = await fetchFn(pingUrl, { signal: limit(timers.ping) });
     if (!res.ok) console.error(`ping failed: HTTP ${res.status}`);
@@ -237,23 +310,26 @@ export async function ping(pingUrl: string, fetchFn: Fetch) {
     const e = error as Error & { cause?: { code?: string } };
     console.error(`ping failed: ${e.name}${e.cause?.code ? ` ${e.cause.code}` : ''}`);
   }
-}
+});
 
-export async function webhookServer(
-  port: number,
-  handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>,
-): Promise<Server> {
-  const server = createServer((req, res) => {
-    res.on('error', () => {});
-    handle(req, res).catch(() => {
-      if (!res.headersSent) res.writeHead(400);
-      res.end();
+export const webhookServer = counted(
+  'webhookServer',
+  async function webhookServer(
+    port: number,
+    handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>,
+  ): Promise<Server> {
+    const server = createServer((req, res) => {
+      res.on('error', () => {});
+      handle(req, res).catch(() => {
+        if (!res.headersSent) res.writeHead(400);
+        res.end();
+      });
     });
-  });
-  server.on('clientError', (_error, socket) => socket.destroy());
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, '127.0.0.1', resolve);
-  });
-  return server;
-}
+    server.on('clientError', (_error, socket) => socket.destroy());
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, '127.0.0.1', resolve);
+    });
+    return server;
+  },
+);

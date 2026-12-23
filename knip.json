@@ -3,7 +3,7 @@
   "entry": [
     "extensions/interactive-subagents/pi-extension/subagents/index.ts!",
     "extensions/{media,profiles,pstack,recap,title}/index.ts!",
-    "runner/{proof-media,review,routines,runner,slowdown,ticket}.ts!",
+    "runner/{fires,proof-media,review,routines,runner,slowdown,ticket}.ts!",
     "runner/model/view-ticket.ts!",
     "scripts/{check-content,check-suppressions,poteto-fanout,run-tests,sync-upstream}.mjs!",
     "tests/profiles/e2e/mock-anthropic.mjs"
