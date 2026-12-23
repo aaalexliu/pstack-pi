@@ -1,0 +1,7 @@
+line-length = 120
+target-version = "py39"
+include = ["*.py"]
+extend-exclude = ["vendor/**", "skills/**", "agents/**", "extensions/interactive-subagents/**"]
+
+[lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "C4", "PTH", "RET", "ARG", "PIE", "PERF", "ASYNC", "S", "TID", "ERA", "ANN", "BLE", "TRY", "PLE", "PLW", "C90"]

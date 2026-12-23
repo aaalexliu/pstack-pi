@@ -6,76 +6,100 @@ Opens Chrome on the screen at 0,0 in the background, so run it under the runner'
 
 Exits 1 if any case fails.
 """
+
+from __future__ import annotations
+
 import os
 import shutil
 import signal
 import tempfile
 import time
 from pathlib import Path
+from typing import NoReturn
 
 from proof_video import Recorder
 
 
-def opened(profile=None):
-    r = Recorder("unused")  # chrome() and _close_chrome() write nothing to the out folder
-    r.display = {"x": 0, "y": 0, "w": 800, "h": 600, "menubar": 0}
-    r.chrome(profile)
-    pid = int(os.readlink(r._chrome_dir / "SingletonLock").rsplit("-", 1)[1])
-    return r, pid
+class ChromeOnly(Recorder):
+    """A Recorder that opens Chrome with no monitor and no film, so it writes nothing to its out folder."""
 
+    def __init__(self, profile: Path | None = None) -> None:
+        super().__init__("unused")
+        self.display = {"id": 0, "x": 0, "y": 0, "w": 800, "h": 600, "screen": 0, "menubar": 0}
+        self.chrome(profile)
+        self.folder = self._chrome_dir
+        self.pid = int(str((self.folder / "SingletonLock").readlink()).rsplit("-", 1)[1])
 
-def alive(pid):
-    try:
-        os.kill(pid, 0)
+    def close(self) -> None:
+        """Closes Chrome as leaving the Recorder does."""
+        self._close_chrome()
+
+    def quit_chrome(self) -> None:
+        """Ends Chrome without telling the Recorder."""
+        self._devtools("Browser.close")
+        self.wait_until_dead()
+
+    def make_chrome_ignore_close(self) -> None:
+        """Makes the Recorder's request to close Chrome fail."""
+        if self._chrome is None:
+            problem = "Chrome is not open"
+            raise RuntimeError(problem)
+
+        def stuck() -> NoReturn:
+            problem = "Chrome does not answer"
+            raise RuntimeError(problem)
+
+        self._chrome.new_browser_cdp_session = stuck
+
+    def alive(self) -> bool:
+        """Whether Chrome's process still runs."""
+        try:
+            os.kill(self.pid, 0)
+        except ProcessLookupError:
+            return False
         return True
-    except ProcessLookupError:
-        return False
+
+    def wait_until_dead(self) -> None:
+        """Waits for Chrome's process to end."""
+        while self.alive():
+            time.sleep(0.1)
 
 
-failures = 0
+results: list[bool] = []
 
 
-def check(name, ok):
-    global failures
-    failures += not ok
+def check(name: str, *, ok: bool) -> None:
+    """Prints and keeps one case's result."""
+    results.append(ok)
     print(("PASS" if ok else "FAIL"), name, flush=True)
 
 
 for i in range(10):
-    r, _ = opened()
-    r._close_chrome()
+    r = ChromeOnly()
+    r.close()
     time.sleep(10)
-    check(f"temp profile run {i + 1}: no folder 10 s after close", not r._chrome_dir.exists())
+    check(f"temp profile run {i + 1}: no folder 10 s after close", ok=not r.folder.exists())
 
 kept = Path(tempfile.mkdtemp()) / "proof-video-chrome-signed-in"
-r, pid = opened(str(kept))
-r._close_chrome()
-check("kept profile stays", kept.exists())
-while alive(pid):
-    time.sleep(0.1)
+r = ChromeOnly(kept)
+r.close()
+check("kept profile stays", ok=kept.exists())
+r.wait_until_dead()
 shutil.rmtree(kept.parent)
 
-r, pid = opened()
-r._chrome.new_browser_cdp_session().send("Browser.close")
-while alive(pid):
-    time.sleep(0.1)
-r._close_chrome()
+r = ChromeOnly()
+r.quit_chrome()
+r.close()
 time.sleep(10)
-check("Chrome closed before teardown: no folder 10 s later", not r._chrome_dir.exists())
+check("Chrome closed before teardown: no folder 10 s later", ok=not r.folder.exists())
 
-r, pid = opened()
-
-
-def stuck():
-    raise RuntimeError("Chrome does not answer")
-
-
-r._chrome.new_browser_cdp_session = stuck
-r._close_chrome()
-check("Chrome that does not close: gone before its folder is removed", not alive(pid) and not r._chrome_dir.exists())
-if alive(pid):
-    os.kill(pid, signal.SIGKILL)
+r = ChromeOnly()
+r.make_chrome_ignore_close()
+r.close()
+check("Chrome that does not close: gone before its folder is removed", ok=not r.alive() and not r.folder.exists())
+if r.alive():
+    os.kill(r.pid, signal.SIGKILL)
     time.sleep(2)
-    shutil.rmtree(r._chrome_dir, ignore_errors=True)
+    shutil.rmtree(r.folder, ignore_errors=True)
 
-raise SystemExit(failures > 0)
+raise SystemExit(not all(results))

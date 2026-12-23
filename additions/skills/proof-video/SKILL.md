@@ -90,6 +90,15 @@ When the `with` block ends, even on an error, the recorder closes its Chrome, re
 
 Read `contact.png` first. Each cursor must sit on the thing clicked, and the last frame must show the result the proof claims. Then cite `proof.mp4` and `contact.png` where the person will see them.
 
+## Before you change the scripts
+
+- **Chrome's launch:** Chrome comes to the front when it opens a window at launch, and a person at the Mac would then type into it. So it starts with no window, and DevTools opens one in the background. In a VM nobody else types, so the window comes to the front, where the film shows it.
+- **Chrome's page:** Playwright does not see a page made through a raw DevTools session, so the recorder connects again to find it.
+- **Chrome's profile:** Chrome writes to it until its process ends, even after it removes its lock. The recorder waits for the process, then removes the folder. The lock names the process as `<host>-<pid>`.
+- **Still stretches:** `freezedetect`'s threshold ignores a blinking caret or a loading spinner, but not a toast or a changed word. No cut comes within 0.6 s before an event, 1 s after it, or 1.5 s of the end, so the last frame stays on screen.
+- **Film size:** events are placed in points, so `compose` scales a Retina film down to points. x264's `yuv420p` needs an even width and height, so an odd side gets one more pixel of margin.
+- **Camera:** it starts to move 0.5 s before an event, so it has arrived when the click lands; its spring settles in about 0.9 s. Its motion blur averages the film over the second half of each camera move, as a film camera's half-open shutter would.
+
 ## Limits
 
 - A Tart VM starts with an empty Chrome, so macOS shows its notification prompt in the top right of the film.

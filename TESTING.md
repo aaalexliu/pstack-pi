@@ -10,12 +10,13 @@
 | `npm test` or `npm run test:full` | Full suite, the same one `npm run check` and CI run |
 | `npm run test:pi` | Pi harness tests and packed real-Pi tests |
 | `npm run test:pi:unit` | Pi harness tests without launching Pi |
+| `scripts/check-python.sh` | Ruff's lint and format, a check for `#` comments, and basedpyright on our Python files. Needs `uv` |
 
 `test:fast` runs the sync, content, pstack, subagent, profiles, title, recap, media, interactive-subagents, and Pi harness test files in one Node test invocation. Files keep separate processes and run concurrently. It skips packed real-Pi tests. `npm test` runs that same set, then the packed tests without repeating the harness tests.
 
 `scripts/run-tests.mjs` discovers test files. New files under `tests/pi/` default to the packed suite unless listed in `PI_UNIT_TESTS`. It also runs the interactive-subagents subtree's files listed in `SUBTREE_TESTS`. It drops `PI_SUBAGENT_*` and `PI_DENY_TOOLS` from the test environment, so tests run from inside a subagent still see a root Pi.
 
-`npm run check` runs `npm run static`, then `npm test`. CI runs the same command in the checkout and in a clean Git archive with no `.git` directory. A second CI job, `runner`, runs `node --test runner/*.test.ts` on Node 24; `npm run check` does not run those tests. Both jobs run on Ubuntu, where tests that need the macOS `lockf` or zsh skip, so a third job, `macos`, runs `test:fast` and the runner suite on macOS. It names an Intel machine because GitHub often has no free Apple-chip one: on 2026-12-22, 6 of 15 short Apple-chip jobs failed after 15 minutes with no machine, and 0 of 16 Intel jobs did.
+`npm run check` runs `npm run static`, then `npm test`. CI runs the same command in the checkout and in a clean Git archive with no `.git` directory. A second CI job, `runner`, runs `node --test runner/*.test.ts` on Node 24; `npm run check` does not run those tests. The `check` job also runs `scripts/check-python.sh`, which `npm run check` leaves out because it needs `uv`. Both jobs run on Ubuntu, where tests that need the macOS `lockf` or zsh skip, so a third job, `macos`, runs `test:fast` and the runner suite on macOS. It names an Intel machine because GitHub often has no free Apple-chip one: on 2026-12-22, 6 of 15 short Apple-chip jobs failed after 15 minutes with no machine, and 0 of 16 Intel jobs did.
 
 The `check` job first runs `gitleaks git` over every commit up to the one it tests, so a secret that a later commit deletes still fails it. `.gitleaks.toml` allows the one made-up secret in the tests. `npm run check` leaves this scan out, because it also runs where there is no `.git`.
 
