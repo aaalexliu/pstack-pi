@@ -23,7 +23,7 @@ export const pipeHint =
 export const mergeHint =
   'JOB_RUNNER_NO_MERGE is set, so Alex merges this repo\'s PRs, never an agent. Once every check on the head passed and the latest review names it with `verdict: clean`, ask him to merge with `ticket.ts ask`: the PR link, the review verdict, and "comment here once merged", since a merge on GitHub does not wake you. Then leave the ticket In Review and end. A sub-lead ends its turn with the PR ready instead.';
 const heavySlotRefusal =
-  "Blocked: nothing in this call ran, not even the steps before its test suite. pstack's bash guard ran the whole call inside the heavy slot, since it runs a full test suite, and heavy-slot did not start it, for the reason on the next line. Run the other steps in a call of their own, then run the suite alone, with a longer timeout if the slot was busy, or check the head's CI run instead. A run that names its test files, such as `npx vitest run src/a.test.ts`, skips the slot. This is a routine redirect, not a papercut.";
+  "Blocked: nothing in this call ran, not even the steps before its test suite. pstack's bash guard ran the whole call inside the heavy slot, since it runs a full test suite, and heavy-slot did not start it, for the reason on the next line. Run the other steps in a call of their own, then run the suite alone, with a longer timeout if the slot was busy, or check the head's CI run instead. A run that names its test files or a filter, such as `npx vitest run src/a.test.ts` or `npx vitest run src/app`, skips the slot. This is a routine redirect, not a papercut.";
 export const prHint =
   "This is a runner lead's session, and `gh` runs as Alex here, so a PR it opens, or whose title or body it sets, links in Linear as Alex and assigns him the issue. Open the PR, and replace its title or body, with `<runner>/ticket.ts pr <title> <body file>`: it adds an `Ignore <key>` line per key so Linear's GitHub link skips the PR, then links it as the runner to each `Fixes` and `Part of` key. This is a routine redirect, not a papercut.";
 /** What a runner lead may not start while the Mac is slowed down, since each takes memory the Mac has run out of (ALE-1371). */
@@ -784,18 +784,15 @@ const packageValueFlags = new Set(['--prefix', '-C', '--dir', '--cwd', '--worksp
 
 // A test file named on the command line, such as `src/a.test.ts`: a run that names one runs those files, not the suite.
 const testFile = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
-// vitest flags that take no value: vitest 3.2's `parseCLI` keeps the test file after each as the run's filter. After any
-// other option the file may be its value, as in `--exclude src/a.test.ts` or `--coverage.exclude a.test.ts`, which run the
-// whole suite, so it does not count.
+// vitest flags that take no value: the `parseCLI` of vitest 3.2 and 5.1 keeps the word after each as the run's filter. After
+// any other option the word may be its value, as in `--exclude src/a.test.ts`, `-t name` or vitest 5's `-u src/a.test.ts`,
+// which start the whole suite, so it does not count.
 const noValueFlags = new Set([
   '--run',
   '--watch',
-  '-w',
   '--coverage',
   '--ui',
   '--passWithNoTests',
-  '--update',
-  '-u',
   '--globals',
   '--isolate',
   '--allowOnly',
@@ -815,14 +812,28 @@ const option = (word: Word | undefined): boolean =>
   !word.text.includes('=') &&
   !noValueFlags.has(word.text) &&
   !word.text.startsWith('--no-');
+// Words that pick no tests: a vitest subcommand, a flag's `false`, the whole folder, or a variable that may be empty.
+const notFilter = /^(?:run|watch|dev|related|bench|list|true|false|\.|\$.*)$/u;
 
-// Whether a command runs a full test suite: vitest or jest however started, a package script whose name starts with test
-// or check (`test:fast`, `checkAll` and the like), with no test file named. A repo's `.agents/verify`
-// is not one: it runs fast static checks and leaves the suites to CI.
-function runsSuite(words: Word[]): boolean {
+// Whether a test run picks its tests: it names a test file, or gives vitest or jest any filter word. vitest ignores the
+// words after `--`.
+function picksTests(words: Word[]): boolean {
+  const picks = (list: Word[], matches: (text: string) => boolean): boolean =>
+    list.some(
+      (word, index) => index > 0 && !word.text.startsWith('-') && !option(list[index - 1]) && matches(word.text),
+    );
+  if (picks(words, (text) => testFile.test(text))) return true;
+  const runner = words.findLastIndex((word) => suiteRunners.has(base(word.text)));
+  if (runner === -1) return false;
+  const args = words.slice(runner);
+  const end = args.findIndex((word) => word.text === '--');
+  return picks(end === -1 ? args : args.slice(0, end), (text) => !notFilter.test(text));
+}
+
+// Whether a command runs tests: vitest or jest however started, the `check` script, or a package script whose name starts
+// with test. A `check:content` or a repo's `.agents/verify` does not count: they run fast static checks.
+function runsTests(words: Word[]): boolean {
   const [head, ...args] = words;
-  if (args.some((arg, index) => !arg.text.startsWith('-') && testFile.test(arg.text) && !option(args[index - 1])))
-    return false;
   const name = base(head.text);
   if (suiteRunners.has(name)) return true;
   const plain = args
@@ -832,13 +843,13 @@ function runsSuite(words: Word[]): boolean {
   if (!packageManagers.has(name)) return false;
   if (['exec', 'x', 'dlx'].includes(plain[0])) return suiteRunners.has(base(plain[1] ?? ''));
   const script = ['run', 'run-script'].includes(plain[0]) ? (plain[1] ?? '') : (plain[0] ?? '');
-  return script === 't' || suiteRunners.has(script) || /^(?:test|check)/u.test(script);
+  return script === 't' || script === 'check' || suiteRunners.has(script) || script.startsWith('test');
 }
 
 /**
  * The command to run in place of a runner lead's full test suite, so that suite takes its turn on the Mac's one heavy
- * slot and waits in line while another run holds it. A run that names its test files is a few seconds of work and runs
- * at once (ALE-1318). `lead.sh` sets JOB_RUNNER_HEAVY_SLOT to `<runner>/heavy-slot run KEY` for the
+ * slot and waits in line while another run holds it. A run that names its test files or a filter is short and runs at
+ * once (ALE-1318). `lead.sh` sets JOB_RUNNER_HEAVY_SLOT to `<runner>/heavy-slot run KEY` for the
  * lead, its subagents and the reviewers it starts. The wait is half the call's timeout, so the suite keeps the other half,
  * or 30 minutes with no timeout. A suite that is an argument of the call's own `heavy-slot` is not a command here, so
  * `heavy-slot run KEY -- npm test` stays as it is; a chain that also runs a suite outside it is wrapped whole, and the
@@ -865,7 +876,7 @@ export function heavySlotCommand(
       const name = base(words[0].text);
       const flag = shells.has(name) ? words.findIndex((word) => /^-[a-z]*c[a-z]*$/u.test(word.text)) : -1;
       if (flag !== -1) visit(parseScript(words[flag + 1]?.text ?? '', 0).items);
-      else if (runsSuite(words)) suite = true;
+      else if (runsTests(words) && !picksTests(words)) suite = true;
     }
   };
   visit(parseScript(command, 0).items);
@@ -947,7 +958,7 @@ export function sharedWrites(command: string): SharedWrite[] {
           if (firstHead) program = base(firstHead.text);
         }
       }
-      if (localTools.has(program) || runsSuite(words)) continue;
+      if (localTools.has(program) || runsTests(words)) continue;
       const named = targetWords(item.words).filter((word) => word !== script);
       const looped = around.filter(
         ({ variable }) => !variable || !mentions(item.words, variable) || mentions(named, variable),
