@@ -11,7 +11,7 @@ import {
   papercutParameters,
 } from '../../extensions/pstack/papercut-model.ts';
 
-const v1 = {
+const bareV1 = {
   version: 1,
   source: 'agent',
   at: '2026-09-14T20:00:00.000Z',
@@ -19,33 +19,36 @@ const v1 = {
   sessionId: 'session-1',
   kind: 'docs.confusing',
   note: 'The event order was unclear.',
-  evidence: { tool: 'read', durationMs: 1250, outputBytes: 42, isError: false },
 };
-const v2 = { ...v1, version: 2, host: 'test-mac', model: 'test-provider/test-model' };
+const v1 = { ...bareV1, evidence: { tool: 'read', durationMs: 1250, outputBytes: 42, isError: false } };
+const bareV2 = { ...v1, version: 2 };
+const v2 = { ...bareV2, host: 'test-mac', model: 'test-provider/test-model' };
 /** @type {import('../../extensions/pstack/papercut-model.ts').CurrentPapercutRecord} */
-const v3 = {
+const bareV3 = {
   version: 3,
   source: 'agent',
   at: '2026-11-25T06:20:11.000Z',
   sessionId: 'session-1',
   callId: 'toolu_01',
   cwd: '/work/project',
-  repo: { root: '/work/project', head: '9d5eafe' },
-  host: 'test-mac',
-  model: 'test-provider/test-model',
   build: 'pstack-pi@0ffc613',
   note: 'read returned the old file right after a write.',
   culprit: { type: 'pi-tool', name: 'read' },
   impact: 'wrong-result',
+};
+/** @type {import('../../extensions/pstack/papercut-model.ts').CurrentPapercutRecord} */
+const v3 = {
+  ...bareV3,
+  repo: { root: '/work/project', head: '9d5eafe' },
+  host: 'test-mac',
+  model: 'test-provider/test-model',
   fix: 'Read through the write cache.',
 };
 
 test('decodes version 1 and version 2 records', () => {
   assert.deepEqual(decodePapercutRecord(v1), v1);
   assert.deepEqual(decodePapercutRecord(v2), v2);
-  const { evidence: _evidence, ...bareV1 } = v1;
   assert.deepEqual(decodePapercutRecord(bareV1), bareV1);
-  const { host: _host, model: _model, ...bareV2 } = v2;
   assert.deepEqual(decodePapercutRecord(bareV2), bareV2);
   for (const invalid of [
     { ...v1, version: 0 },
@@ -63,8 +66,7 @@ test('decodes version 1 and version 2 records', () => {
 
 test('decodes version 3 records, with or without the optional fields', () => {
   assert.deepEqual(decodePapercutRecord(v3), v3);
-  const { repo: _repo, host: _host, model: _model, fix: _fix, ...bare } = v3;
-  const self = { ...bare, culprit: { type: 'self' } };
+  const self = { ...bareV3, culprit: { type: 'self' } };
   assert.deepEqual(decodePapercutRecord(self), self);
   for (const invalid of [
     { ...v3, version: 4 },

@@ -16,6 +16,11 @@ import {
   todoEntryType,
   todoParameters,
 } from '../../extensions/pstack/todo.ts';
+import { registered } from '../pstack/registered.mjs';
+
+/** @typedef {(event: object, ctx: object) => unknown} Handler */
+/** @typedef {{ models?: string[], files?: string[], truncated?: boolean }} Details */
+/** @typedef {{ name: string, parameters: import('typebox').TSchema, execute(id: string, input: object, signal?: undefined, onUpdate?: undefined, ctx?: object): Promise<{ content: { text: string }[], details: Details }> }} Tool */
 
 /** @param {unknown} data */
 function custom(data) {
@@ -24,11 +29,12 @@ function custom(data) {
 
 /**
  * Pi runs every handler an extension registers for an event; this runs both and returns the first defined result.
- * @param {any} first @param {any} next
+ * @param {Handler | undefined} first @param {Handler} next
+ * @returns {Handler}
  */
 const chain = (first, next) =>
   first
-    ? async (/** @type {any} */ event, /** @type {any} */ ctx) => {
+    ? async (event, ctx) => {
         const result = await first(event, ctx);
         const after = await next(event, ctx);
         return result ?? after;
@@ -98,19 +104,19 @@ test('config and session tools stay read-only, strict, project-scoped, and bound
     else process.env.PI_CODING_AGENT_DIR = previous;
   });
 
-  /** @type {Map<string, any>} */
+  /** @type {Map<string, Tool>} */
   const tools = new Map();
   pstack(
     /** @type {any} */ ({
       on() {},
       appendEntry() {},
       registerCommand() {},
-      registerTool(/** @type {any} */ value) {
+      registerTool(/** @type {Tool} */ value) {
         tools.set(value.name, value);
       },
     }),
   );
-  const config = tools.get('pstack_config');
+  const config = registered(tools, 'pstack_config');
   const configured = await config.execute('config', { action: 'get' });
   assert.equal(configured.content[0].text, 'No pstack model roles configured.');
   assert.deepEqual(configured.details, { version: 1, roles: {} });
@@ -127,9 +133,9 @@ test('config and session tools stay read-only, strict, project-scoped, and bound
   assert.deepEqual(models.details.models, ['fixture/first', 'fixture/second', 'inherit-parent']);
   assert.equal(models.content[0].text, 'fixture/first\nfixture/second\ninherit-parent');
 
-  const empty = await tools
-    .get('pstack_sessions')
-    .execute('empty', { action: 'list' }, undefined, undefined, { cwd: join(root, 'absent') });
+  const empty = await registered(tools, 'pstack_sessions').execute('empty', { action: 'list' }, undefined, undefined, {
+    cwd: join(root, 'absent'),
+  });
   assert.deepEqual(empty.details, { files: [], truncated: false });
   assert.equal(existsSync(join(root, 'sessions')), false);
 
@@ -150,37 +156,37 @@ test('config and session tools stay read-only, strict, project-scoped, and bound
   const link = join(sessionDir, 'evil.jsonl');
   await symlink(join(sessionDir, '000.jsonl'), link);
   await assert.rejects(
-    tools.get('pstack_sessions').execute('unsafe', { action: 'list' }, undefined, undefined, { cwd }),
+    registered(tools, 'pstack_sessions').execute('unsafe', { action: 'list' }, undefined, undefined, { cwd }),
     /Unsafe Pi session file/,
   );
   await unlink(link);
-  const sessions = await tools
-    .get('pstack_sessions')
-    .execute('sessions', { action: 'list' }, undefined, undefined, { cwd });
-  assert.equal(sessions.details.files.length, 100);
-  assert.equal(sessions.details.truncated, true);
-  assert.ok(
-    sessions.details.files.every(
-      (/** @type {string} */ file) => file.startsWith(`${sessionDir}/`) && !file.endsWith('/999.jsonl'),
-    ),
+  const sessions = await registered(tools, 'pstack_sessions').execute(
+    'sessions',
+    { action: 'list' },
+    undefined,
+    undefined,
+    { cwd },
   );
+  assert.equal(sessions.details.files?.length, 100);
+  assert.equal(sessions.details.truncated, true);
+  assert.ok(sessions.details.files?.every((file) => file.startsWith(`${sessionDir}/`) && !file.endsWith('/999.jsonl')));
 });
 
 test('registered tool follows session branches and persists only mutations', async () => {
-  /** @type {any[]} */
+  /** @type {object[]} */
   let branch = [];
-  /** @type {Map<string, any>} */
+  /** @type {Map<string, Handler>} */
   const handlers = new Map();
-  /** @type {any[]} */
+  /** @type {object[]} */
   const appended = [];
-  /** @type {Map<string, any>} */
+  /** @type {Map<string, Tool>} */
   const tools = new Map();
   const pi = {
     registerCommand() {},
-    on(/** @type {string} */ name, /** @type {any} */ handler) {
+    on(/** @type {string} */ name, /** @type {Handler} */ handler) {
       handlers.set(name, chain(handlers.get(name), handler));
     },
-    registerTool(/** @type {any} */ value) {
+    registerTool(/** @type {Tool} */ value) {
       tools.set(value.name, value);
     },
     appendEntry(/** @type {string} */ customType, /** @type {unknown} */ data) {
@@ -203,23 +209,25 @@ test('registered tool follows session branches and persists only mutations', asy
     'turn_start',
   ]);
   assert.deepEqual([...tools.keys()], ['pstack_papercut', 'read', 'pstack_config', 'pstack_sessions', 'pstack_todo']);
-  assert.equal(Check(tools.get('pstack_config').parameters, { action: 'get' }), true);
-  assert.equal(Check(tools.get('pstack_config').parameters, { action: 'list-models' }), true);
-  assert.equal(Check(tools.get('pstack_config').parameters, { action: 'get', extra: true }), false);
-  assert.equal(Check(tools.get('pstack_sessions').parameters, { action: 'list' }), true);
-  assert.equal(Check(tools.get('pstack_sessions').parameters, { action: 'list', cwd: '/tmp' }), false);
-  const tool = tools.get('pstack_todo');
+  assert.equal(Check(registered(tools, 'pstack_config').parameters, { action: 'get' }), true);
+  assert.equal(Check(registered(tools, 'pstack_config').parameters, { action: 'list-models' }), true);
+  assert.equal(Check(registered(tools, 'pstack_config').parameters, { action: 'get', extra: true }), false);
+  assert.equal(Check(registered(tools, 'pstack_sessions').parameters, { action: 'list' }), true);
+  assert.equal(Check(registered(tools, 'pstack_sessions').parameters, { action: 'list', cwd: '/tmp' }), false);
+  const tool = registered(tools, 'pstack_todo');
   const ctx = { sessionManager: { getBranch: () => branch } };
-  /** @param {any} systemPromptOptions */
+  /** @param {object} systemPromptOptions */
   const startRun = (systemPromptOptions) =>
-    handlers.get('before_agent_start')({ systemPrompt: 'base', systemPromptOptions }, ctx);
-  await handlers.get('session_start')({}, ctx);
+    registered(handlers, 'before_agent_start')({ systemPrompt: 'base', systemPromptOptions }, ctx);
+  await registered(handlers, 'session_start')({}, ctx);
   /** @type {Record<string, string>} */
   let sections = {};
   assert.equal(await startRun({ sections, toolGuidelines: {} }), undefined);
   assert.deepEqual(sections, {});
-  assert.deepEqual(await handlers.get('input')({ text: '/skill:other' }, ctx), { action: 'continue' });
-  assert.deepEqual(await handlers.get('input')({ text: '/skill:poteto-mode task' }, ctx), { action: 'continue' });
+  assert.deepEqual(await registered(handlers, 'input')({ text: '/skill:other' }, ctx), { action: 'continue' });
+  assert.deepEqual(await registered(handlers, 'input')({ text: '/skill:poteto-mode task' }, ctx), {
+    action: 'continue',
+  });
   assert.equal(await startRun({ sections, toolGuidelines: {} }), undefined);
   assert.deepEqual(Object.keys(sections), ['pstack_poteto_mode']);
   assert.match(
@@ -237,11 +245,11 @@ test('registered tool follows session branches and persists only mutations', asy
   assert.equal((await tool.execute('get', { action: 'get' })).content[0].text, '1. root\n2. child');
 
   branch = rootBranch;
-  await handlers.get('session_tree')({}, ctx);
+  await registered(handlers, 'session_tree')({}, ctx);
   assert.equal((await tool.execute('get', { action: 'get' })).content[0].text, '1. root');
 
   branch = [];
-  await handlers.get('session_tree')({}, ctx);
+  await registered(handlers, 'session_tree')({}, ctx);
   sections = {};
   assert.equal(await startRun({ sections, toolGuidelines: {} }), undefined);
   assert.deepEqual(sections, {});
@@ -249,10 +257,10 @@ test('registered tool follows session branches and persists only mutations', asy
 });
 
 test('codemode rules tell the model to keep each result under the output cap', async () => {
-  /** @type {Map<string, any>} */
+  /** @type {Map<string, Handler>} */
   const handlers = new Map();
   const pi = {
-    on(/** @type {string} */ name, /** @type {any} */ handler) {
+    on(/** @type {string} */ name, /** @type {Handler} */ handler) {
       handlers.set(name, chain(handlers.get(name), handler));
     },
     registerTool() {},
@@ -265,8 +273,8 @@ test('codemode rules tell the model to keep each result under the output cap', a
     'Use codemode to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls.';
   /** @type {Record<string, string[]>} */
   const toolGuidelines = { codemode: [piRule], read: ['Use read to examine files instead of cat or sed.'] };
-  await handlers.get('session_start')({}, ctx);
-  await handlers.get('before_agent_start')(
+  await registered(handlers, 'session_start')({}, ctx);
+  await registered(handlers, 'before_agent_start')(
     { systemPrompt: 'base', systemPromptOptions: { sections: {}, toolGuidelines } },
     ctx,
   );

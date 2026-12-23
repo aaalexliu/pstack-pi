@@ -30,15 +30,15 @@ function registry({ stored, dead = {}, unresolved = [], slowMs = {} }) {
 }
 
 /** Starts a session with the pstack extension and sends `prompts` prompts; returns what the user saw and each prompt's sections. */
-async function startAndPrompt(/** @type {any} */ modelRegistry, hasUI = true, prompts = 1) {
-  /** @type {Record<string, ((event: any, ctx: any) => any)[]>} */
+async function startAndPrompt(/** @type {object} */ modelRegistry, hasUI = true, prompts = 1) {
+  /** @type {Record<string, ((event: object, ctx: object) => unknown)[]>} */
   const handlers = {};
   const pi = new Proxy(
     {},
     {
       get: (_target, name) =>
         name === 'on'
-          ? (/** @type {string} */ event, /** @type {any} */ fn) => {
+          ? (/** @type {string} */ event, /** @type {(event: object, ctx: object) => unknown} */ fn) => {
               (handlers[event] ??= []).push(fn);
             }
           : () => ({}),

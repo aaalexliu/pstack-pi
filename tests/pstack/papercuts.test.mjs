@@ -12,24 +12,33 @@ import {
   readPstackBuild,
   registerPapercuts,
 } from '../../extensions/pstack/papercuts.ts';
+import { parseJson } from '../../scripts/json.mjs';
+import { registered } from './registered.mjs';
+
+/** @typedef {import('../../extensions/pstack/papercut-model.ts').CurrentPapercutRecord} PapercutRecord */
+/** @typedef {{ type: string, text: string }[]} Content */
+/** @typedef {(event: object) => { content: Content }} Handler */
+/** @typedef {{ content: Content, details: { status: string, file: string, record: PapercutRecord }, isError?: boolean }} Reply */
+/** @typedef {{ name: string, parameters: import('typebox').TSchema, execute(id: string, input: object, signal: undefined, onUpdate: undefined, ctx: object): Promise<Reply> }} Tool */
+/** @typedef {{ handler(args: string, ctx: object): Promise<void> }} Command */
 
 function fakeExtension() {
-  /** @type {Map<string, any>} */
+  /** @type {Map<string, Handler>} */
   const handlers = new Map();
-  /** @type {Map<string, any>} */
+  /** @type {Map<string, Tool>} */
   const tools = new Map();
-  /** @type {Map<string, any>} */
+  /** @type {Map<string, Command>} */
   const commands = new Map();
   /** @type {Array<{message: string, level: string}>} */
   const notifications = [];
   const pi = {
-    on(/** @type {string} */ name, /** @type {any} */ handler) {
+    on(/** @type {string} */ name, /** @type {Handler} */ handler) {
       handlers.set(name, handler);
     },
-    registerTool(/** @type {any} */ value) {
+    registerTool(/** @type {Tool} */ value) {
       tools.set(value.name, value);
     },
-    registerCommand(/** @type {string} */ name, /** @type {any} */ value) {
+    registerCommand(/** @type {string} */ name, /** @type {Command} */ value) {
       commands.set(name, value);
     },
   };
@@ -55,7 +64,7 @@ test('registers scoped tool hooks, one strict tool, and one command', async () =
   assert.deepEqual([...f.handlers.keys()].sort(), ['tool_execution_start', 'tool_result', 'turn_start']);
   assert.deepEqual([...f.tools.keys()], [papercutToolName]);
   assert.deepEqual([...f.commands.keys()], ['papercuts']);
-  const tool = f.tools.get(papercutToolName);
+  const tool = registered(f.tools, papercutToolName);
   assert.equal(Check(tool.parameters, { note: 'x', ...read }), true);
   assert.equal(Check(tool.parameters, { note: 'x', kind: 'tool.slow', ...read }), false);
 });
@@ -65,8 +74,8 @@ test('trails only top-level calls of 10 seconds or more', (t) => {
   t.mock.method(performance, 'now', () => now);
   const f = fakeExtension();
   registerPapercuts(/** @type {any} */ (f.pi), '/unused');
-  const start = f.handlers.get('tool_execution_start');
-  const result = f.handlers.get('tool_result');
+  const start = registered(f.handlers, 'tool_execution_start');
+  const result = registered(f.handlers, 'tool_result');
   const content = [{ type: 'text', text: '{"ok":true}' }];
   for (const event of [
     { toolCallId: 'fast', toolName: 'bash' },
@@ -83,7 +92,9 @@ test('trails only top-level calls of 10 seconds or more', (t) => {
     result({ toolCallId: 'script/1', toolName: 'mcp', parentToolCallId: 'script', content, isError: false }),
     undefined,
   );
-  assert.equal(JSON.parse(content[0].text).ok, true, 'a nested result stays parseable');
+  /** @type {{ ok: boolean }} */
+  const nested = parseJson(content[0].text);
+  assert.equal(nested.ok, true, 'a nested result stays parseable');
   assert.deepEqual(result({ toolCallId: 'slow', toolName: 'bash', content, isError: true }).content, [
     ...content,
     { type: 'text', text: '[pstack: took 12s]' },
@@ -116,7 +127,7 @@ test('writes a version 3 record stamped with the call, the build and the repo', 
   const head = execFileSync('git', ['-C', repo, 'rev-parse', '--short=7', 'HEAD'], { encoding: 'utf8' }).trim();
   const f = fakeExtension();
   registerPapercuts(/** @type {any} */ (f.pi), root);
-  const tool = f.tools.get(papercutToolName);
+  const tool = registered(f.tools, papercutToolName);
   const result = await tool.execute(
     'toolu_01',
     {
@@ -132,7 +143,9 @@ test('writes a version 3 record stamped with the call, the build and the repo', 
   assert.deepEqual(result.content, [{ type: 'text', text: 'Recorded papercut [pi-tool:read]' }]);
   const [line, ...rest] = (await readFile(result.details.file, 'utf8')).trim().split('\n');
   assert.deepEqual(rest, []);
-  const { at, build, ...record } = JSON.parse(line);
+  /** @type {PapercutRecord} */
+  const written = parseJson(line);
+  const { at, build, ...record } = written;
   assert.ok(!Number.isNaN(Date.parse(at)));
   assert.equal(build, await readPstackBuild());
   assert.match(build, /^pstack-pi@([0-9a-f]{7}|\d+\.\d+\.\d+)$/u);
@@ -166,7 +179,7 @@ test('lists the journal for this project or all projects', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pstack-papercuts-'));
   const f = fakeExtension();
   registerPapercuts(/** @type {any} */ (f.pi), root);
-  const tool = f.tools.get(papercutToolName);
+  const tool = registered(f.tools, papercutToolName);
   await tool.execute(
     'call-1',
     { note: 'cat dumped a lockfile', culprit: { type: 'command', name: 'cat' }, impact: 'extra-steps' },
@@ -181,7 +194,7 @@ test('lists the journal for this project or all projects', async () => {
     undefined,
     f.ctx,
   );
-  const command = f.commands.get('papercuts');
+  const command = registered(f.commands, 'papercuts');
   await command.handler('', f.ctx);
   await command.handler('all', { ...f.ctx, cwd: '/elsewhere' });
   await command.handler('', { ...f.ctx, cwd: '/elsewhere' });
@@ -200,8 +213,8 @@ test('thousands of concurrent calls with one note write one record', async () =>
   const root = await mkdtemp(join(tmpdir(), 'pstack-papercuts-'));
   const f = fakeExtension();
   registerPapercuts(/** @type {any} */ (f.pi), root);
-  const tool = f.tools.get(papercutToolName);
-  f.handlers.get('turn_start')({ type: 'turn_start', turnIndex: 0, timestamp: 0 });
+  const tool = registered(f.tools, papercutToolName);
+  registered(f.handlers, 'turn_start')({ type: 'turn_start', turnIndex: 0, timestamp: 0 });
   const results = await Promise.all(
     Array.from({ length: 3000 }, (_, index) =>
       tool.execute(`call-${index}`, { note: 'Same  note ', ...read }, undefined, undefined, f.ctx),
@@ -216,7 +229,7 @@ test('thousands of concurrent calls with one note write one record', async () =>
     assert.equal(result.isError, undefined);
     assert.match(result.content[0].text, /^Not recorded: this session already recorded the same papercut/u);
   }
-  f.handlers.get('turn_start')({ type: 'turn_start', turnIndex: 1, timestamp: 1 });
+  registered(f.handlers, 'turn_start')({ type: 'turn_start', turnIndex: 1, timestamp: 1 });
   const later = await tool.execute(
     'call-later',
     { note: 'Same note', ...read, impact: 'blocked' },
@@ -236,8 +249,8 @@ test('caps distinct papercuts per turn and resets the cap on the next turn', asy
   const root = await mkdtemp(join(tmpdir(), 'pstack-papercuts-'));
   const f = fakeExtension();
   registerPapercuts(/** @type {any} */ (f.pi), root);
-  const tool = f.tools.get(papercutToolName);
-  const turnStart = f.handlers.get('turn_start');
+  const tool = registered(f.tools, papercutToolName);
+  const turnStart = registered(f.handlers, 'turn_start');
   turnStart({ type: 'turn_start', turnIndex: 0, timestamp: 0 });
   const first = await Promise.all(
     Array.from({ length: 8 }, (_, index) =>
@@ -267,7 +280,12 @@ test('caps distinct papercuts per turn and resets the cap on the next turn', asy
     ['recorded', 'recorded'],
   );
   const lines = (await readFile(second[0].details.file, 'utf8')).trim().split('\n');
-  assert.deepEqual(lines.map((line) => JSON.parse(line).note).sort(), [
+  const notes = lines.map((line) => {
+    /** @type {PapercutRecord} */
+    const record = parseJson(line);
+    return record.note;
+  });
+  assert.deepEqual(notes.sort(), [
     'distinct 0',
     'distinct 1',
     'distinct 2',
@@ -283,14 +301,16 @@ test('a result nested in another tool, such as an MCP result in a codemode scrip
   const f = fakeExtension();
   registerPapercuts(/** @type {any} */ (f.pi), root);
   const content = [{ type: 'text', text: '{"ok":true}' }];
-  f.handlers.get('tool_execution_start')({ toolCallId: 'script/1', toolName: 'mcp', parentToolCallId: 'script' });
-  const replaced = f.handlers.get('tool_result')({
+  const start = registered(f.handlers, 'tool_execution_start');
+  const result = registered(f.handlers, 'tool_result');
+  start({ toolCallId: 'script/1', toolName: 'mcp', parentToolCallId: 'script' });
+  const replaced = result({
     toolCallId: 'script/1',
     toolName: 'mcp',
     parentToolCallId: 'script',
     content,
     isError: false,
   });
-  const seen = (replaced?.content ?? content).map((/** @type {{ text: string }} */ part) => part.text).join('');
+  const seen = (replaced?.content ?? content).map((part) => part.text).join('');
   assert.deepEqual(JSON.parse(seen), { ok: true });
 });

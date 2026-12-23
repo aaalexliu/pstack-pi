@@ -2,12 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { registerMaskCredentials } from '../../extensions/pstack/mask-credentials.ts';
 
+/** @typedef {{ content: { text: string }[] }} Result */
+/** @typedef {(event: object) => Promise<Result>} Handler */
+
 function extension() {
-  /** @type {Map<string, (event: any) => any>} */
+  /** @type {Map<string, Handler>} */
   const handlers = new Map();
   registerMaskCredentials(
     /** @type {any} */ ({
-      on(/** @type {string} */ name, /** @type {any} */ fn) {
+      on(/** @type {string} */ name, /** @type {Handler} */ fn) {
         handlers.set(name, fn);
       },
     }),
@@ -26,8 +29,8 @@ function extension() {
     });
 }
 
-/** @param {any} result */
-const textOf = (result) => result.content.map((/** @type {any} */ item) => item.text).join('');
+/** @param {Result} result */
+const textOf = (result) => result.content.map((item) => item.text).join('');
 
 // Fake values, built in pieces so secret scanners do not flag this file.
 const fake = {
