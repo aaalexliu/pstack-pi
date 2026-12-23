@@ -247,9 +247,6 @@
         "nextMove": {
           "why": "runner/runner.test.ts imports it; the code uses it only in this file"
         },
-        "put": {
-          "why": "runner/runner.test.ts imports it; the code uses it only in this file"
-        },
         "readState": {
           "why": "runner/runner.test.ts imports it; the code uses it only in this file"
         },

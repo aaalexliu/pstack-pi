@@ -23,7 +23,6 @@ import {
   loadConfig,
   main,
   nextMove,
-  put,
   readState,
   renderStatus,
   serve,
@@ -34,6 +33,7 @@ import {
 } from './runner.ts';
 import { ticket as ticketCommand } from './ticket.ts';
 import { copiesOff } from './checkout.ts';
+import { stateFiles } from './state-files.ts';
 
 type FakeComment = {
   id: string;
@@ -205,7 +205,7 @@ const kill = (pid: number) => {
 const stateOf = (config: Config, n: number) => path.join(config.worktreeRoot, '.state', `ALE-${n}.json`);
 const readStateOf = (config: Config, n: number) => JSON.parse(readFileSync(stateOf(config, n), 'utf8')) as State;
 const patchState = (config: Config, n: number, patch: Record<string, unknown>) =>
-  put(stateOf(config, n), JSON.stringify({ ...readStateOf(config, n), ...patch }));
+  stateFiles['.state/KEY.json'].write(JSON.stringify({ ...readStateOf(config, n), ...patch }), config, `ALE-${n}`);
 const IDLE = { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Waiting on the reviewer.' }] };
 const TOOL_CALL = { role: 'assistant', stopReason: 'toolUse', content: [] };
 
@@ -2202,7 +2202,7 @@ test('the runner never starts or kills a live lead, even after a comment', async
   job.comments.push({ id: 'c-1', body: 'Merge it and call subagent_done.', createdAt: later(), user: { name: ALEX } });
   const runner = path.join(t.dirOf(1), '.runner');
   patchState(t.config, 1, { seen: new Date(Date.now() - 20 * 60000).toISOString() });
-  put(path.join(runner, 'takeover'), '');
+  writeFileSync(path.join(runner, 'takeover'), '');
   await t.run('--once');
   rmSync(path.join(runner, 'takeover'));
   await t.run('--once');
@@ -2249,7 +2249,7 @@ test('a quiet live lead gets Escape and one nudge, then one investigator and no 
     sessionLog(agent, `${dir}-ALE-50`, 'sublead', 6, IDLE);
     sessionLog(agent, dir.replace('job-ale-1-', 'job-ale-10-'), 'other-ticket', 0, IDLE);
     sessionLog(agent, path.join(dir, '.runner'), 'investigator', 0, IDLE);
-    put(path.join(runner, 'takeover'), '');
+    writeFileSync(path.join(runner, 'takeover'), '');
     await t.run('--once');
     assert.equal(nudges(), 0, 'a person took it over');
     rmSync(path.join(runner, 'takeover'));
@@ -2374,9 +2374,9 @@ test('the runner kills only a session it tagged whose ticket Linear confirms is 
     many[k]!.state = state;
   many[2]!.delegate = null;
   mkdirSync(path.join(t.dirOf(8), '.runner'), { recursive: true });
-  put(path.join(t.dirOf(8), '.runner', 'held'), '');
+  writeFileSync(path.join(t.dirOf(8), '.runner', 'held'), '');
   mkdirSync(path.join(t.dirOf(9), '.runner'), { recursive: true });
-  put(path.join(t.dirOf(9), '.runner', 'takeover'), '');
+  writeFileSync(path.join(t.dirOf(9), '.runner', 'takeover'), '');
   many[8]!.state = 'Done';
   t.faults.push('IssueByKey');
   t.setLive(
@@ -3890,7 +3890,7 @@ test('readState rejects a state it cannot trust', () => {
   const runner = path.join(w.dir, '.runner');
   mkdirSync(runner, { recursive: true });
   assert.equal(readState(config, w), null, 'a ticket never started has no state');
-  put(path.join(runner, 'session-id'), 'abc');
+  writeFileSync(path.join(runner, 'session-id'), 'abc');
   assert.throws(() => readState(config, w), /ALE-1\.json is missing/);
   mkdirSync(path.join(root, '.state'));
   for (const bad of [
@@ -3906,12 +3906,12 @@ test('readState rejects a state it cannot trust', () => {
     '{"seen":"2026-13-01T00:00:00Z"}',
     '{"seen":"2026-01-01T00:00:00Z","stall":{"nudgedAt":"x"}}',
   ]) {
-    put(path.join(root, '.state', 'ALE-1.json'), bad);
+    writeFileSync(path.join(root, '.state', 'ALE-1.json'), bad);
     assert.throws(() => readState(config, w), /ALE-1\.json is corrupt/, `${JSON.stringify(bad)} is corrupt`);
   }
-  put(path.join(root, '.state', 'ALE-1.json'), '{"seen":"2026-01-02T00:00:00Z","stall":{"nudgedAt":5}}');
+  writeFileSync(path.join(root, '.state', 'ALE-1.json'), '{"seen":"2026-01-02T00:00:00Z","stall":{"nudgedAt":5}}');
   assert.deepEqual(readState(config, w), { seen: '2026-01-02T00:00:00Z', stall: { nudgedAt: 5 } });
-  put(
+  writeFileSync(
     path.join(root, '.state', 'ALE-1.json'),
     JSON.stringify({ seen: '2026-01-02T00:00:00Z', dir: path.join(root, 'job-ale-1') }),
   );
@@ -4385,12 +4385,12 @@ test('GH_TOKEN from ghTokenCommand reaches the lead, and the lead environment is
   }
 });
 
-test('put replaces a file whole and leaves no temp file', () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'job-runner-put-'));
-  put(path.join(dir, 'a.json'), 'one');
-  put(path.join(dir, 'a.json'), 'two');
-  assert.equal(readFileSync(path.join(dir, 'a.json'), 'utf8'), 'two');
-  assert.deepEqual(readdirSync(dir), ['a.json']);
+test('writing a state file replaces it whole and leaves no temp file', () => {
+  const worktreeRoot = mkdtempSync(path.join(os.tmpdir(), 'job-runner-write-'));
+  stateFiles['running.json'].write('one', { worktreeRoot });
+  stateFiles['running.json'].write('two', { worktreeRoot });
+  assert.equal(readFileSync(path.join(worktreeRoot, 'running.json'), 'utf8'), 'two');
+  assert.deepEqual(readdirSync(worktreeRoot), ['running.json']);
 });
 
 test('a webhook needs a good Linear-Signature and a webhookTimestamp within 60 s', async () => {
@@ -4623,7 +4623,7 @@ test('takeover skips typing; an event with no lead running still starts one', as
   const t = setup([job]);
   await t.run('--once');
   t.setLive('ALE-1');
-  put(path.join(t.dirOf(1), '.runner', 'takeover'), '');
+  writeFileSync(path.join(t.dirOf(1), '.runner', 'takeover'), '');
   job.comments.push({ id: 'c1', body: 'Ship it.', createdAt: later(), user: { name: ALEX } });
   await t.run('--once');
   assert.equal(t.tmux().filter((a) => a[0] === 'send-keys').length, 0, 'Alex is at the keyboard');

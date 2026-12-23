@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { code, configFields, ledger, readme, runner, tables } from './ledger.ts';
+import { code, configFields, ledger, readme, tables } from './ledger.ts';
+import { stateFiles } from './state-files.ts';
 
 const ticks = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
 const all = (pattern: RegExp, text: string) => [...new Set([...text.matchAll(pattern)].map((m) => m[1]!))];
@@ -13,15 +14,7 @@ test('the ledger lists every Config field, and no field that is gone', () => {
 });
 
 test('the ledger lists every state file the runner names', () => {
-  const names = [
-    ...all(/\brf\(\s*w,\s*'([^']+)',?\s*\)/g, runner),
-    ...all(/'\.runner',\s*'([^']+)'/g, runner),
-    ...all(/path\.join\(\s*config\.worktreeRoot,\s*'([^']+)'/g, runner),
-  ];
-  assert.ok(
-    names.includes('session-id') && names.includes('running.json') && names.includes('.state'),
-    'the state file names did not parse',
-  );
+  const names = Object.keys(stateFiles).map((name) => name.replace('.state/', ''));
   const listed = tables.facts.map((row) => row[0]).join('\n');
   for (const name of new Set(names))
     assert.ok(listed.includes(name), `the ledger has no row for the state file "${name}"`);

@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { Config, Repo } from './runner.ts';
+import { stateFiles } from './state-files.ts';
 import {
   copyFolder,
   gitCheckout,
@@ -34,15 +35,16 @@ const succeeds = (step: Promise<unknown>) =>
     () => false,
   );
 
-export const copyOff = (config: Pick<Config, 'worktreeRoot'>) => path.join(config.worktreeRoot, 'copy-on-write-off');
+const off = stateFiles['copy-on-write-off'];
+export const copyOff = (config: Pick<Config, 'worktreeRoot'>) => off.path(config);
 
 export async function copiesOff(
   config: Pick<Config, 'worktreeRoot'>,
   closed: (key: string) => Promise<boolean>,
 ): Promise<boolean> {
-  const file = copyOff(config);
-  if (!existsSync(file)) return false;
-  const text = readFileSync(file, 'utf8');
+  const file = off.path(config);
+  const text = off.read(config);
+  if (text === null) return false;
   const keys = [...new Set(text.match(/\b[A-Z][A-Z0-9]*-[1-9]\d*\b/g))];
   if (!keys.length) return true;
   for (const key of keys) {
@@ -52,8 +54,8 @@ export async function copiesOff(
     });
     if (!done) return true;
   }
-  if (existsSync(file) && readFileSync(file, 'utf8') !== text) return copiesOff(config, closed);
-  rmSync(file, { force: true });
+  if (off.exists(config) && off.read(config) !== text) return copiesOff(config, closed);
+  off.remove(config);
   console.log(`Deleted ${file}: ${keys.join(', ')} closed, so copies are on again`);
   return false;
 }
