@@ -274,7 +274,8 @@
     "skills/why/SKILL.md"
   ],
   "scripts": {
-    "check": "npm run typecheck && npm run sync:check && npm run check:content && npm test",
+    "check": "npm run static && npm test",
+    "static": "npm run typecheck && npm run sync:check && npm run check:content",
     "check:content": "node scripts/check-content.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/run-tests.mjs full",

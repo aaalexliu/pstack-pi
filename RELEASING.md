@@ -6,18 +6,9 @@ This package ships through Git only. Do not publish it to npm.
 
 1. Start from a clean `main` that matches `origin/main`.
 2. Install the locked development dependencies with `npm ci`.
-3. Select the local gate from [`TESTING.md`](./TESTING.md). Docs-only prose needs `sync:check`, `check:content`, and `git diff --check`; it does not need `npm test`. For skill text, sync, and non-runtime changes, run:
-
-   ```sh
-   npm run typecheck
-   npm run sync:check
-   npm run check:content
-   npm run test:fast
-   ```
-
-4. Runtime, packaging, packed-Pi harness, and test-runner changes need `npm run check`. Use `npm run test:pi` for focused iteration. Mixed changes use the strongest gate.
-5. Verify that the selected gate covers the final change set. A prose-only follow-up after a passing full check needs only the docs gate. There is no blanket local full-suite requirement for a docs-only release. CI still runs `npm run check` in the checkout and a clean archive.
-6. Check the exact package contents:
+3. Run `.agents/verify`. It runs the fast static checks and no test suite.
+4. Verify that CI passed on the pull request that carries the change. CI runs every suite, and [`TESTING.md`](./TESTING.md) says what each proves.
+5. Check the exact package contents:
 
    ```sh
    npm pack --dry-run --json --ignore-scripts
@@ -25,7 +16,7 @@ This package ships through Git only. Do not publish it to npm.
    git status --short
    ```
 
-7. Push `main`, then record its full commit:
+6. Push `main`, wait for CI to pass on it, then record its full commit:
 
    ```sh
    git push origin main

@@ -1,12 +1,12 @@
 #!/bin/sh
-# The TESTING.md gate for skill text, sync, and non-packed test changes. CI runs the packed real-Pi suite.
+# The local gate in TESTING.md: fast static checks only. CI runs every test suite.
 cd "$(dirname "$0")/.." || exit 1
 start=$(date +%s)
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 base=$(git merge-base HEAD origin/main 2>/dev/null) || base=HEAD
-# The budget test needs no node_modules and takes a second, so it runs before npm ci and the slow steps.
-for step in "node --test runner/budget.test.ts" "[ -d node_modules ] || npm ci --no-audit --no-fund" "npm run -s typecheck" "npm run -s sync:check" "npm run -s check:content" "npm run -s test:fast" "node --test runner/*.test.ts" "git diff --check $base"; do
+# The budget test needs no node_modules and takes a second, so it runs before npm ci and the static checks.
+for step in "node --test runner/budget.test.ts" "[ -d node_modules ] || npm ci --no-audit --no-fund" "npm run static" "git diff --check $base"; do
   sh -c "$step" >"$log" 2>&1 || { tail -40 "$log"; echo "verify: FAIL at $step ($(( $(date +%s) - start ))s)"; exit 1; }
 done
 echo "verify: PASS ($(( $(date +%s) - start ))s)"

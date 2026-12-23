@@ -546,8 +546,10 @@ The daemon updates the checkout it runs from, which is `~/dev/pstack-pi-runner` 
 
 ## Test it
 
+CI runs `node --test runner/*.test.ts` on Ubuntu and macOS for every pull request. On alex-m1, run only the files that cover your change:
+
 ```sh
-node --test runner/*.test.ts
+node --test runner/review.test.ts
 ```
 
 The tests use a fake Linear behind an injected `fetch`, stub `pi`, `tmux` and `sysctl` scripts, and real git repos in a temp directory. They make no network calls.

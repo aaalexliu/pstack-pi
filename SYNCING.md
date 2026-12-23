@@ -106,7 +106,7 @@ node --test tests/content/fidelity.test.mjs
    npm run typecheck
    ```
 
-8. Run focused workflow tests, then follow `RELEASING.md`. Run the full suite once on the final tree.
+8. Run focused workflow tests, then follow `RELEASING.md`. CI runs the full suite on the pull request.
 
 ## Update interactive subagents
 
@@ -121,7 +121,7 @@ git subtree pull --prefix=extensions/interactive-subagents \
 2. Update the pin in `ADAPTATIONS.md`.
 3. If upstream added or removed runtime files, update `files` in `package.json`, `extensionFiles` in `scripts/check-content.mjs`, and the pack count in `tests/pi/smoke.test.mjs`.
 4. If upstream's unit tests moved, update `SUBTREE_TESTS` in `scripts/run-tests.mjs`.
-5. Run `npm run check`.
+5. Run `.agents/verify` and `node --test extensions/interactive-subagents/test/test.ts extensions/interactive-subagents/test/pstack.test.ts`. CI runs the rest on the pull request.
 6. Merge the PR with a merge commit, never a squash. A squash puts the subtree trailers on a commit that also holds pstack-pi's changes, and the next `git subtree pull` then drops those changes.
 
 ## Failure and recovery
