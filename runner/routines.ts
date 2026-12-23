@@ -4,7 +4,6 @@ export type Routine = { name: string; schedule: string; repo: string; title: str
 type Setup = { linearTokenCommand: string; team: string; runnerUser: string; routines?: Routine[] };
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-/** Parses `daily HH:MM` or `weekly <Day> HH:MM`; throws on anything else. */
 export function parseSchedule(schedule: string) {
   const m = /^(?:daily|weekly (Sun|Mon|Tue|Wed|Thu|Fri|Sat)) ([01]\d|2[0-3]):([0-5]\d)$/.exec(schedule);
   if (!m)
@@ -14,7 +13,6 @@ export function parseSchedule(schedule: string) {
   return { day: m[1], hour: Number(m[2]), minute: Number(m[3]) };
 }
 
-/** The latest time at or before `now` that the schedule was due, in the host's local time. */
 export function lastDue(schedule: string, now: Date): Date {
   const { day, hour, minute } = parseSchedule(schedule);
   for (let back = 0; ; back++) {
@@ -23,12 +21,6 @@ export function lastDue(schedule: string, now: Date): Date {
   }
 }
 
-/**
- * Why a ticket's `Start at:` line holds it now, or null with no such line or once its time has come. The time is
- * `YYYY-MM-DD HH:MM`, or `YYYY-MM-DD` for the start of that day, in the host's local time; a `T` may join the two.
- * The line is one that begins with `Start at` and then a colon, with only punctuation before and between them, so
- * markdown around the label cannot hide it. A line that gives anything but such a time holds the ticket too: a typo never starts it early.
- */
 export function startHold(description: string, now: Date): string | null {
   const line = /^[^a-z\d\n]*Start at[^a-z\d\n]*:(.*)$/im.exec(description);
   if (!line) return null;
@@ -42,15 +34,9 @@ export function startHold(description: string, now: Date): string | null {
     : null;
 }
 
-/** Starts the line that ends each routine ticket's description. */
 export const ROUTINE_MARK = 'runner-routine ';
 const pad = (n: number) => String(n).padStart(2, '0');
 
-/**
- * Creates one Todo issue, delegated to the runner, for each routine's latest due run that has no issue yet.
- * `loadConfig` has already checked every schedule. It never throws, and each Linear call times out,
- * so a failing or hanging routine is logged and the poll goes on.
- */
 export async function createDueRoutines(config: Setup, fetchFn: typeof fetch, now = new Date(), timeoutMs = 30_000) {
   const routines = config.routines ?? [];
   const gql = async <T>(query: string, variables: Record<string, unknown>): Promise<T> => {
