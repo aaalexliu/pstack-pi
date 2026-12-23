@@ -13,11 +13,11 @@ import { parseLock, parseManifest, sha256, transformDigest } from './sync-upstre
 /** @typedef {{name: string, description: string, disabled: boolean, body: string, text: string, destination: string}} Skill */
 /** @typedef {{bySource: Map<string, ContentRecord>, byDestination: Map<string, ContentRecord | AdditionRecord>, bySkillName: Map<string, Skill>, byAgentName: Map<string, import('../extensions/subagent/agents.ts').AgentDefinition>}} ContentInventory */
 
-/** Skill scripts are code: they may be executable, and the instruction-prose checks do not read them. @param {string} destination */
-const isScript = (destination) => /^(?:additions\/)?skills\/[^/]+\/scripts\//u.test(destination);
+/** @param {string} destination */
+const isSkillScript = (destination) => /^(?:additions\/)?skills\/[^/]+\/scripts\//u.test(destination);
 
-/** Pi-owned files ship from `additions/` as written, and sync never touches them. Strip that prefix so they follow the same rules as generated files. @param {string} destination */
-const withinRoot = (destination) => destination.replace(/^additions\//u, '');
+/** @param {string} destination */
+const withoutAdditionsPrefix = (destination) => destination.replace(/^additions\//u, '');
 
 /** @param {ContentRecord | AdditionRecord} record */
 export const recordOutput = (record) => ('output' in record ? record.output : record.locked.output);
@@ -115,7 +115,10 @@ export function contentInventory(rawManifest, rawLock) {
     );
     assert.ok(entry.output, `Missing locked output: ${disposition.source}`);
     assert.equal(entry.output.destination, disposition.destination, 'Locked destination differs');
-    assert.ok(entry.output.mode === '100644' || isScript(disposition.destination), 'Content must not be executable');
+    assert.ok(
+      entry.output.mode === '100644' || isSkillScript(disposition.destination),
+      'Content must not be executable',
+    );
     assert.equal(entry.mode, entry.output.mode, 'Source and output modes differ');
     if (disposition.kind === 'transform') {
       assert.equal(disposition.expectedBlob, entry.blob, 'Transform preimage differs');
@@ -147,15 +150,14 @@ async function addAdditions(root, inventory) {
   return files;
 }
 
-// The Claude Code plugin in the interactive-subagents subtree runs this hook directly.
-const executableExtensionFiles = new Set([
+const hooksClaudeCodeRunsDirectly = new Set([
   'extensions/interactive-subagents/pi-extension/subagents/plugin/hooks/on-stop.sh',
 ]);
 
 /** @param {ContentInventory | undefined} inventory @param {string} relative */
 export function isExecutable(inventory, relative) {
   const record = inventory?.byDestination.get(relative);
-  return (record !== undefined && recordOutput(record)?.mode === '100755') || executableExtensionFiles.has(relative);
+  return (record !== undefined && recordOutput(record)?.mode === '100755') || hooksClaudeCodeRunsDirectly.has(relative);
 }
 
 /** @param {string} root @param {string[]} roots @param {ContentInventory} inventory */
@@ -375,7 +377,7 @@ function dependencies(text, filename, inventory) {
     const shipped = [...inventory.byDestination.keys(), 'LICENSE', 'README.md'].some((name) => template.test(name));
     assert.ok(shipped, `Missing local dependency: ${filename} -> ${target}`);
   }
-  const agentPrompt = /^agents\/[^/]+\.md$/u.test(withinRoot(filename));
+  const agentPrompt = /^agents\/[^/]+\.md$/u.test(withoutAdditionsPrefix(filename));
   assert.ok(
     agentPrompt || !text.includes('{{PSTACK_ROOT}}'),
     `Package root token outside an agent prompt: ${filename}`,
@@ -405,9 +407,13 @@ export async function checkContent({ root, manifest, lock }) {
     assert.ok(bytes);
     if ('locked' in record)
       assert.equal(sha256(bytes), record.locked.output?.sha256, `Generated hash differs: ${destination}`);
-    if (withinRoot(destination).startsWith('agents/')) {
+    if (withoutAdditionsPrefix(destination).startsWith('agents/')) {
       const agent = parseAgent(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-      assert.equal(withinRoot(destination), `agents/${agent.name}.md`, 'Agent name differs from destination');
+      assert.equal(
+        withoutAdditionsPrefix(destination),
+        `agents/${agent.name}.md`,
+        'Agent name differs from destination',
+      );
       assert.ok(!inventory.byAgentName.has(agent.name), `Duplicate agent name: ${agent.name}`);
       inventory.byAgentName.set(agent.name, agent);
     }
@@ -428,7 +434,8 @@ export async function checkContent({ root, manifest, lock }) {
         `Support file has no skill: ${filename}`,
       );
     }
-    if (!isScript(filename)) dependencies(new TextDecoder('utf-8', { fatal: true }).decode(bytes), filename, inventory);
+    if (!isSkillScript(filename))
+      dependencies(new TextDecoder('utf-8', { fatal: true }).decode(bytes), filename, inventory);
   }
   assertPackageExposure(JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')), inventory);
   return inventory;

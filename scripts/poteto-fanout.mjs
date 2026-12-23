@@ -1,15 +1,4 @@
 #!/usr/bin/env node
-// Prints, for each Pi session that ran /skill:poteto-mode, the subagents it
-// started (by agent and role), the most children running at once, and whether
-// any child tried to start a subagent of its own.
-//
-// Times come from what the subagent extension records in the parent session:
-// a background child runs from its launch tool result to the subagent_result or
-// subagent_ping message that names its session file; a `wait: true` child runs
-// for the `elapsed` seconds its tool result reports, ending at that result;
-// subagent_resume starts another run of the same child. A run with no recorded
-// end counts until the parent's last entry. All entries count in file order,
-// across branches.
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -23,7 +12,7 @@ searched for poteto-mode sessions. The default is ~/.pi/agent/sessions.
 --since skips session files last written before that date.`;
 
 const potetoEntryType = 'pstack-poteto-mode';
-const markers = [`"customType":"${potetoEntryType}"`, '"text":"<skill name=\\"poteto-mode\\"'];
+const potetoStartMarkers = [`"customType":"${potetoEntryType}"`, '"text":"<skill name=\\"poteto-mode\\"'];
 const piPrint = /(?:^|[\s;&|(`$])pi\s(?:[^\n;&|]*\s)?(?:-p|--print)(?:\s|$)/u;
 
 /** @typedef {{ agent?: string, role?: string }} Task */
@@ -43,7 +32,7 @@ function readEntries(file) {
     try {
       entries.push(parseJson(line));
     } catch {
-      /* a torn last line */
+      continue;
     }
   }
   return entries;
@@ -52,8 +41,6 @@ function readEntries(file) {
 /** @param {Entry} entry */
 const time = (entry) => Date.parse(entry.timestamp ?? '');
 
-// The pstack extension appends the custom entry when the user sends
-// /skill:poteto-mode; Pi then records the expanded skill as the user message.
 /** @param {Entry} entry */
 function startsPoteto(entry) {
   if (entry.type === 'custom') return entry.customType === potetoEntryType && entry.data?.enabled === true;
@@ -122,19 +109,16 @@ function analyze(file, entries) {
       const details = entry.message.details ?? {};
       const session = call.kind === 'resume' ? details.sessionPath : details.sessionFile;
       if (call.kind === 'subagent') {
-        // The in-process subagent tool that interactive-subagents replaced took
-        // `tasks` or `chain` lists and kept each child's messages inline.
-        const legacy = Array.isArray(details.results);
-        const tasks = legacy ? (call.args.tasks ?? call.args.chain ?? [call.args]) : [call.args];
+        const ranInOldInProcessTool = Array.isArray(details.results);
+        const tasks = ranInOldInProcessTool ? (call.args.tasks ?? call.args.chain ?? [call.args]) : [call.args];
         for (const task of tasks) {
           const key = `${task.agent ?? '-'}\t${task.role ?? '-'}`;
           byKind.set(key, (byKind.get(key) ?? 0) + 1);
         }
-        if (legacy) {
+        if (ranInOldInProcessTool) {
           inProcess += tasks.length;
           continue;
         }
-        // A child that ran and failed still names its session file.
         if (typeof session !== 'string') {
           refused += 1;
           continue;
@@ -175,15 +159,12 @@ function analyze(file, entries) {
 
 /** @param {Run[]} runs */
 function peak(runs) {
-  // At one instant, ends of runs that began earlier come before starts, so
-  // back-to-back runs do not overlap. A run that starts and ends at that
-  // instant, or has no recorded end, ends after the starts, so it still counts.
   const events = runs
     .flatMap((run) => [
-      { at: run.start, step: 1, turn: 1 },
-      { at: run.end, step: -1, turn: run.open || run.end === run.start ? 2 : 0 },
+      { at: run.start, step: 1, orderAtSameInstant: 1 },
+      { at: run.end, step: -1, orderAtSameInstant: run.open || run.end === run.start ? 2 : 0 },
     ])
-    .sort((a, b) => a.at - b.at || a.turn - b.turn);
+    .sort((a, b) => a.at - b.at || a.orderAtSameInstant - b.orderAtSameInstant);
   let running = 0;
   let most = 0;
   let at = NaN;
@@ -298,10 +279,8 @@ function main() {
       continue;
     }
     for (const file of sessionFiles(path, since)) {
-      // Most sessions name poteto-mode in their skill list, so look for the
-      // exact JSON of a marker before parsing a file.
       const bytes = readFileSync(file);
-      if (!markers.some((marker) => bytes.includes(marker))) continue;
+      if (!potetoStartMarkers.some((marker) => bytes.includes(marker))) continue;
       const entries = readEntries(file);
       if (entries.some(startsPoteto)) reports.push(analyze(file, entries));
     }

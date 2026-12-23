@@ -19,7 +19,6 @@ const earlierTransforms = [
 /** @param {{find: string, replace: string}} step */
 const dropsInvocationFlag = (step) => step.find === 'disable-model-invocation: true\n' && step.replace === '';
 
-// These checks protect reviewed instructions, not model compliance.
 test('production uses no full-file replacements and covers every converted workflow', () => {
   assert.ok(
     manifest.files.every(({ kind }) => kind !== 'replace'),
@@ -134,8 +133,7 @@ test('small reference repairs leave every other upstream byte intact', async () 
   }
 });
 
-// Alex cut these from poteto-mode on 2026-11-28 (ALE-385) and the unbundled playbook names on 2026-12-13 (ALE-1044).
-test('poteto-mode routes to no merge gate, prose skill, or ../ path, and lists no unbundled playbook', async () => {
+test('poteto-mode routes to no merge gate, prose skill, or ../ path, and lists no unbundled playbook (ALE-385, ALE-1044)', async () => {
   const files = [
     'SKILL.md',
     'worker.md',

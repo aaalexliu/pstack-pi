@@ -8,8 +8,7 @@ import { parseJson } from '../../scripts/json.mjs';
 import { runPiSmoke } from './runner.mjs';
 import { FIXTURE_KEY, FIXTURE_MODEL } from './provider.mjs';
 
-/** A 16 by 16 PNG of random pixels, so its base64 does not compress. */
-function noisePng() {
+function incompressiblePng() {
   const side = 16;
   /** @param {string} type @param {Buffer} data */
   const chunk = (type, data) => {
@@ -36,17 +35,15 @@ function noisePng() {
 }
 
 const names = ['a.png', 'b.png', 'c.png'];
-// Prints each image block with text(), as agents do, with a line of text after each. The three
-// blocks pass the 500-token cap, so Pi cuts the middle of the output, "after b.png" with it.
-const code = `// @options: {"max_output_tokens": 500}
+const printImagesPastTokenCap = `// @options: {"max_output_tokens": 500}
 for (const name of ${JSON.stringify(names)}) {
   text(await tools.read({ path: name }));
   text("after " + name);
 }`;
 
-test('packed real Pi shows the read images a codemode script prints as text, with no base64 and no cut output', async () => {
+test('packed real Pi shows the read images a codemode script prints as text, with no base64 and no cut output, though the blocks pass the token cap past which Pi cuts the middle', async () => {
   const expected = 'Codemode images finished.';
-  const pngs = names.map(() => noisePng());
+  const pngs = names.map(() => incompressiblePng());
   await runPiSmoke({
     expectedText: expected,
     expectedRequests: 2,
@@ -84,7 +81,7 @@ test('packed real Pi shows the read images a codemode script prints as text, wit
     },
     fixture: {
       script: [
-        { reply: { kind: 'tool', id: 'script', name: 'codemode', arguments: { code } } },
+        { reply: { kind: 'tool', id: 'script', name: 'codemode', arguments: { code: printImagesPastTokenCap } } },
         {
           reply: { kind: 'text', text: expected },
           check: (request) => {

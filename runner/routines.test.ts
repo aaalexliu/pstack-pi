@@ -10,13 +10,13 @@ import { loadConfig } from './runner.ts';
 process.env.TZ = 'America/New_York';
 const due = (schedule: string, now: string) => lastDue(schedule, new Date(now)).toString().slice(0, 21);
 
-test('lastDue handles daily and weekly across midnight and DST', () => {
+test('lastDue handles daily and weekly across midnight and the DST changes of Mar 8, 2026 at 02:00 and Nov 1, 2026', () => {
   assert.equal(due('daily 05:00', '2026-03-10T05:00:00'), 'Tue Mar 10 2026 05:00');
   assert.equal(due('daily 05:00', '2026-03-10T04:59:00'), 'Mon Mar 09 2026 05:00');
   assert.equal(due('daily 23:30', '2026-03-10T00:10:00'), 'Mon Mar 09 2026 23:30');
-  assert.equal(due('daily 05:00', '2026-03-08T04:00:00'), 'Sat Mar 07 2026 05:00'); // DST starts Mar 8 at 02:00
+  assert.equal(due('daily 05:00', '2026-03-08T04:00:00'), 'Sat Mar 07 2026 05:00');
   assert.equal(due('daily 05:00', '2026-03-08T06:00:00'), 'Sun Mar 08 2026 05:00');
-  assert.equal(due('daily 01:30', '2026-11-01T03:00:00'), 'Sun Nov 01 2026 01:30'); // DST ends Nov 1
+  assert.equal(due('daily 01:30', '2026-11-01T03:00:00'), 'Sun Nov 01 2026 01:30');
   assert.equal(due('weekly Mon 09:00', '2026-03-09T08:00:00'), 'Mon Mar 02 2026 09:00');
   assert.equal(due('weekly Mon 09:00', '2026-03-10T00:00:00'), 'Mon Mar 09 2026 09:00');
   assert.equal(due('weekly Sun 05:00', '2026-03-08T05:00:00'), 'Sun Mar 08 2026 05:00');
@@ -95,19 +95,15 @@ function fakeLinear(o: { failSearchFor?: string; refuse?: boolean } = {}) {
 }
 const routine = { name: 'audit', schedule: 'daily 05:00', repo: 'pstack-pi', title: 'Audit', prompt: 'Do it' };
 const config = { linearTokenCommand: 'echo token', team: 'ALE', runnerUser: 'runner', routines: [routine] };
-/**
- * Captures what createDueRoutines prints: the first line of each log and error.
- * When the test ends, the errors must match `expected` exactly, in order, so an unexpected error fails it.
- */
-function capture(t: TestContext, expected: (string | RegExp)[] = []) {
+function capture(t: TestContext, expectedErrors: (string | RegExp)[] = []) {
   const lines = (method: 'log' | 'error') => t.mock.method(console, method, () => {});
   const logs = lines('log');
   const errors = lines('error');
   const first = (m: typeof logs) => () => m.mock.calls.map((c) => format(...c.arguments).split('\n')[0]);
   t.after(() => {
     const got = first(errors)();
-    assert.equal(got.length, expected.length, `printed errors: ${JSON.stringify(got)}`);
-    expected.forEach((e, i) => (typeof e === 'string' ? assert.equal(got[i], e) : assert.match(got[i]!, e)));
+    assert.equal(got.length, expectedErrors.length, `printed errors: ${JSON.stringify(got)}`);
+    expectedErrors.forEach((e, i) => (typeof e === 'string' ? assert.equal(got[i], e) : assert.match(got[i]!, e)));
   });
   return { logs: first(logs) };
 }
@@ -194,8 +190,7 @@ test('nothing new before the due time', async (t) => {
   assert.deepEqual(printed.logs(), ['Routine audit: created the 2026-03-10 run']);
 });
 
-test('a Linear call that hangs times out, so the poll goes on to tickets', async (t) => {
-  // The 50 ms limit covers the token command too, and on a loaded Mac starting `/bin/sh` can take longer, so either timeout may fire first.
+test('a Linear call that hangs times out, or the token command does when a loaded Mac is slow to start it, so the poll goes on to tickets', async (t) => {
   capture(t, [
     /^Routine audit: failed; the next poll tries again (DOMException \[TimeoutError\]: The operation was aborted due to timeout|.*spawnSync \/bin\/sh ETIMEDOUT)$/,
   ]);

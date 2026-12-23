@@ -79,8 +79,8 @@ const modelInvocableSkills = [
   ...productionSkills.filter((name) => name.startsWith('principle-')),
 ];
 
-/** Pi escapes each skill description this way in the system prompt. @param {string} text */
-const escapeXml = (text) =>
+/** @param {string} text */
+const escapeAsPiSystemPrompt = (text) =>
   text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -248,7 +248,7 @@ for (const name of exactExpansionSkills) {
     assert.ok(Array.isArray(messages));
     const system = JSON.stringify(messages.filter((message) => message.role === 'system'));
     for (const selected of inventory.bySkillName.values()) {
-      const listed = system.includes(`<description>${escapeXml(selected.description)}</description>`);
+      const listed = system.includes(`<description>${escapeAsPiSystemPrompt(selected.description)}</description>`);
       if (modelInvocableSkills.includes(selected.name))
         assert.ok(listed, `Model-invocable skill missing from model discovery: ${selected.name}`);
       else assert.ok(!listed, `Manual skill leaked into model discovery: ${selected.name}`);

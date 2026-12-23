@@ -20,7 +20,6 @@ function toolResult(request, id) {
   return JSON.stringify(result.content);
 }
 
-/** A child gets the agent's tools, its own checklist, and the two control tools, but no delegation. */
 /** @param {import('./provider.mjs').WireRequest} request @param {string[]} builtins */
 function assertChild(request, builtins) {
   assert.deepEqual(toolNames(request), [...builtins, 'caller_ping', 'pstack_todo', 'subagent_done'].sort());

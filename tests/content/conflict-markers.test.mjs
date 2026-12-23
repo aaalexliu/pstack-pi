@@ -16,9 +16,7 @@ function files(dir) {
   });
 }
 
-// A merge once left <<<<<<< and >>>>>>> lines in ADAPTATIONS.md for ten days.
-// It walks the tree, not git, so it also runs in CI's clean archive.
-test('no file in the package tree holds a merge-conflict marker', () => {
+test('no file in the package tree holds a merge-conflict marker, as ADAPTATIONS.md once did for ten days', () => {
   /** @type {string[]} */
   const hits = [];
   for (const file of files(root)) {

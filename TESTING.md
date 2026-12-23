@@ -13,6 +13,7 @@
 | `npm test` or `npm run test:full` | Full suite, the same one `npm run check` and CI run |
 | `npm run test:pi` | Pi harness tests and packed real-Pi tests |
 | `npm run test:pi:unit` | Pi harness tests without launching Pi |
+| `node scripts/poteto-fanout.mjs` | For each Pi session that ran `/skill:poteto-mode`: the subagents it started, the most that ran at once, and which of them tried to start their own. It counts every branch of a session, skips a session that only lists the skill among others, and ignores a last line that Pi has not finished writing. `--help` lists its arguments |
 | `scripts/check-python.sh` | Ruff's lint and format, a check for `#` comments, and basedpyright on our Python files. Needs `uv` |
 
 `test:fast` runs the sync, content, pstack, subagent, profiles, title, recap, media, interactive-subagents, and Pi harness test files in one Node test invocation. Files keep separate processes and run concurrently. It skips packed real-Pi tests. `npm test` runs that same set, then the packed tests without repeating the harness tests.
@@ -21,7 +22,7 @@
 
 `npm run check` runs `npm run static`, then `npm test`. CI runs the same command in the checkout and in a clean Git archive with no `.git` directory. A second CI job, `runner`, runs `node --test runner/*.test.ts` on Node 24; `npm run check` does not run those tests. The `check` job also runs `scripts/check-python.sh`, which `npm run check` leaves out because it needs `uv`. Both jobs run on Ubuntu, where tests that need the macOS `lockf` or zsh skip, so a third job, `macos`, runs `test:fast` and the runner suite on macOS. It names an Intel machine because GitHub often has no free Apple-chip one: on 2026-12-22, 6 of 15 short Apple-chip jobs failed after 15 minutes with no machine, and 0 of 16 Intel jobs did.
 
-The `check` job first runs `gitleaks git` over every commit up to the one it tests, so a secret that a later commit deletes still fails it. `.gitleaks.toml` allows the one made-up secret in the tests. `npm run check` leaves this scan out, because it also runs where there is no `.git`.
+The `check` job first runs `gitleaks git` over every commit up to the one it tests, so a secret that a later commit deletes still fails it. `.gitleaks.toml` allows one made-up secret in the tests; the others are joined from pieces, so that scanners do not flag them. `npm run check` leaves this scan out, because it also runs where there is no `.git`.
 
 CI runs once for each push to a pull request, and once for each push to `main`. A push to a branch with no pull request runs nothing. The `macos` job takes about 16 minutes, the others under 5.
 
@@ -90,7 +91,7 @@ These are observations, not timeout limits. CPU load and cold starts affect them
 
 `check:content` validates exact pack membership, YAML frontmatter, dependency closure, local links, file modes, explicit package exposure, and the dry-run pack inventory.
 
-`test:content` rejects duplicate YAML keys, unresolved dependencies, Cursor-only mechanics, undeclared agents, and unexpected runtime registration. Its fidelity tests protect reviewed upstream passages and Pi boundaries, reject full-file replacements, and preserve Interrogate's unchanged sections exactly. They keep genuine protocol identifiers such as review author `cursor` and `CURSOR_AUTOMATION_ID`.
+`test:content` rejects duplicate YAML keys, unresolved dependencies, Cursor-only mechanics, undeclared agents, and unexpected runtime registration. Its fidelity tests protect reviewed upstream passages and Pi boundaries, reject full-file replacements, and preserve Interrogate's unchanged sections exactly. They keep genuine protocol identifiers such as review author `cursor` and `CURSOR_AUTOMATION_ID`. The merge-conflict marker test walks the files instead of asking Git, so it also runs in the clean archive.
 
 `test:sync` replays every transform against the pinned snapshot and verifies all copied bytes.
 
@@ -100,7 +101,7 @@ These are observations, not timeout limits. CPU load and cold starts affect them
 
 `extensions/interactive-subagents/test/test.ts` is upstream's unit suite plus the ported fork changes: cmux and tmux placement, the agents workspace and its cleanup, force-close, the concurrency cap and queue, pane-gone detection, settings and their last-good fallback, agent discovery including pstack-pi's agents, and the spawning deny list. `test/pstack.test.ts` loads the extension as a root and as a child and checks which tools each gets, and drives `subagent` with `wait: true` against `test/fake-pi.mjs` with no multiplexer: the result and its model and session lines, `timeoutMs` killing the process group, a failing child, abort, two calls side by side, a headless non-wait child, and the evidence rule a review or verify child gets with the notice its parent sees. It also runs real Pi children against a loopback model to check that `subagent_done` returns the child's report and always exits. Both import `@mariozechner/pi-coding-agent`, `@mariozechner/pi-tui`, and `@sinclair/typebox`, which Pi aliases at runtime; devDependencies alias them to the pinned `@earendil-works` packages and `typebox`. Upstream's integration tests need a live multiplexer and model and do not run.
 
-`tests/profiles` checks the auth profiles extension against fake credential stores: folder and inherited profile selection, the launch profile read once per process, logins and refreshes landing in the right file, base URLs applied per profile, and store and base URL restore on shutdown. `tests/profiles/e2e/run.sh` is a manual check against real Pi 1.x and a loopback Anthropic stand-in with fake keys; CI does not run it. It runs one delegation in a private `tmux` server, so a pane child is checked from any terminal. In the same server it switches models in an interactive Pi with Ctrl+P and with `/model` naming the current model, runs `/compact` after a Ctrl+P, and checks the hub key still goes to the hub, because Pi's model list holds model objects built before the profile set its base URL.
+`tests/profiles` checks the auth profiles extension against fake credential stores: folder and inherited profile selection, the launch profile read once per process, logins and refreshes landing in the right file, base URLs applied per profile, and store and base URL restore on shutdown. `tests/profiles/e2e/run.sh` is a manual check against real Pi 1.x and a loopback Anthropic stand-in with fake keys; CI does not run it. It runs one delegation in a private `tmux` server, so a pane child is checked from any terminal. After a resume, the stand-in has the parent run a `bash` call until the resumed child's request arrives, since the parent would otherwise exit before the child it does not wait for. In the same server it switches models in an interactive Pi with Ctrl+P and with `/model` naming the current model, runs `/compact` after a Ctrl+P, and checks the hub key still goes to the hub, because Pi's model list holds model objects built before the profile set its base URL.
 
 `tests/title` checks the session title extension against a fake Pi and model: the first prompt names the session, follow-ups keep the name and new tasks replace it, a `/name` wins, a resumed session keeps renaming, a newer prompt cancels an older request, the Haiku and session-model choice, failures, reply parsing, and the terminal title with no `π - ` prefix and a spinner while the agent works.
 
@@ -115,3 +116,15 @@ The packed-Pi files run serially in one process with `--experimental-test-isolat
 Individual tests still run concurrent children. The main delegation tests keep a copy of the tarball and `run.json` under the artifact paths printed in test output. Other test profiles are removed. The suite removes its shared pack at teardown. Running one packed test file directly still works; reuse then lasts only for that process.
 
 These checks prove content loading and real tool execution, not model compliance with the skill instructions.
+
+### The fakes in the runner tests
+
+"Test it" in `runner/README.md` says what the runner tests fake. These rules keep them steady on a loaded Mac:
+
+- **Temp folder:** `runner.test.ts` points `TMPDIR` at a folder of its own. The runner counts live reviewers from files there, so on a Mac where leads run, real reviewers would take the test runner's lead slots.
+- **Leftover processes:** the `heavy-slot`, `screen-lock` and `vm-slot` tests start each command in its own process group and kill every group at the end, so a failed test leaves no orphans. `vm-slot` starts `tart run` in a group of its own, so its tests also stop each fake VM.
+- **Killed steps:** a step that a test kills runs `exec sleep`. Without `exec`, a fork can race the kill and leave a `sleep` that holds the lock.
+- **Time limits:** an upper limit in a test is loose, since it only has to catch a run that never stops. Under swap, a `heavy-slot` run with a 2 second wait gave up after 5.1 seconds ([ALE-1386](https://linear.app/aaalexliu/issue/ALE-1386)). An answer "at once" may take 5 seconds, still well under the 10 and 20 second waits it is told apart from. The `vm-slot` tests wait for events, and their 120 second timeout only ends a test whose event never comes.
+- **Fake VM host:** the `vm-slot` tests give each of two Macs its own `tart`, `pmset` and `vm_stat`. Files in the test folder switch them, such as `down` for a host that ssh cannot reach, `battery`, and `start-window`, the seconds in which a `tart list` breaks a boot.
+- **Fake `caffeinate`:** it runs its command as a child, so a test can kill `screen-lock` and leave the command running. The real one keeps the command at `screen-lock`'s pid.
+- **Fake `tmux`:** `list-sessions` prints each control character as `_`, as the real one does under launchd, with no UTF-8 locale.

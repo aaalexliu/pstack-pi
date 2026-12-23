@@ -5,14 +5,6 @@ import { parseJson } from '../../../scripts/json.mjs';
 /** @typedef {{ type: string, text?: string, name?: string }} Part */
 /** @typedef {{ role?: string, content: string | Part[] }} Message */
 
-/**
- * Loopback stand-in for the Anthropic Messages API. Each reply names the login that
- * sent the request: "key=client-a" for a key containing CLIENT_A, "key=hub" for HUB,
- * "key=default" for DEFAULT. A user message containing DELEGATE gets a `subagent` tool call with
- * wait: true that runs in CHILD_CWD (default /tmp) with CHILD_MODEL. "RESUME <session file>" gets a
- * `subagent_resume` call whose message is RESUMED-CHILD, then a `bash` call that waits until this log
- * holds the resumed child's request, so the parent outlives the fire-and-forget child.
- */
 const [port, log] = [Number(process.argv[2]), String(process.argv[3])];
 
 http
@@ -45,8 +37,7 @@ http
       const text = blocks.map((block) => (block.type === 'text' ? block.text : '')).join('\n');
       const delegate = !afterTool && text.includes('DELEGATE');
       const resume = afterTool ? undefined : /RESUME (\S+)/u.exec(text)?.[1];
-      // Pi appends custom messages after the resume message, so look through every user message.
-      const resumed = parsed.messages?.some(
+      const resumedBeforePiCustomMessages = parsed.messages?.some(
         (message) =>
           message.role === 'user' &&
           parts(message).some((block) => block.type === 'text' && block.text?.includes('RESUMED-CHILD')),
@@ -56,7 +47,10 @@ http
       const afterResume =
         afterTool &&
         parts(parsed.messages?.at(-2)).some((block) => block.type === 'tool_use' && block.name === 'subagent_resume');
-      appendFileSync(log, `${JSON.stringify({ label, model: parsed.model, delegate, afterTool, ...resumed })}\n`);
+      appendFileSync(
+        log,
+        `${JSON.stringify({ label, model: parsed.model, delegate, afterTool, ...resumedBeforePiCustomMessages })}\n`,
+      );
       if (!request.url?.startsWith('/v1/messages')) {
         response.writeHead(404).end();
         return;

@@ -45,7 +45,6 @@ type FakeComment = {
   parentId?: string | undefined;
   reactions?: { emoji: string; user: { name: string } }[];
 };
-/** A history entry: who changed what. Linear returns every field the query names, null when unset. */
 type FakeChange = {
   createdAt: string;
   actor?: { name: string } | null;
@@ -75,11 +74,8 @@ type FakeIssue = {
   labels: string[];
   comments: FakeComment[];
   history: FakeChange[];
-  /** Linear's priority: 0 none, 1 Urgent, 2 High, 3 Medium, 4 Low. */
   priority: number;
-  /** Relations from other issues: `blocks` from an issue this one is blocked by. */
   inverse?: { type: string; from: string }[];
-  /** GitHub PRs linked by the runner app, with their link kind. */
   prs?: { url: string; kind: string }[];
 };
 
@@ -142,14 +138,10 @@ const TYPES: Record<string, string> = {
   Canceled: 'canceled',
   Backlog: 'backlog',
 };
-// The runner counts live reviewers from `review.ts` round files under os.tmpdir(); on a Mac where leads run, real ones
-// would take the test runner's lead slots. One temp folder for the whole file keeps them out.
 process.env.TMPDIR = mkdtempSync(path.join(os.tmpdir(), 'job-runner-tests-'));
 
 const ALEX = 'Alex Example';
-/** Alex's Linear handle. `@alex` in a comment body is a mention. */
-const HANDLE = 'alex';
-/** Linear's filter for an ask: the runner's comment that opens with either lead-in. */
+const ALEX_HANDLE = 'alex';
 const isAsk = (body: string) => body.startsWith('**Needs Alex:**') || body.startsWith('**Needs @');
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 const lines = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean) : []);
@@ -168,19 +160,17 @@ const CHANGE = {
   toTitle: null,
   updatedDescription: null,
 };
-/** Now. `run` waits a few ms first, so a fact made here is older than the next lead start. */
+const laterIsBeforeNextStartMs = 5;
 const later = () => new Date().toISOString();
-/** Writes a Pi session log for `cwd` whose last message is `last`, last written `minutes` ago. */
-function sessionLog(agent: string, cwd: string, name: string, minutes: number, last: Record<string, unknown>) {
+function sessionLog(agent: string, cwd: string, name: string, minutesAgo: number, last: Record<string, unknown>) {
   const folder = path.join(agent, 'sessions', `--${cwd.replace(/^\//, '').replace(/[/:]/g, '-')}--`);
   mkdirSync(folder, { recursive: true });
   const file = path.join(folder, `${name}.jsonl`);
   writeFileSync(file, `{"type":"session","id":"${name}"}\n${JSON.stringify({ type: 'message', message: last })}\n`);
-  const at = new Date(Date.now() - minutes * 60000);
+  const at = new Date(Date.now() - minutesAgo * 60000);
   utimesSync(file, at, at);
 }
 const hasLsof = spawnSync('sh', ['-c', 'command -v lsof']).status === 0;
-/** Starts `command` in `cwd` the way a lead's background job ends up: in a session of its own with no terminal, its parent gone. Adds its pid to `pids`. */
 const orphan = (pids: number[], cwd: string, command: string) =>
   new Promise<number>((resolve) => {
     const child = spawn('sh', ['-c', `${command} >/dev/null 2>&1 </dev/null & echo $!`], {
@@ -212,7 +202,6 @@ const kill = (pid: number) => {
     return false;
   }
 };
-/** The ticket's state file, and a change to it, as the runner writes it. */
 const stateOf = (config: Config, n: number) => path.join(config.worktreeRoot, '.state', `ALE-${n}.json`);
 const readStateOf = (config: Config, n: number) => JSON.parse(readFileSync(stateOf(config, n), 'utf8')) as State;
 const patchState = (config: Config, n: number, patch: Record<string, unknown>) =>
@@ -256,7 +245,6 @@ function setup(
   git(repo, 'push', '-q', 'origin', 'main');
 
   const file = (name: string) => path.join(root, name);
-  // Fake Pi: logs how it was started. The lead's Linear work is faked by the tests between polls.
   writeFileSync(
     file('pi'),
     `#!/usr/bin/env node
@@ -271,9 +259,6 @@ fs.appendFileSync(${JSON.stringify(file('pi.log'))}, JSON.stringify({
 `,
     { mode: 0o755 },
   );
-  // Fake tmux: runs a new session to completion. live.json names a lead that is still running. paths.json keeps the
-  // folder each session started in; a session a test made live by hand is in its ticket's usual worktree. Like tmux
-  // with no UTF-8 locale, as under launchd, list-sessions prints each control character as `_`.
   writeFileSync(
     file('tmux'),
     `#!/usr/bin/env node
@@ -297,7 +282,6 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
 `,
     { mode: 0o755 },
   );
-  // Prints macOS's swap line with the MB used from the first line of the `swapmb` file, then drops that line, so each read can see a new value; the last line stays.
   writeFileSync(
     file('sysctl'),
     `#!/bin/sh\n[ "$*" = "-n vm.swapusage" ] || exit 2\nf=${JSON.stringify(file('swapmb'))}\nmb=$(head -n 1 "$f" 2>/dev/null)\nif [ -f "$f" ] && [ $(wc -l < "$f") -gt 1 ]; then tail -n +2 "$f" > "$f.next" && mv "$f.next" "$f"; fi\necho "total = 14336.00M  used = \${mb:-0}.00M  free = 1.00M  (encrypted)"\n`,
@@ -335,20 +319,15 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     ...(options.ghTokenCommand ? { ghTokenCommand: options.ghTokenCommand } : {}),
     ...(options.pingUrl ? { pingUrl: options.pingUrl } : {}),
   };
-  /** Each request to a URL that is not Linear's, and how the fake ping check answers: a status, a refused connection, or never. */
   const pings: string[] = [];
   const pingCheck: { status: number; fail?: 'refused' | 'hang' } = { status: 200 };
   let nextId = 0;
-  /** Ids Linear no longer finds by id, as for an issue deleted mid-poll. */
-  const gone = new Set<string>();
-  /** State names the fake team does not have. */
+  const deletedMidPoll = new Set<string>();
   const missingStates = new Set<string>();
   const ops: string[] = [];
-  /** Linear operations that fail once, the next time they run. */
   const faults: string[] = [];
   writeFileSync(file('token'), 'test-token\n');
-  /** Linear lists comments and history newest first, 25 to a page. */
-  const paged = (all: (FakeComment | FakeChange)[], after?: string) => {
+  const newestFirst25PerPage = (all: (FakeComment | FakeChange)[], after?: string) => {
     const newest = [...all]
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map((x) => ('body' in x ? wireComment(x) : { ...CHANGE, ...x }));
@@ -358,7 +337,6 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       pageInfo: { hasNextPage: from + 25 < newest.length, endCursor: String(from + 25) },
     };
   };
-  /** The newest comment matching `keep`, as the list query's filtered `comments(first: 1)` returns it. */
   const newestBy = (x: FakeIssue, keep: (c: FakeComment) => boolean) => ({
     nodes: x.comments
       .filter(keep)
@@ -366,7 +344,6 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, 1),
   });
-  /** An issue as the list query returns it. Like Linear, a comment does not move `updatedAt`. */
   const listed = (x: FakeIssue) => ({
     ...x,
     assignee: x.assignee ? { name: x.assignee } : null,
@@ -383,7 +360,6 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
   const fakeFetch = (async (url: string | URL, init?: Omit<RequestInit, 'body'> & { body?: string }) => {
     if (String(url) !== 'https://api.linear.app/graphql') {
       pings.push(String(url));
-      // Like Node's fetch, a refused connection names the URL in its message, and a request with no answer ends only when its signal aborts.
       if (pingCheck.fail === 'refused')
         throw new TypeError(`fetch failed ${String(url)}`, {
           cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }),
@@ -460,7 +436,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     }
     if (op === 'More') {
       const conn = /issue\(id: \$id\) \{ (\w+)/.exec(query)![1] as 'comments' | 'history';
-      return data({ issue: { [conn]: paged(find(v.id)[conn], v.after) } });
+      return data({ issue: { [conn]: newestFirst25PerPage(find(v.id)[conn], v.after) } });
     }
     if (op === 'StatusComment')
       return data({
@@ -473,19 +449,19 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
         },
       });
     if (op === 'IssueById') {
-      const found = issues.filter((x) => v.ids.includes(x.id) && !gone.has(x.id));
+      const found = issues.filter((x) => v.ids.includes(x.id) && !deletedMidPoll.has(x.id));
       const wire = (x: FakeIssue) => ({
         id: x.id,
         identifier: x.identifier,
-        comments: paged(x.comments),
-        history: paged(x.history),
+        comments: newestFirst25PerPage(x.comments),
+        history: newestFirst25PerPage(x.history),
       });
       return data({ issues: { nodes: found.map(wire) } });
     }
     if (op === 'State')
       return data({ workflowStates: { nodes: missingStates.has(v.name) ? [] : [{ id: `state-${v.name}` }] } });
     if (op === 'User')
-      return data({ users: { nodes: v.name === ALEX ? [{ id: 'user-alex', displayName: HANDLE }] : [] } });
+      return data({ users: { nodes: v.name === ALEX ? [{ id: 'user-alex', displayName: ALEX_HANDLE }] : [] } });
     if (op === 'Ticket') {
       const i = find(v.id);
       const newest = [...i.comments].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -576,7 +552,6 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       });
     }
     if (op === 'SubIssue') {
-      // Like Linear, a new issue is in the team's default state and gets only the fields the input names.
       const n = issues.length + 100;
       const { teamId, projectId, parentId, title, description, ...rest } = v.input;
       assert.deepEqual(rest, {}, 'no assignee, delegate or other field');
@@ -690,7 +665,6 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       return data({ attachmentDelete: { success: true } });
     }
     if (op === 'LinkPR') {
-      // Like Linear, one issue links one URL once.
       const i = find(v.issueId);
       if (i.prs?.some((p) => p.url === v.url))
         return Response.json({ errors: [{ message: 'Duplicate attachment for duplicate url' }] });
@@ -699,7 +673,6 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     }
     if (op === 'Description') return data({ issue: { description: find(v.id).description } });
     if (op === 'TreeComments') {
-      // Linear's comment filter on the issue or its parent: the ticket's comments, then its sub-issues'.
       const tree = issues.filter((x) => x.id === v.id || x.parent === v.id);
       const all = tree.flatMap((x) =>
         x.comments.map((c) => ({
@@ -723,7 +696,6 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
         faults.splice(faults.indexOf('CommentRejected'), 1);
         return data({ commentCreate: { success: false } });
       }
-      // Like Linear, a reply's parent is a comment on the same issue.
       if (v.input.parentId && !find(v.input.issueId).comments.some((c) => c.id === v.input.parentId))
         return Response.json({ errors: [{ message: 'parentId must be a UUID' }] });
       find(v.input.issueId).comments.push({
@@ -747,7 +719,6 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     throw new Error(`unexpected Linear operation ${op}`);
   }) as typeof fetch;
   const dirOf = (n: number) => path.join(config.worktreeRoot, `job-ale-${n}-job-number-${n}`);
-  /** What the runner printed. A test that expects errors sets `expectErrors` and asserts on `errors`; otherwise any error fails the run. */
   const printed = { logs: [] as string[], errors: [] as string[], expectErrors: false };
   return {
     config,
@@ -756,15 +727,14 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     root,
     repo,
     dirOf,
-    gone,
+    deletedMidPoll,
     missingStates,
     printed,
     pings,
     pingCheck,
-    /** The first line of each distinct error, without its stack. */
     errorLines: () => [...new Set(printed.errors.map((e) => e.split('\n')[0]))],
     run: async (...argv: string[]) => {
-      await new Promise((r) => setTimeout(r, 5));
+      await new Promise((r) => setTimeout(r, laterIsBeforeNextStartMs));
       const { log, error } = console;
       const before = printed.errors.length;
       console.log = (...args: unknown[]) => {
@@ -781,10 +751,6 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       if (!printed.expectErrors)
         assert.deepEqual(printed.errors.slice(before), [], 'the runner printed an unexpected error');
     },
-    /**
-     * Starts the runner with a webhook on a free port, logging into `printed`. `post` sends a delivery signed with
-     * `secret` unless told otherwise, and waits for the passes it queued.
-     */
     serve: async () => {
       const { log, error } = console;
       console.log = (...args: unknown[]) => {
@@ -825,7 +791,6 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
         },
       };
     },
-    /** Runs the lead's `ticket` command in `cwd`, from a Pi session with `session` as its file, against this fake Linear. */
     ticket: (where: string | { cwd: string; session: string }, ...argv: string[]) =>
       ticketCommand(argv, {
         ...(typeof where === 'string' ? { cwd: where } : where),
@@ -835,21 +800,16 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       }),
     leads: () => lines(file('pi.log')).map((line) => JSON.parse(line) as Lead),
     tmux: () => lines(file('tmux.log')).map((line) => JSON.parse(line) as string[]),
-    /** The asks on a ticket. */
     asks: (id = 'id-1') => issues.find((i) => i.id === id)!.comments.filter((c) => isAsk(c.body)),
     addIssue: (x: FakeIssue) => {
       issues.push(x);
     },
     issue: (key: string) => issues.find((i) => i.identifier === key),
     setLive: (...keys: string[]) => writeFileSync(file('live.json'), JSON.stringify(keys)),
-    /** The panes `list-panes -a` shows, each as its session and its folder. */
     panes: (...panes: [string, string][]) => writeFileSync(file('panes.json'), JSON.stringify(panes)),
-    /** Marks sessions as the runner's, as its `set-option @job-runner` does. */
     tag: (...keys: string[]) =>
       writeFileSync(file('tags.json'), JSON.stringify(Object.fromEntries(keys.map((k) => [k, k])))),
-    /** The MB of swap each read reports, in turn; the last one stays. */
-    setSwapMB: (...mb: number[]) => writeFileSync(file('swapmb'), `${mb.join('\n')}\n`),
-    /** Writes or, with null, removes the backpressure file `runner/slowdown.ts` keeps while the Mac is slowed down. */
+    setSwapMBPerRead: (...mb: number[]) => writeFileSync(file('swapmb'), `${mb.join('\n')}\n`),
     slowDown: (why: string | null) =>
       why === null ? rmSync(file('backpressure'), { force: true }) : writeFileSync(file('backpressure'), why),
   };
@@ -926,14 +886,12 @@ test('NoSpin: a lead that exits with nothing new is not started again; the runne
   assert.equal(job.history.filter((h) => h.toAssignee || h.fromAssignee).length, 1, 'one assignee write');
 });
 
-test('a token command that fails before Pi starts gets an ask naming the step and quoting its stderr, never its output; the next start clears it', async () => {
+test('a token command that fails before Pi starts, even one whose heredoc holds a lone `)`, gets an ask naming the step and quoting its stderr with secrets redacted, never its output; the next start clears it', async () => {
   const job = issue(1);
   const t = setup([job]);
   const ok = path.join(t.root, 'gh-ok');
-  // The helper also echoes two secrets to stderr, from the environment so the command text holds neither, and ends in `;` and a comment.
   process.env.FAKE_GH_SECRET = `ghp_${'a1'.repeat(18)}`;
   process.env.FAKE_CLIENT_SECRET = '0123456789abcdef'.repeat(2);
-  // A heredoc with a lone `)` once ended the script's `$(...)` early, before the stderr was blanked.
   t.config.ghTokenCommand = `printf 'gh-%s' secret
 test -f ${ok} && exit 0
 cat <<EOF >&2
@@ -1157,7 +1115,6 @@ test('ticket run outside any checkout, as in a second worktree or /tmp, finds th
   t.addIssue(issue(50, { parent: 'id-1', delegate: null, labels: [] }));
   const subLead = `${t.dirOf(1)}-ALE-50`;
   mkdirSync(subLead);
-  /** A Pi session file that started in `cwd`, as Pi writes it: a header line, then entries. */
   const session = (cwd: string) => {
     const file = path.join(t.root, `${path.basename(cwd)}.jsonl`);
     writeFileSync(
@@ -1342,10 +1299,8 @@ test("ticket pr opens the PR with an Ignore line for each key the branch, title 
   const t = setup([issue(1)]);
   await t.run('--once');
   t.addIssue(issue(50, { parent: 'id-1', delegate: null, labels: [] }));
-  // A sub-lead's checkout, on its branch `<lead's branch>-ale-50`.
   await t.ticket(t.dirOf(1), 'checkout', 'ALE-50');
   const subLead = `${t.dirOf(1)}-ALE-50`;
-  // Fake gh: logs each call with its standard input, and has an open PR once `open-pr` holds its URL.
   const bin = path.join(t.root, 'bin');
   mkdirSync(bin);
   writeFileSync(
@@ -1744,8 +1699,7 @@ test('ticket edit waits while another process holds the edit lock, and goes on o
     session: path.join(t.root, `${name}.jsonl`),
   })) as [Caller, Caller];
   for (const who of [a, b]) await t.ticket(who, 'show');
-  // A ticket.ts edit between its read and its write, as README.md's "The ticket command" names its lock.
-  const holder = spawn(
+  const editBetweenReadAndWrite = spawn(
     process.execPath,
     [
       '-e',
@@ -1753,7 +1707,7 @@ test('ticket edit waits while another process holds the edit lock, and goes on o
     ],
     { stdio: ['ignore', 'pipe', 'inherit'] },
   );
-  await new Promise((resolve) => holder.stdout.once('data', resolve));
+  await new Promise((resolve) => editBetweenReadAndWrite.stdout.once('data', resolve));
   const rows = { a: '- [x] row A\n- [ ] row B\n', b: '- [ ] row A\n- [x] row B\n' };
   const edits = Promise.allSettled(
     Object.entries(rows).map(([name, text]) => {
@@ -1765,7 +1719,7 @@ test('ticket edit waits while another process holds the edit lock, and goes on o
     await new Promise((resolve) => setTimeout(resolve, 500));
     assert.equal(job.description, '- [ ] row A\n- [ ] row B\n', 'no edit writes while the lock is held');
   } finally {
-    holder.kill('SIGKILL');
+    editBetweenReadAndWrite.kill('SIGKILL');
   }
   const results = await edits;
   const landed = results.findIndex((r) => r.status === 'fulfilled');
@@ -1930,7 +1884,6 @@ test("ticket checkout gives a sub-lead its own copy of the lead's repo, or a lin
   assert.match(off, /as a linked worktree, which shares your stash and branches, since .*copy-on-write-off exists$/);
   assert.notEqual(git(`${lead}-ALE-51`, 'rev-parse', '--git-common-dir'), '.git');
   assert.equal(git(`${lead}-ALE-51`, 'branch', '--show-current'), 'job/ale-1-job-number-1-ale-51');
-  // Once the ticket that turned copies off is Done, the next checkout deletes the file and makes a copy.
   why.state = 'Done';
   t.addIssue(issue(52, { parent: 'id-1', delegate: null, labels: [] }));
   assert.match(await t.ticket(lead, 'checkout', 'ALE-52'), /a copy-on-write copy with its own \.git\.$/);
@@ -2445,15 +2398,17 @@ test(
       await orphan(pids, backlog, 'sleep 308'),
       await orphan(pids, unknown, 'sleep 309'),
     ];
-    // A person's shell in the checkout: `script` gives it a terminal, and the test finds its pid by its unique argument.
-    // `script` itself has none, and a person's terminal app does not name the checkout, so neither does its command line.
     if (process.platform === 'darwin') {
-      await orphan(pids, os.tmpdir(), `DIR=${done} script -q /dev/null sh -c 'cd "$DIR" && sleep 307'`);
+      await orphan(
+        pids,
+        os.tmpdir(),
+        `DIR_KEPT_OUT_OF_ARGV=${done} script -q /dev/null sh -c 'cd "$DIR_KEPT_OUT_OF_ARGV" && sleep 307'`,
+      );
       for (let i = 0; i < 50 && !spawnSync('pgrep', ['-x', '-f', 'sleep 307']).stdout.length; i++)
         await new Promise((r) => setTimeout(r, 20));
-      const shell = Number(spawnSync('pgrep', ['-x', '-f', 'sleep 307'], { encoding: 'utf8' }).stdout.trim());
-      pids.push(shell);
-      kept.push(shell);
+      const personsShell = Number(spawnSync('pgrep', ['-x', '-f', 'sleep 307'], { encoding: 'utf8' }).stdout.trim());
+      pids.push(personsShell);
+      kept.push(personsShell);
     }
     assert.deepEqual(
       [...stopped, ...kept].filter((pid) => !alive(pid)),
@@ -2497,7 +2452,6 @@ test(
       issue(12, { parent: 'id-1', delegate: null, state: 'In Progress' }),
       issue(13, { parent: 'id-1', delegate: null, state: 'Done' }),
     ]);
-    // The folder that stands in for /tmp, named the way a lead names it; lsof prints its real path.
     const tmp = process.env.JOB_RUNNER_SCRATCH!,
       at = (name: string) => path.join(tmp, name);
     for (const name of [
@@ -2512,7 +2466,6 @@ test(
     ])
       mkdirSync(at(name), { recursive: true });
     writeFileSync(at('ale11-review/server.log'), '');
-    // A person holds Done ALE-8's checkout, so its tagged session stays live.
     mkdirSync(path.join(t.dirOf(8), '.runner'), { recursive: true });
     writeFileSync(path.join(t.dirOf(8), '.runner', 'takeover'), '');
     t.setLive('ALE-1', 'ALE-8');
@@ -2635,9 +2588,7 @@ test(
       at('ale16-proof'),
       clone(wt('job-ale-9-cut-short.deleting')),
     ];
-    // A delete the runner did not finish: tracked files are gone, which git reads as uncommitted changes.
     rmSync(path.join(deleted[4]!, 'work.txt'));
-    // With copies off, a sub-lead's checkout is a linked worktree of the repo; a reviewer's is one of the lead's checkout.
     git(t.repo, 'worktree', 'add', '-q', '--detach', deleted[1]!, 'origin/main');
     git(deleted[0]!, 'worktree', 'add', '-q', '--detach', deleted[2]!, 'origin/main');
     mkdirSync(deleted[3]!);
@@ -2653,7 +2604,6 @@ test(
       [at('ale-18-rr')]: 'commits no remote has in',
       [clone(wt('job-ale-18-shared'))]: `the linked worktree ${realpathSync(tmp)}/ale-18-rr needs`,
     };
-    // A reviewer's worktree with a commit it never pushed: its commits live in the checkout's .git, so neither goes.
     git(wt('job-ale-18-shared'), 'worktree', 'add', '-q', '--detach', at('ale-18-rr'), 'origin/main');
     commit(at('ale-18-rr'), 'review.txt');
     mkdirSync(at('ale-19-locked'));
@@ -2689,7 +2639,7 @@ test(
     assert.deepEqual(
       deleted.filter(existsSync),
       [],
-      'Done ALE-9: its clean checkout, its sub-lead checkout and its reviewer worktree in /tmp; Canceled ALE-16: a plain /tmp folder; and a delete cut short',
+      'Done ALE-9: its clean checkout, its sub-lead checkout and its reviewer worktree in /tmp; Canceled ALE-16: a plain /tmp folder; and a delete cut short, whose missing files git reads as uncommitted changes',
     );
     const keyOf = (dir: string) => `ALE-${/ale-?(\d+)/.exec(path.basename(dir))![1]}`;
     assert.deepEqual(
@@ -2851,7 +2801,7 @@ test('lead slots: at most maxLeads run, a live lead holds its slot, and the runn
   );
 });
 
-test('lead slots: a live sub-lead or reviewer holds a slot its lead alone leaves free, and the wait names what holds them', async () => {
+test('lead slots: a live sub-lead or reviewer holds a slot its lead alone leaves free, a session the runner did not tag holds none, and the wait names what holds them', async () => {
   const tmp = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'job-runner-slots-')));
   const agent = path.join(tmp, 'agent');
   const tmpdir = process.env.TMPDIR;
@@ -2862,8 +2812,6 @@ test('lead slots: a live sub-lead or reviewer holds a slot its lead alone leaves
     t.tag('ALE-1');
     const lead = t.dirOf(1),
       sub = `${lead}-ALE-7`;
-    // The lead's pane and its scout share its folder; the sub-lead and its own scout share the sub-lead's checkout.
-    // A person's session, which the runner did not tag, holds no slot whatever its folders.
     t.panes(['ALE-1', lead], ['ALE-1', lead], ['ALE-1', sub], ['ALE-1', sub], ['scratch', `${t.dirOf(3)}-ALE-8`]);
     await t.run('--once');
     assert.ok(
@@ -2872,7 +2820,6 @@ test('lead slots: a live sub-lead or reviewer holds a slot its lead alone leaves
     );
     assert.equal(t.leads().length, 0);
 
-    // The sub-lead ended. Its reviewer, a review.ts round, runs on.
     t.panes(['ALE-1', lead]);
     const reviews = path.join(tmp, 'job-runner-reviews');
     mkdirSync(reviews, { recursive: true });
@@ -2897,10 +2844,9 @@ test('lead slots: a live sub-lead or reviewer holds a slot its lead alone leaves
       sessionLog(agent, o.cwd ?? sub, `2026-12-18T00-00-00-000Z_${name}`, o.minutes ?? 0, o.last ?? TOOL_CALL);
     };
     round('live', { pid: process.pid, cwd: sub });
-    // Not reviewers: a dead pid, a log quiet past toolQuietMinutes, and a file from before review.ts saved its folder.
     round('dead', { pid: spawnSync('true').pid, cwd: sub });
     round('quiet', { pid: process.pid, cwd: sub, minutes: 61 });
-    round('old', { pid: process.pid });
+    round('saved-without-cwd', { pid: process.pid });
     await t.run('--once');
     assert.ok(
       t.printed.logs.includes('Not starting ALE-2 yet: all 2 lead slots are busy (1 lead, 1 reviewer)'),
@@ -2908,7 +2854,6 @@ test('lead slots: a live sub-lead or reviewer holds a slot its lead alone leaves
     );
     assert.equal(t.leads().length, 0);
 
-    // The reviewer answered. Its pid may live on, or name another process by now; its log ends on its answer.
     round('live', { pid: process.pid, cwd: sub, last: IDLE });
     await t.run('--once');
     assert.deepEqual(
@@ -3319,7 +3264,7 @@ const started = (t: ReturnType<typeof setup>) => t.leads().map((l) => /Issue (AL
 test('with over 8 GB of swap in use no lead starts, and three start in one pass once swap is low', async () => {
   const jobs = [issue(1), issue(2), issue(3)];
   const t = setup(jobs, { maxLeads: 4 });
-  t.setSwapMB(11500);
+  t.setSwapMBPerRead(11500);
   await t.run('--once');
   assert.deepEqual(started(t), []);
   assert.equal(jobs[0]!.state, 'Todo');
@@ -3328,14 +3273,14 @@ test('with over 8 GB of swap in use no lead starts, and three start in one pass 
     jobs[0]!.comments.map((c) => c.body),
     ['Seen. Waiting to start: the Mac uses 11,500 MB of swap, over the 8,192 MB limit.'],
   );
-  t.setSwapMB(1000);
+  t.setSwapMBPerRead(1000);
   await t.run('--once');
   assert.deepEqual(started(t), ['ALE-1', 'ALE-2', 'ALE-3']);
 });
 
 test('with over 4 GB of swap in use a pass starts one lead, and the next pass the next', async () => {
   const t = setup([issue(1), issue(2), issue(3)], { maxLeads: 4 });
-  t.setSwapMB(5000);
+  t.setSwapMBPerRead(5000);
   await t.run('--once');
   assert.deepEqual(started(t), ['ALE-1']);
   assert.ok(
@@ -3350,7 +3295,7 @@ test('with over 4 GB of swap in use a pass starts one lead, and the next pass th
 
 test('a pass reads swap again before each start, so swap a start adds holds the next one', async () => {
   const t = setup([issue(1), issue(2), issue(3)], { maxLeads: 4 });
-  t.setSwapMB(1000, 3000, 9000);
+  t.setSwapMBPerRead(1000, 3000, 9000);
   await t.run('--once');
   assert.deepEqual(started(t), ['ALE-1', 'ALE-2']);
   assert.ok(t.printed.logs.includes('Not starting ALE-3 yet: the Mac uses 9,000 MB of swap, over the 8,192 MB limit'));
@@ -3379,7 +3324,7 @@ test('while the backpressure file exists no lead starts, and the reply quotes it
 
 test('a ticket Linear no longer finds by id is skipped, and the poll goes on', async () => {
   const t = setup([issue(1), issue(2)]);
-  t.gone.add('id-1');
+  t.deletedMidPoll.add('id-1');
   await t.run('--once');
   assert.deepEqual(
     t.leads().map((l) => /Issue (ALE-\d)/.exec(l.input)![1]),
@@ -3397,7 +3342,6 @@ test('an existing worktree is reused, never removed', async () => {
   assert.equal(t.leads().length, 1);
 });
 
-/** Puts fake `npm` and `cp` first on PATH for one test. Each logs its call and folder; `cp` fails while `cp.fail` exists. */
 function fakeTools(root: string) {
   const bin = path.join(root, 'bin');
   mkdirSync(bin, { recursive: true });
@@ -3465,13 +3409,12 @@ test("each ticket gets a copy-on-write copy of the seed: its own .git, stash and
   assert.equal(git(two, 'stash', 'list'), '', "ALE-2 cannot see ALE-1's stash");
   git(one, 'stash', 'pop', '-q');
 
-  // A new lockfile on main reinstalls in the seed once; an unchanged one does not.
   writeFileSync(path.join(t.repo, 'package-lock.json'), '{"v":2}\n');
   git(t.repo, '-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-am', 'lockfile 2');
   git(t.repo, 'push', '-q', 'origin', 'main');
   t.addIssue(issue(3));
   await t.run('--once');
-  assert.equal(tools.npm().length, 2);
+  assert.equal(tools.npm().length, 2, 'a new lockfile on main reinstalls in the seed once');
   assert.equal(
     readFileSync(path.join(t.dirOf(3), 'node_modules', 'installed'), 'utf8').trim(),
     git(t.repo, 'rev-parse', 'HEAD'),
@@ -3510,7 +3453,6 @@ test('a pushed ticket branch is checked out again when its copy is gone, and npm
 
 test('two repos with the same folder name get their own seeds, and a seed whose origin changed is made again', async () => {
   const t = setup([issue(1), issue(2, { labels: ['other'] })]);
-  // A second repo, also named "repo", with its own origin and content.
   const other = path.join(t.root, 'other');
   mkdirSync(other);
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', path.join(other, 'origin.git')]);
@@ -3535,7 +3477,6 @@ test('two repos with the same folder name get their own seeds, and a seed whose 
       readFileSync(path.join(repo, 'work.txt'), 'utf8'),
     );
   }
-  // The config now points the label at the other repo: its old seed is not reused.
   t.config.repos['pstack-pi'] = { path: path.join(other, 'repo'), base: 'main' };
   t.addIssue(issue(3));
   await t.run('--once');
@@ -3557,35 +3498,33 @@ test('when the copy fails, the ticket gets a linked worktree and the lead hears 
   assert.ok(lead.input.includes(`write its link into ${path.join(t.config.worktreeRoot, 'copy-on-write-off')}`));
 });
 
-test("a seed copy is not raced by git maintenance that the seed's fetch started", async (c) => {
+test("a seed copy is not raced by git maintenance that the seed's fetch started, whose lock file `cp -c` lists and then cannot find (ALE-901)", async (c) => {
   const t = setup([issue(1)]);
   const tools = fakeTools(t.root);
   c.after(tools.restore);
-  // `cp -c` lists the tree, then copies it: a lock file listed and then removed fails the copy (ALE-901). This cp fails
-  // whenever a lock file sits in the source's .git, the window in which that can happen.
   writeFileSync(
     path.join(t.root, 'bin', 'cp'),
     `#!/bin/sh\nsrc="$3"; lock=$(find "$src/.git" -name '*.lock' 2>/dev/null | head -1)\nif [ -n "$lock" ]; then echo "cp: $lock: No such file or directory" >&2; exit 1; fi\nexec /bin/cp "$@"\n`,
     { mode: 0o755 },
   );
-  // Auto maintenance runs gc once the seed has two packs, and holds maintenance.lock for 2 s in gc's pre-auto-gc hook.
-  const hooks = path.join(t.root, 'hooks');
-  mkdirSync(hooks);
-  writeFileSync(path.join(hooks, 'pre-auto-gc'), '#!/bin/sh\nsleep 2\nexit 1\n', { mode: 0o755 });
-  const env = {
+  const hooksThatHoldMaintenanceLock = path.join(t.root, 'hooks');
+  mkdirSync(hooksThatHoldMaintenanceLock);
+  writeFileSync(path.join(hooksThatHoldMaintenanceLock, 'pre-auto-gc'), '#!/bin/sh\nsleep 2\nexit 1\n', {
+    mode: 0o755,
+  });
+  const gcOnceTwoPacks = {
     GIT_CONFIG_COUNT: '3',
     GIT_CONFIG_KEY_0: 'core.hooksPath',
-    GIT_CONFIG_VALUE_0: hooks,
+    GIT_CONFIG_VALUE_0: hooksThatHoldMaintenanceLock,
     GIT_CONFIG_KEY_1: 'gc.autoPackLimit',
     GIT_CONFIG_VALUE_1: '1',
     GIT_CONFIG_KEY_2: 'fetch.unpackLimit',
     GIT_CONFIG_VALUE_2: '1',
   };
-  Object.assign(process.env, env);
+  Object.assign(process.env, gcOnceTwoPacks);
   c.after(() => {
-    for (const key of Object.keys(env)) delete process.env[key];
+    for (const key of Object.keys(gcOnceTwoPacks)) delete process.env[key];
   });
-  // The repo, which the seed clones, holds one pack; origin is a commit ahead, so the seed's fetch adds a second.
   git(t.repo, 'repack', '-q', '-a', '-d');
   const ahead = path.join(t.root, 'ahead');
   execFileSync('git', ['clone', '-q', path.join(t.root, 'origin.git'), ahead], { stdio: 'ignore' });
@@ -3601,7 +3540,6 @@ test("a seed copy is not raced by git maintenance that the seed's fetch started"
 });
 
 test('copy-on-write-off keeps copies off until every ticket it names is Done or Canceled, then the next start deletes it and makes a copy', async (c) => {
-  // The file names the tickets that turned copies off. Neither is delegated to the runner, so only their state counts.
   const [why8, why9] = [
     issue(8, { state: 'Done', delegate: null }),
     issue(9, { state: 'In Progress', delegate: null }),
@@ -3629,11 +3567,10 @@ test('copy-on-write-off keeps copies off until every ticket it names is Done or 
   assert.ok(!existsSync(off), 'both tickets are closed, so the start deleted the file');
   assert.ok(isCopy(2), 'and ALE-2 is a copy with its own .git');
   assert.ok(existsSync(path.join(t.dirOf(2), 'node_modules', 'installed')), "with the seed's dependencies");
-  // A file that names no ticket keeps copies off: nothing says when its reason is gone.
   writeFileSync(off, 'copies break on this Mac\n');
   t.addIssue(issue(3));
   await t.run('--once');
-  assert.ok(!isCopy(3));
+  assert.ok(!isCopy(3), 'a file that names no ticket keeps copies off, as nothing says when its reason is gone');
   assert.ok(existsSync(off));
 });
 
@@ -3641,7 +3578,6 @@ test('copiesOff keeps a reason a lead writes while Linear answers about the old 
   const worktreeRoot = mkdtempSync(path.join(os.tmpdir(), 'copies-off-'));
   const off = path.join(worktreeRoot, 'copy-on-write-off');
   writeFileSync(off, 'https://linear.app/x/issue/ALE-8\n');
-  // ALE-8 is Done, and while Linear answers that, a lead writes in its own open ALE-9.
   const closed = (key: string) => {
     if (key === 'ALE-8') writeFileSync(off, 'https://linear.app/x/issue/ALE-9\n');
     return Promise.resolve(key === 'ALE-8');
@@ -3651,7 +3587,7 @@ test('copiesOff keeps a reason a lead writes while Linear answers about the old 
   assert.deepEqual(readdirSync(worktreeRoot), ['copy-on-write-off'], 'and nothing else is left behind');
 });
 
-test('a repo with its own worktreeRoot gets its ticket worktrees there and finds them again; state, running.json and other repos stay under the top-level root', async () => {
+test('a repo with its own worktreeRoot gets its ticket worktrees there and finds them again after a rename; state, running.json and other repos stay under the top-level root', async () => {
   const mine = issue(1);
   const theirs = issue(2, { labels: ['work'] });
   const t = setup([mine, theirs], { maxLeads: 3 });
@@ -3682,7 +3618,6 @@ test('a repo with its own worktreeRoot gets its ticket worktrees there and finds
     ['.seeds', 'job-ale-2-job-number-2'],
     'the seed it copies from sits beside it, on the same disk',
   );
-  // A renamed ticket keeps its folder: the runner looks for it under the repo's root.
   theirs.title = 'Renamed';
   theirs.comments.push({ id: 'h1', body: 'Go on.', createdAt: later(), user: { name: ALEX } });
   t.setLive('ALE-2');
@@ -3704,10 +3639,9 @@ test('a repo with its own worktreeRoot gets its ticket worktrees there and finds
   assert.deepEqual(readdirSync(own), ['.seeds', 'job-ale-2-job-number-2']);
 });
 
-test('a merge: false repo tells its lead that Alex merges and sets JOB_RUNNER_NO_MERGE for it and its tmux session; any other repo clears it', async () => {
+test('a merge: false repo tells its lead that Alex merges and sets JOB_RUNNER_NO_MERGE for it and its tmux session; any other repo clears it, even when the runner has it set', async () => {
   const t = setup([issue(1), issue(2, { labels: ['work'] })], { maxLeads: 3 });
   t.config.repos.work = { path: t.repo, base: 'main', merge: false };
-  // A stray value in the runner's own environment must not reach a lead that merges.
   process.env.JOB_RUNNER_NO_MERGE = '1';
   try {
     await t.run('--once');
@@ -3739,7 +3673,6 @@ test('a lead, and its tmux session, get the command that runs a step in the heav
     t.tmux().some((a) => a.join(' ') === `set-environment -t =ALE-1 JOB_RUNNER_HEAVY_SLOT ${slot}`),
     'subagent windows and sub-leads get it too',
   );
-  // heavy-slot needs the macOS lockf, so on Linux CI the test stops at the mirror.
   if (!existsSync('/usr/bin/lockf')) return;
   const lock = path.join(mkdtempSync(path.join(os.tmpdir(), 'heavy-slot-')), 'lock');
   const out = execFileSync('sh', ['-c', `${slot} -- sh -c 'echo "$HEAVY_SLOT"'`], {
@@ -4046,7 +3979,6 @@ test('a comment posted while the runner makes the repo checkout after a no-repo 
     await t.ticket(path.join(t.config.worktreeRoot, 'job-ale-1'), 'label', 'pstack-pi'),
     'Labeled ALE-1 pstack-pi.',
   );
-  // The copy waits for the test, as a slow checkout does, so Alex comments after the runner read Linear and before the lead starts.
   const [bin, copying, go] = ['bin', 'copying', 'go'].map((name) => path.join(t.root, name)) as [
     string,
     string,
@@ -4372,11 +4304,7 @@ test(
         [],
       );
     } finally {
-      try {
-        execFileSync('tmux', ['-L', socket, 'kill-server'], { stdio: 'ignore' });
-      } catch {
-        /* already gone */
-      }
+      spawnSync('tmux', ['-L', socket, 'kill-server'], { stdio: 'ignore' });
     }
   },
 );
@@ -4527,7 +4455,6 @@ test('a client that sends part of a body and drops the socket does not stop the 
   }
 });
 
-/** Writes the lead's session log with `texts` as user messages, as Pi does once it hands a typed message over. */
 function leadLog(agent: string, dir: string, texts: string[]) {
   const id = readFileSync(path.join(dir, '.runner', 'session-id'), 'utf8').trim();
   const folder = path.join(agent, 'sessions', `--${realpathSync(dir).replace(/^\//, '').replace(/[/:]/g, '-')}--`);
@@ -4540,7 +4467,6 @@ function leadLog(agent: string, dir: string, texts: string[]) {
   );
 }
 
-/** A live lead with a fake pane, a session log folder, and a sub-issue Alex can comment on. */
 async function liveLead() {
   const job = issue(1, { state: 'In Progress' });
   const t = setup([job]);
@@ -4694,7 +4620,7 @@ test('the heartbeat finds live leads from tagged tmux sessions, after a restart 
   }
 });
 
-test('deploy moves a detached runner checkout to origin/main, says whether the runner code changed, and leaves a branch alone', async () => {
+test('deploy moves a detached runner checkout to origin/main, says whether the runner code changed, refuses local edits, which git alone would carry along, and leaves a branch alone', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'job-runner-deploy-'));
   const [origin, dev, checkout] = ['origin.git', 'dev', 'checkout'].map((name) => path.join(root, name)) as [
     string,
@@ -4731,7 +4657,6 @@ test('deploy moves a detached runner checkout to origin/main, says whether the r
   assert.equal(await deploy(checkout), true, 'a runner code change needs a restart');
   assert.equal(head(), code);
 
-  // Edits that do not touch the merged files: git alone would carry them forward onto the new commit.
   for (const stage of [false, true]) {
     writeFileSync(path.join(checkout, 'runner/runner.ts'), 'hand patch\n');
     if (stage) git(checkout, 'add', 'runner/runner.ts');

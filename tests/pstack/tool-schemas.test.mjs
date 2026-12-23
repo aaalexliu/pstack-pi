@@ -32,10 +32,8 @@ function registeredTools() {
   return { tools, appended };
 }
 
-/** Pi's Anthropic provider keeps only these fields for a non-strict tool.
- * @param {unknown} schema
- */
-function anthropicProjection(schema) {
+/** @param {unknown} schema */
+function fieldsPiSendsAnthropicForNonStrictTool(schema) {
   /** @type {{ properties?: Record<string, Action>, required?: string[] }} */
   const json = parseJson(JSON.stringify(schema));
   return {
@@ -55,7 +53,7 @@ function actionLiterals(action) {
 test('pstack_todo stays visible to Anthropic and rejects a bad call', async () => {
   const { tools } = registeredTools();
   const tool = registered(tools, 'pstack_todo');
-  const projection = anthropicProjection(tool.parameters);
+  const projection = fieldsPiSendsAnthropicForNonStrictTool(tool.parameters);
   assert.deepEqual(actionLiterals(projection.properties.action), ['get', 'set', 'add', 'complete']);
   assert.notEqual(projection.properties.items, undefined);
   assert.notEqual(projection.properties.item, undefined);
@@ -138,7 +136,7 @@ test('pstack_config stays visible to Anthropic and rejects a bad call', async (t
   });
 
   const tool = registered(registeredTools().tools, 'pstack_config');
-  const projection = anthropicProjection(tool.parameters);
+  const projection = fieldsPiSendsAnthropicForNonStrictTool(tool.parameters);
   assert.deepEqual(actionLiterals(projection.properties.action), ['get', 'list-models']);
   assert.deepEqual(projection.required, ['action']);
 

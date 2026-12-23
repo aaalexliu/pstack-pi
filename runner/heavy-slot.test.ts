@@ -6,7 +6,6 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 
 const HEAVY_SLOT = path.join(import.meta.dirname, 'heavy-slot');
-/** Every process group a test starts, killed at the end so a failed test leaves no orphans. */
 const groups = new Set<number>();
 const killGroup = (pid: number) => {
   try {
@@ -19,10 +18,8 @@ after(() => {
   for (const pid of groups) killGroup(pid);
 });
 const skip = !existsSync('/usr/bin/lockf') && 'heavy-slot needs the macOS lockf';
-/** How long an answer "at once" may take: a loaded Mac starts heavy-slot's processes slowly, yet it stays well under the 10 s and 20 s waits it is told apart from. */
 const AT_ONCE_MS = 5000;
 
-/** A lock file, a backpressure file and a log that each run's command appends to. */
 function setup() {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'heavy-slot-'));
   const log = path.join(dir, 'log');
@@ -34,7 +31,6 @@ function setup() {
   };
   delete env.HEAVY_SLOT;
   const lines = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []);
-  /** Starts `heavy-slot` in its own process group; `done` resolves with its exit code and stderr, or kills the group and rejects after 15 s. */
   const run = (...args: string[]) => {
     const child = spawn(HEAVY_SLOT, args, { env, cwd: dir, detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
@@ -54,17 +50,14 @@ function setup() {
     });
     return { child, done, stderr: () => stderr };
   };
-  /** Runs `body` as KEY's heavy step, logging its start and end; `opts` go between KEY and `--`, such as `--wait 5`. */
   const step = (key: string, body: string, ...opts: string[]) =>
     run('run', key, ...opts, '--', 'sh', '-c', `echo "${key} start" >> "$0"; ${body}; echo "${key} end" >> "$0"`, log);
-  /** Writes, or with null removes, the backpressure file `runner/slowdown.ts` keeps while the Mac is slowed down. */
   const slowDown = (why: string | null) =>
     why === null ? rmSync(backpressure, { force: true }) : writeFileSync(backpressure, why);
   return { lines, run, step, slowDown, backpressure };
 }
 
-/** Kills a run's process group and waits for it to end. */
-async function stop(run: { child: { pid?: number | undefined }; done: Promise<unknown> }) {
+async function killAndWait(run: { child: { pid?: number | undefined }; done: Promise<unknown> }) {
   process.kill(-run.child.pid!, 'SIGKILL');
   await run.done;
 }
@@ -90,19 +83,17 @@ test(
     assert.equal(second.code, 75);
     assert.match(second.stderr, /ALE-2 did not start.* held by ALE-1 since \d+:\d\d [AP]M \w+ \(0 min\)/);
     assert.deepEqual(t.lines(), ['ALE-1 start'], 'the second run started while the first held the slot');
-    await stop(holder);
+    await killAndWait(holder);
   },
 );
 
 test(
-  'a run with --wait SECONDS waits that long for a busy slot, even when it starts late in a second, then exits 75 (ALE-803, ALE-853)',
+  'a run with --wait SECONDS waits that long for a busy slot, even when it starts late in a second, where a 2 s wait once ended after 1.1 s, then exits 75 (ALE-803, ALE-853)',
   { skip },
   async () => {
     const t = setup();
     const holder = t.step('ALE-1', 'exec sleep 120');
     await until(() => t.lines().includes('ALE-1 start'));
-    // A run started just before a second ticked over once gave up after 1.1 s on a 2 s wait (ALE-853),
-    // so start waiters across the end of one second.
     await until(() => Date.now() % 1000 < 500, 2000);
     const waiters = [];
     for (const at of [900, 915, 930, 945, 960, 975, 990]) {
@@ -115,8 +106,6 @@ test(
       );
     }
     for (const w of await Promise.all(waiters)) {
-      // It polls once a second, so it may go up to 2 s past its limit, and a loaded Mac stretches each poll: under swap
-      // one gave up after 5.1 s (ALE-1386). The upper bound only catches a run that ignores its limit.
       assert.ok(
         w.waited >= 2000 && w.waited < 10_000,
         `a run started ${w.at} ms into a second waited ${w.waited} ms for a 2 s limit`,
@@ -125,7 +114,7 @@ test(
       assert.match(w.stderr, /did not start.* held by ALE-1 since /);
     }
     assert.deepEqual(t.lines(), ['ALE-1 start']);
-    await stop(holder);
+    await killAndWait(holder);
   },
 );
 
@@ -161,7 +150,7 @@ test(
     await until(() => a.stderr() !== '');
     const b = t.step('ALE-B', 'sleep 1', '--wait', '20');
     await until(() => b.stderr() !== '');
-    await stop(holder);
+    await killAndWait(holder);
     const c = t.step('ALE-C', 'true', '--wait', '20');
     const runs = await Promise.all([a.done, b.done, c.done]);
     assert.deepEqual(
@@ -209,8 +198,8 @@ test(
       late.stderr,
       /^heavy-slot: ALE-2 did not start: the heavy slot is busy, held by ALE-1 since .*\(0 min\), and ALE-2 is number 3 in line, after ALE-A, ALE-B\. /,
     );
-    await stop(a);
-    await stop(holder);
+    await killAndWait(a);
+    await killAndWait(holder);
     assert.equal((await b.done).code, 0);
     assert.deepEqual(t.lines(), ['ALE-1 start', 'ALE-B start', 'ALE-B end']);
   },
@@ -218,8 +207,8 @@ test(
 
 test('a CPU burner the holder left running keeps the slot until it ends', { skip }, async () => {
   const t = setup();
-  // The burner closes stderr, so the first run's `done` resolves when its shell ends, not when the burner does.
-  const first = t.step('ALE-1', '(sleep 1; echo "ALE-1 burner end" >> "$0") 2>/dev/null & true');
+  const burnerThatLetsGoOfStderr = '(sleep 1; echo "ALE-1 burner end" >> "$0") 2>/dev/null & true';
+  const first = t.step('ALE-1', burnerThatLetsGoOfStderr);
   assert.equal((await first.done).code, 0);
   const second = await t.step('ALE-2', 'true', '--wait', '10').done;
   assert.equal(second.code, 0);
@@ -227,14 +216,12 @@ test('a CPU burner the holder left running keeps the slot until it ends', { skip
   assert.deepEqual(t.lines(), ['ALE-1 start', 'ALE-1 end', 'ALE-1 burner end', 'ALE-2 start', 'ALE-2 end']);
 });
 
-test('a killed heavy run does not block the next', { skip }, async () => {
+test('a killed heavy run does not block the next, which starts without --wait', { skip }, async () => {
   const t = setup();
-  // exec, so no fork races the group kill and leaves a sleep holding the slot.
   const first = t.step('ALE-1', 'exec sleep 30');
   await until(() => t.lines().includes('ALE-1 start'));
   process.kill(-first.child.pid!, 'SIGKILL');
   await first.done;
-  // With no --wait, a run that found the slot busy would exit 75 at once, so exit 0 shows the killed holder let it go.
   assert.equal((await t.step('ALE-2', 'true').done).code, 0);
   assert.deepEqual(t.lines().slice(-2), ['ALE-2 start', 'ALE-2 end']);
 });
@@ -250,7 +237,7 @@ test(
     );
     await until(() => t.lines().includes('inner ALE-1'));
     assert.equal((await t.run('run', 'ALE-2', '--', 'true').done).code, 75);
-    await stop(outer);
+    await killAndWait(outer);
   },
 );
 
@@ -288,11 +275,8 @@ test(
   { skip },
   async () => {
     const t = setup();
-    // The holder's own heavy-slot step runs only once the Mac is slowed down.
-    const holder = t.step(
-      'ALE-1',
-      `until [ -e "$JOB_RUNNER_BACKPRESSURE" ]; do sleep 0.1; done; "${HEAVY_SLOT}" run ALE-1 -- sh -c 'echo "inner $HEAVY_SLOT" >> "$0"' "$0"`,
-    );
+    const innerRunOnceSlowedDown = `until [ -e "$JOB_RUNNER_BACKPRESSURE" ]; do sleep 0.1; done; "${HEAVY_SLOT}" run ALE-1 -- sh -c 'echo "inner $HEAVY_SLOT" >> "$0"' "$0"`;
+    const holder = t.step('ALE-1', innerRunOnceSlowedDown);
     await until(() => t.lines().includes('ALE-1 start'));
     const waiter = t.step('ALE-2', 'true', '--wait', '20');
     await until(() => waiter.stderr() !== '');

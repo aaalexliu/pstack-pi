@@ -28,11 +28,10 @@ function custom(data) {
 }
 
 /**
- * Pi runs every handler an extension registers for an event; this runs both and returns the first defined result.
  * @param {Handler | undefined} first @param {Handler} next
  * @returns {Handler}
  */
-const chain = (first, next) =>
+const runBothHandlersAsPiDoes = (first, next) =>
   first
     ? async (event, ctx) => {
         const result = await first(event, ctx);
@@ -187,7 +186,7 @@ test('registered tool follows session branches and persists only mutations', asy
   const pi = {
     registerCommand() {},
     on(/** @type {string} */ name, /** @type {Handler} */ handler) {
-      handlers.set(name, chain(handlers.get(name), handler));
+      handlers.set(name, runBothHandlersAsPiDoes(handlers.get(name), handler));
     },
     registerTool(/** @type {Tool} */ value) {
       tools.set(value.name, value);
@@ -276,7 +275,7 @@ test('codemode rules tell the model to keep each result under the output cap', a
   const handlers = new Map();
   const pi = {
     on(/** @type {string} */ name, /** @type {Handler} */ handler) {
-      handlers.set(name, chain(handlers.get(name), handler));
+      handlers.set(name, runBothHandlersAsPiDoes(handlers.get(name), handler));
     },
     registerTool() {},
     registerCommand() {},

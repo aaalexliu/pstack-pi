@@ -10,7 +10,6 @@ const budget = JSON.parse(read('./budget.json')) as {
 const wayOut =
   'get Alex to raise it in the decision log of ~/dev/agent-memory/orchestration/README.md, then raise it in runner/budget.json';
 
-/** The first three count rows of the mechanism ledger in the README; the last counts the `Config` type. */
 const counts: Record<string, { one: string; many: string; count: number }> = {
   writes: { one: 'write or process', many: 'writes and processes in the ledger', count: tables.writes.length },
   facts: { one: 'remembered fact', many: 'remembered facts in the ledger', count: tables.facts.length },

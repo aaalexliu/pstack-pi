@@ -70,10 +70,10 @@ export async function startConcurrentProvider(routes) {
               ? /** @type {{ type: string; text?: string; }} */ (content[0]).text
               : undefined;
         assert.ok(typeof marker === 'string', 'Expected exact final user marker');
-        // A subagent child gets its task wrapped in instructions, so a marker may also be one whole line of the message.
-        const lines = marker.split('\n').filter((line) => scripts.has(line));
+        const markerLines = marker.split('\n').filter((line) => scripts.has(line));
         const script =
-          scripts.get(marker) ?? (lines.length === 1 ? scripts.get(/** @type {string} */ (lines[0])) : undefined);
+          scripts.get(marker) ??
+          (markerLines.length === 1 ? scripts.get(/** @type {string} */ (markerLines[0])) : undefined);
         assert.ok(script, 'Unknown final user marker');
         const step = script.steps[script.next++];
         assert.ok(step, 'Route exhausted');

@@ -6,7 +6,6 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 
 const SCREEN_LOCK = path.join(import.meta.dirname, 'screen-lock');
-/** Every process group a test starts, killed at the end so a failed test leaves no orphans. */
 const groups = new Set<number>();
 const killGroup = (pid: number) => {
   try {
@@ -20,13 +19,6 @@ after(() => {
 });
 const skip = !existsSync('/usr/bin/lockf') && 'screen-lock needs the macOS lockf';
 
-/**
- * A lock file, a log, and a fake caffeinate that logs its flags, so tests never wake the display. It runs the command as its
- * child, so killing screen-lock can leave the command running. The real one keeps the command at screen-lock's pid.
- * A fake ioreg prints the console session the way macOS does: locked while the file `locked` (the password prompt) or
- * `shield` exists in the test folder. `shield` is the lock screen that display sleep raises with screenLock off: the fake
- * caffeinate drops it when called as `caffeinate -u -t N`, as user activity drops the real one without a password.
- */
 function setup() {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'screen-lock-'));
   mkdirSync(path.join(dir, 'bin'));
@@ -50,7 +42,6 @@ function setup() {
     PATH: `${path.join(dir, 'bin')}:${process.env.PATH}`,
   };
   const lines = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []);
-  /** Starts `screen-lock` in its own process group; `done` resolves with its exit code and stderr, or kills the group and rejects after 15 s. */
   const run = (...args: string[]) => {
     const child = spawn(SCREEN_LOCK, args, { env, cwd: dir, detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
@@ -105,7 +96,6 @@ test('two concurrent runs take turns, and the second says who holds the screen',
 
 test('a killed command does not block the next run', { skip }, async () => {
   const t = setup();
-  // exec, so no fork races the group kill and leaves a sleep holding the screen.
   const first = t.step('ALE-1', 'exec sleep 30');
   await until(() => t.lines().includes('ALE-1 start'));
   process.kill(-first.child.pid!, 'SIGKILL');
@@ -142,7 +132,6 @@ test(
     t.lockConsole();
     const started = Date.now();
     const locked = await t.step('ALE-1', 'true').done;
-    // It retries for about half a second by design; 5 s leaves room for a loaded Mac and still fails a run that waits for an unlock.
     assert.ok(Date.now() - started < 5000, 'the locked run waited for an unlock');
     assert.notEqual(locked.code, 0);
     assert.match(

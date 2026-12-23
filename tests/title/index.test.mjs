@@ -18,10 +18,7 @@ function reply(text, stopReason = 'stop') {
 /** @typedef {ReturnType<typeof reply>} Reply */
 /** @typedef {{ model: typeof opus, context: { messages: { content: string }[] }, options: { signal: AbortSignal } }} Call */
 
-/**
- * A fake Pi with one session. `answer(call)` returns the model's reply for a request.
- * @param {{ name?: string, entries?: object[], branch?: object[], model?: typeof opus, mode?: string, hasUI?: boolean, haikuAuth?: boolean, answer?: (call: Call) => Reply | Promise<Reply> }} options
- */
+/** @param {{ name?: string, entries?: object[], branch?: object[], model?: typeof opus, mode?: string, hasUI?: boolean, haikuAuth?: boolean, answer?: (call: Call) => Reply | Promise<Reply> }} options */
 function harness({
   name,
   entries = [],
