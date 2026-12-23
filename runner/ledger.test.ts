@@ -36,7 +36,7 @@ test('the ledger lists every Linear mutation and every tmux command that changes
 
 test('every function a ledger row names is still in the code', () => {
   for (const row of Object.values(tables).flat()) {
-    assert.equal(row.length, 4, `the row "${row[0]}" needs 4 cells`);
+    assert.equal(row.length, 3, `the row "${row[0]}" needs 3 cells`);
     const where = ticks(row[1]);
     assert.ok(where.length, `the row "${row[0]}" names no function`);
     for (const name of where) assert.match(code, new RegExp(`\\b${name}\\b`), `the row "${row[0]}" names ${name}, which the code no longer has`);
