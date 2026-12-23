@@ -4,7 +4,8 @@
 
 | Script | Use |
 | --- | --- |
-| `npm run test:fast` | Day-to-day iteration |
+| `npm run static` | `typecheck`, `sync:check` and `check:content`, with no tests |
+| `npm run test:fast` | Every suite but the packed real-Pi tests |
 | `npm test` or `npm run test:full` | Full suite, the same one `npm run check` and CI run |
 | `npm run test:pi` | Pi harness tests and packed real-Pi tests |
 | `npm run test:pi:unit` | Pi harness tests without launching Pi |
@@ -13,34 +14,27 @@
 
 `scripts/run-tests.mjs` discovers test files. New files under `tests/pi/` default to the packed suite unless listed in `PI_UNIT_TESTS`. It also runs the interactive-subagents subtree's files listed in `SUBTREE_TESTS`. It drops `PI_SUBAGENT_*` and `PI_DENY_TOOLS` from the test environment, so tests run from inside a subagent still see a root Pi.
 
-`npm run check` runs `typecheck`, `sync:check`, `check:content`, and `npm test` in that order. CI runs the same command in the checkout and in a clean Git archive with no `.git` directory. A second CI job, `runner`, runs `node --test runner/*.test.ts` on Node 24; `npm run check` does not run those tests. Both jobs run on Ubuntu, where tests that need the macOS `lockf` or zsh skip, so a third job, `macos`, runs `test:fast` and the runner suite on macOS. It names an Intel machine because GitHub often has no free Apple-chip one: on 2026-12-22, 6 of 15 short Apple-chip jobs failed after 15 minutes with no machine, and 0 of 16 Intel jobs did.
+`npm run check` runs `npm run static`, then `npm test`. CI runs the same command in the checkout and in a clean Git archive with no `.git` directory. A second CI job, `runner`, runs `node --test runner/*.test.ts` on Node 24; `npm run check` does not run those tests. Both jobs run on Ubuntu, where tests that need the macOS `lockf` or zsh skip, so a third job, `macos`, runs `test:fast` and the runner suite on macOS. It names an Intel machine because GitHub often has no free Apple-chip one: on 2026-12-22, 6 of 15 short Apple-chip jobs failed after 15 minutes with no machine, and 0 of 16 Intel jobs did.
 
-CI runs once for each push to a pull request, and once for each push to `main`. A push to a branch with no pull request runs nothing.
+CI runs once for each push to a pull request, and once for each push to `main`. A push to a branch with no pull request runs nothing. The `macos` job takes about 16 minutes, the others under 5.
 
-## Choose local checks by change
+## Before you push
 
-Use this table before committing or pushing. A docs-only push does not require `npm test` or `npm run check` locally. CI still runs the full suite in both environments.
+Two steps, for any change:
 
-| Change | Required local checks |
-| --- | --- |
-| Docs-only prose in guides, `AGENTS.md`, or test documentation | `npm run sync:check`, `npm run check:content`, and `git diff --check` |
-| Skill or agent prompt text, sync transforms, sync/content scripts, or non-packed tests | `npm run typecheck`, `npm run sync:check`, `npm run check:content`, `npm run test:fast`, and `git diff --check` |
-| Runtime, packaging, packed-Pi tests, or test-runner changes | `npm run check` and `git diff --check` |
-| Anything under `runner/`: code, tests, prompts, or docs | `node --test runner/*.test.ts` and `git diff --check`, plus the checks of any other row the change matches |
+1. Run `.agents/verify`. It runs the runner budget test, `npm run static` and `git diff --check`, takes a few seconds, and runs no suite.
+2. If you changed code or tests, run the test files that cover the change, by name, on Node 24:
 
-Use the strongest gate for mixed changes. `npm run check` does not run the runner suite, so a `runner/` change needs it on top of any other gate; the runner tests read `runner/README.md`, so prose there counts too. Markdown is not automatically docs-only: skill and agent prompts are product inputs. Changes to frontmatter that affect discovery, tools, or model selection belong in the full-check row.
+   ```sh
+   node --test runner/review.test.ts
+   node --test tests/pstack/search-guard.test.mjs
+   ```
 
-Run the full check when a change affects any of:
+   `runner/runner.test.ts` is most of the runner suite, so pick the tests you need from it with `--test-name-pattern`.
 
-- `extensions/subagent/**`, `extensions/interactive-subagents/**`, or `extensions/pstack/**` runtime behavior
-- packed tests under `tests/pi/**`, their shared harness, or test orchestration such as `scripts/run-tests.mjs`
-- dependencies, the supported Pi/Node versions, pack membership, package exposure, or profile isolation
-- timeouts, parallelism, the spawning rule, `pi` resolution on `PATH`, or parent signal handling
-- live progress, card, or usage reporting through real Pi
+Then push to a pull request, a draft if it is not ready, and read its checks. CI runs every suite on it, so do not run a full suite on alex-m1: one fills the Mac for minutes and holds up other work. Elsewhere, `npm run check` runs what the CI job `check` runs in the checkout.
 
-Use `npm run test:pi` for focused iteration on those paths. A passing full check need not run again after a prose-only follow-up; run the docs-only checks on the final tree instead. Do not reuse a previous result after changing code, package metadata, or executable test inputs.
-
-Packed-Pi timeouts caused by other local sessions loading the machine are not product bugs. Re-run `test:pi` alone on a quiet machine before chasing a flake.
+Packed-Pi timeouts caused by other local sessions loading the machine are not product bugs. Rerun the failing file alone before chasing a flake.
 
 A `test:fast` failure seen only on a busy machine comes from a test that races a fixed time. `scripts/test-under-load.sh [runs] [yes processes] [minimum load]` reproduces it: it runs `test:fast` 10 times in a row beside 20 `yes` processes once the load average passes 50, and prints the failing tests of each failed run.
 
