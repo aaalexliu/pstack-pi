@@ -13,7 +13,7 @@
 | `npm test` or `npm run test:full` | Full suite, the same one `npm run check` and CI run |
 | `npm run test:pi` | Pi harness tests and packed real-Pi tests |
 | `npm run test:pi:unit` | Pi harness tests without launching Pi |
-| `node scripts/poteto-fanout.mjs` | For each Pi session that ran `/skill:poteto-mode`: the subagents it started, the most that ran at once, and which of them tried to start their own. It counts every branch of a session; `--help` lists its arguments |
+| `node scripts/poteto-fanout.mjs` | For each Pi session that ran `/skill:poteto-mode`: the subagents it started, the most that ran at once, and which of them tried to start their own. It counts every branch of a session, skips a session that only lists the skill among others, and ignores a last line that Pi has not finished writing. `--help` lists its arguments |
 | `scripts/check-python.sh` | Ruff's lint and format, a check for `#` comments, and basedpyright on our Python files. Needs `uv` |
 
 `test:fast` runs the sync, content, pstack, subagent, profiles, title, recap, media, interactive-subagents, and Pi harness test files in one Node test invocation. Files keep separate processes and run concurrently. It skips packed real-Pi tests. `npm test` runs that same set, then the packed tests without repeating the harness tests.
