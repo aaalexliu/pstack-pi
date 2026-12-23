@@ -790,6 +790,7 @@ const testFile = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 const noValueFlags = new Set([
   '--run',
   '--watch',
+  '-w',
   '--coverage',
   '--ui',
   '--passWithNoTests',
@@ -816,7 +817,8 @@ const option = (word: Word | undefined): boolean =>
 const notFilter = /^(?:run|watch|dev|related|bench|list|true|false|\.|\$.*)$/u;
 
 // Whether a test run picks its tests: it names a test file, or gives vitest or jest any filter word. vitest ignores the
-// words after `--`.
+// words after `--`. A jest option such as `--testPathIgnorePatterns a b` takes every word after it, so only the words before
+// jest's first option count.
 function picksTests(words: Word[]): boolean {
   const picks = (list: Word[], matches: (text: string) => boolean): boolean =>
     list.some(
@@ -826,7 +828,8 @@ function picksTests(words: Word[]): boolean {
   const runner = words.findLastIndex((word) => suiteRunners.has(base(word.text)));
   if (runner === -1) return false;
   const args = words.slice(runner);
-  const end = args.findIndex((word) => word.text === '--');
+  const jest = base(args[0].text) === 'jest';
+  const end = args.findIndex((word) => (jest ? word.text.startsWith('-') : word.text === '--'));
   return picks(end === -1 ? args : args.slice(0, end), (text) => !notFilter.test(text));
 }
 
