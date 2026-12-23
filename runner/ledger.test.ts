@@ -14,9 +14,9 @@ test('the ledger lists every Config field, and no field that is gone', () => {
 
 test('the ledger lists every state file the runner names', () => {
   const names = [
-    ...all(/\brf\(w, '([^']+)'\)/g, runner),
-    ...all(/'\.runner', '([^']+)'/g, runner),
-    ...all(/path\.join\(config\.worktreeRoot, '([^']+)'/g, runner),
+    ...all(/\brf\(\s*w,\s*'([^']+)',?\s*\)/g, runner),
+    ...all(/'\.runner',\s*'([^']+)'/g, runner),
+    ...all(/path\.join\(\s*config\.worktreeRoot,\s*'([^']+)'/g, runner),
   ];
   assert.ok(names.includes('session-id') && names.includes('running.json') && names.includes('.state'), 'the state file names did not parse');
   const listed = tables.facts.map((row) => row[0]).join('\n');
@@ -29,7 +29,7 @@ test('the ledger lists every Linear mutation and every tmux command that changes
   assert.ok(mutations.includes('issueCreate'), 'the Linear mutations did not parse');
   for (const name of mutations) assert.ok(listed.includes(`\`${name}\``), `the ledger has no row for the Linear mutation ${name}`);
   const readOnly = ['has-session', 'list-sessions', 'list-panes'];
-  const tmux = [...all(/bin\('tmux'\), \['([a-z-]+)'/g, runner), ...all(/\b(set-environment)\b/g, runner)];
+  const tmux = [...all(/bin\('tmux'\),\s*\[\s*'([a-z-]+)'/g, runner), ...all(/\b(set-environment)\b/g, runner)];
   assert.ok(tmux.includes('new-session'), 'the tmux commands did not parse');
   for (const name of tmux.filter((verb) => !readOnly.includes(verb))) assert.ok(listed.includes(`\`${name}`), `the ledger has no row for tmux ${name}`);
 });
