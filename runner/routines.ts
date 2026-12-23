@@ -1,5 +1,6 @@
 import { routineTransport, type Fetch } from './linear.ts';
 import { issueCreate } from './linear-writes.ts';
+import { marks } from './marks.ts';
 
 export type Routine = { name: string; schedule: string; repo: string; title: string; prompt: string };
 type Setup = { linearTokenCommand: string; team: string; runnerUser: string; routines?: Routine[] };
@@ -35,7 +36,6 @@ export function startHold(description: string, now: Date): string | null {
     : null;
 }
 
-export const ROUTINE_MARK = 'runner-routine ';
 const pad = (n: number) => String(n).padStart(2, '0');
 
 export async function createDueRoutines(config: Setup, fetchFn: Fetch, now = new Date(), timeoutMs = 30_000) {
@@ -44,7 +44,7 @@ export async function createDueRoutines(config: Setup, fetchFn: Fetch, now = new
   for (const r of routines) {
     try {
       const due = lastDue(r.schedule, now);
-      const mark = `${ROUTINE_MARK}${r.name} ${due.toISOString()}`;
+      const mark = `${marks.routine}${r.name} ${due.toISOString()}`;
       const found = await gql<{ issues: { nodes: unknown[] } }>(
         'query Marked($team: String!, $mark: String!) { issues(first: 1, includeArchived: true, filter: { team: { key: { eq: $team } }, description: { contains: $mark } }) { nodes { id } } }',
         { team: config.team, mark },

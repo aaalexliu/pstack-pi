@@ -1,5 +1,7 @@
 import type { Config, Ticket } from './runner.ts';
 import { commentCreate, commentUpdate, issueUpdate, reactionCreate } from './linear-writes.ts';
+import { marks } from './marks.ts';
+import { newMemory, type Memory } from './memory.ts';
 import { sleep } from './timers.ts';
 import { routineTokenCommand, tokenCommand } from './writes.ts';
 
@@ -57,10 +59,9 @@ export type Event = {
   issue?: string;
   comment?: { id: string; issueId: string; thread: string; reacted: boolean; url?: string };
 };
-const EYES = 'eyes';
 const NEWEST = 'updatedAt comments(first: 1) { nodes { createdAt } }';
-export const ASK_LEAD = /^\*\*Needs (Alex|@[^\s*]+):\*\*\s*/;
-const ISSUE_FIELDS = `assignee { name } asked: comments(first: 1, filter: { or: [{ body: { startsWith: "**Needs Alex:**" } }, { body: { startsWith: "**Needs @" } }], user: { name: { eq: $user } } }) { nodes { createdAt } } answered: comments(first: 1, filter: { user: { name: { eq: $alex } } }) { nodes { createdAt } } id identifier title description url createdAt priority state { type } labels { nodes { name } } ${NEWEST} children(first: 100) { nodes { id identifier title url createdAt ${NEWEST} } pageInfo { hasNextPage } } inverseRelations(first: 50) { nodes { type issue { id identifier url state { type } } } pageInfo { hasNextPage } }`;
+const ASK_STARTS = marks.ask.starts.map((start) => `{ body: { startsWith: "${start}" } }`).join(', ');
+const ISSUE_FIELDS = `assignee { name } asked: comments(first: 1, filter: { or: [${ASK_STARTS}], user: { name: { eq: $user } } }) { nodes { createdAt } } answered: comments(first: 1, filter: { user: { name: { eq: $alex } } }) { nodes { createdAt } } id identifier title description url createdAt priority state { type } labels { nodes { name } } ${NEWEST} children(first: 100) { nodes { id identifier title url createdAt ${NEWEST} } pageInfo { hasNextPage } } inverseRelations(first: 50) { nodes { type issue { id identifier url state { type } } } pageInfo { hasNextPage } }`;
 export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 export const newest = (i: Newest) => [i.updatedAt, ...i.comments.nodes.map((c) => c.createdAt)].sort().at(-1)!;
 
@@ -139,7 +140,7 @@ function eventsOf(config: Config, key: string, id: string, comments: Comment[], 
           issueId: id,
           thread: c.parentId ?? c.id,
           url: c.url,
-          reacted: !!c.reactions?.some((r) => r.emoji === EYES && r.user?.name === config.runnerUser),
+          reacted: !!c.reactions?.some((r) => r.emoji === marks.reaction && r.user?.name === config.runnerUser),
         },
       })),
     ...history
@@ -230,7 +231,7 @@ async function eventsSince(
 
 async function statusCommentOf(config: Config, gql: Gql, id: string): Promise<Comment | undefined> {
   const { issue } = await gql<{ issue: { comments: { nodes: Comment[] } } }>(
-    `query StatusComment($id: String!) { issue(id: $id) { comments(first: 10, filter: { body: { startsWith: "**Runner:**" } }) { nodes { ${COMMENT} } } } }`,
+    `query StatusComment($id: String!) { issue(id: $id) { comments(first: 10, filter: { body: { startsWith: "${marks.statusComment}" } }) { nodes { ${COMMENT} } } } }`,
     { id },
   );
   return issue.comments.nodes.find((c) => c.user?.name === config.runnerUser);
@@ -255,23 +256,22 @@ async function moveTo(config: Config, gql: Gql, id: string, state: string, unass
     throw new Error(`Linear did not move ${id} to ${state}`);
 }
 
-function alexLookup(config: Config, gql: Gql) {
-  let alex: { id: string; displayName: string } | undefined;
+function alexLookup(config: Config, gql: Gql, memory: Pick<Memory, 'alex'>) {
   return async () => {
-    alex ??= (
+    memory.alex ??= (
       await gql<{ users: { nodes: { id: string; displayName: string }[] } }>(
         'query User($name: String!) { users(filter: { name: { eq: $name } }) { nodes { id displayName } } }',
         { name: config.askAssignee },
       )
     ).users.nodes[0];
-    if (!alex) throw new Error(`Linear has no user ${config.askAssignee}`);
-    return alex;
+    if (!memory.alex) throw new Error(`Linear has no user ${config.askAssignee}`);
+    return memory.alex;
   };
 }
 
-export function linearClient(config: Config, fetchFn: Fetch) {
+export function linearClient(config: Config, fetchFn: Fetch, memory: Pick<Memory, 'alex'> = newMemory()) {
   const gql = transport(config, fetchFn);
-  const user = alexLookup(config, gql);
+  const user = alexLookup(config, gql, memory);
   const assign = async (id: string, assigneeId: string | null) => {
     if (!(await issueUpdate(gql, id, { assigneeId })))
       throw new Error(`Linear did not ${assigneeId ? 'assign' : 'unassign'} ${id}`);
@@ -293,14 +293,14 @@ export function linearClient(config: Config, fetchFn: Fetch) {
     handle: async () => (await user()).displayName,
     async ask(issueId: string, body: string) {
       const { id, displayName } = await user();
-      await comment(issueId, `**Needs @${displayName}:** ${body.trim().replace(ASK_LEAD, '')}`);
+      await comment(issueId, `**Needs @${displayName}:** ${body.trim().replace(marks.ask.lead, '')}`);
       await assign(issueId, id).catch((error) => {
         throw new Error(
           `posted the ask, so do not ask again, but Linear did not assign ${config.askAssignee}: ${message(error)}`,
         );
       });
     },
-    react: (commentId: string) => reactionCreate(gql, { commentId, emoji: EYES }),
+    react: (commentId: string) => reactionCreate(gql, { commentId, emoji: marks.reaction }),
     editComment: (id: string, body: string) => commentUpdate(gql, id, { body }),
   };
 }

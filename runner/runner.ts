@@ -6,7 +6,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copiesOff, copyCheckout, refreshSeed } from './checkout.ts';
 import {
-  ASK_LEAD,
   linearClient,
   message,
   newest,
@@ -17,8 +16,10 @@ import {
   type Fetch,
   type Issue,
 } from './linear.ts';
+import { marks } from './marks.ts';
+import { newMemory, type Memory } from './memory.ts';
 import { checkouts, processes, reap, scratch } from './reap.ts';
-import { createDueRoutines, parseSchedule, ROUTINE_MARK, startHold, type Routine } from './routines.ts';
+import { createDueRoutines, parseSchedule, startHold, type Routine } from './routines.ts';
 import { agentDir, lastMessage, reviewers, sessionFolder } from './sessions.ts';
 import { exactSession, shQuote } from './shell.ts';
 import { heldByPerson, makeRunnerFolder, runnerFolder, stateFiles } from './state-files.ts';
@@ -102,17 +103,7 @@ export type Work = {
   dir: string;
   models: { lead: string; review: string };
 };
-type Ctx = {
-  config: Config;
-  linear: ReturnType<typeof linearClient>;
-  quiet: Map<string, { mark: string; mine: Comment[] }>;
-  reacted: Set<string>;
-  webhook: boolean;
-  listeningSince: string;
-  handled: Set<string>;
-  webhookAt: Map<string, string>;
-  typedAt: Map<string, number>;
-};
+type Ctx = { config: Config; linear: ReturnType<typeof linearClient>; webhook: boolean; memory: Memory };
 type Move =
   | { kind: 'wait' }
   | { kind: 'start'; events: Event[] }
@@ -193,7 +184,7 @@ export function commands(w: Pick<Work, 'key' | 'dir'>, host: string) {
 export function renderStatus(w: Pick<Work, 'key' | 'dir' | 'branch'>, sessionId: string, host: string, state: string) {
   const c = commands(w, host);
   return [
-    `**Runner:** ${state}`,
+    `${marks.statusComment} ${state}`,
     '',
     `- Host: ${host}`,
     `- tmux session: \`${w.key}\``,
@@ -305,10 +296,10 @@ async function typeIntoLead(ctx: Ctx, w: Work, ticket: Ticket, events: Event[]) 
   let typed = false;
   for (const e of advanceSeen(ctx, w, ticket, events)) {
     const text = eventText(w, ticket, e);
-    if (Date.now() - (ctx.typedAt.get(text) ?? 0) < 60_000) continue;
+    if (Date.now() - (ctx.memory.typedAt.get(text) ?? 0) < 60_000) continue;
     await tmuxSendKeys(target, w.dir, '-l', text);
     await tmuxSendKeys(target, w.dir, 'Enter');
-    ctx.typedAt.set(text, Date.now());
+    ctx.memory.typedAt.set(text, Date.now());
     typed = true;
   }
   await react(ctx, events);
@@ -333,7 +324,7 @@ function newEvents(ticket: Ticket, attempted: string | null): Event[] {
     : [
         {
           at: ticket.createdAt,
-          what: ticket.description.includes(ROUTINE_MARK) ? 'A routine filed this ticket.' : 'The ticket was filed.',
+          what: ticket.description.includes(marks.routine) ? 'A routine filed this ticket.' : 'The ticket was filed.',
         },
       ];
   const events = [...filed, ...ticket.events.filter((e) => e.at > since)];
@@ -354,7 +345,9 @@ export function nextMove(ticket: Ticket, attempted: string | null, now = new Dat
   const link = (b: Blocker) => `[${b.identifier}](${b.url})`;
   const canceled = ticket.blockers.filter((b) => b.state.type === 'canceled');
   if (canceled.length && ticket.asking) return { kind: 'wait' };
-  const unasked = canceled.filter((b) => !ticket.mine.some((c) => ASK_LEAD.test(c.body) && c.body.includes(link(b))));
+  const unasked = canceled.filter(
+    (b) => !ticket.mine.some((c) => marks.ask.lead.test(c.body) && c.body.includes(link(b))),
+  );
   if (unasked.length) {
     const many = unasked.length > 1;
     return {
@@ -371,18 +364,18 @@ export function nextMove(ticket: Ticket, attempted: string | null, now = new Dat
 
 async function ack(ctx: Ctx, w: Work, ticket: Ticket, events: Event[], reason: string) {
   const latest = events.at(-1)!;
-  if (ticket.mine.some((c) => c.body.startsWith('Seen.') && c.createdAt > latest.at)) return;
+  if (ticket.mine.some((c) => c.body.startsWith(marks.seenReply) && c.createdAt > latest.at)) return;
   await ctx.linear.comment(
     latest.comment?.issueId ?? w.id,
-    `Seen. Waiting to start: ${reason}.`,
+    `${marks.seenReply} Waiting to start: ${reason}.`,
     latest.comment?.thread,
   );
 }
 
 async function react(ctx: Ctx, events: Event[]) {
   for (const { comment } of events) {
-    if (!comment || comment.reacted || ctx.reacted.has(comment.id)) continue;
-    ctx.reacted.add(comment.id);
+    if (!comment || comment.reacted || ctx.memory.reacted.has(comment.id)) continue;
+    ctx.memory.reacted.add(comment.id);
     try {
       await ctx.linear.react(comment.id);
     } catch (error) {
@@ -391,8 +384,8 @@ async function react(ctx: Ctx, events: Event[]) {
   }
 }
 
-const repoLocks = new Map<string, Promise<unknown>>();
 function checkout(ctx: Ctx, repo: Repo, w: Work) {
+  const { repoLocks } = ctx.memory;
   const next = (repoLocks.get(repo.path) ?? Promise.resolve()).catch(() => {}).then(() => makeCheckout(ctx, repo, w));
   repoLocks.set(repo.path, next);
   return next;
@@ -596,7 +589,7 @@ async function launch(ctx: Ctx, w: Work, events: Event[], running: Work[], seen:
 }
 
 async function leadSessions() {
-  const { out } = await tmuxRead('list-sessions', '-F', '#{session_name} #{@job-runner} #{session_path}');
+  const { out } = await tmuxRead('list-sessions', '-F', `#{session_name} #{${marks.tmuxTag}} #{session_path}`);
   return out
     .split('\n')
     .map((line) => line.split(' '))
@@ -611,7 +604,7 @@ async function subLeads() {
     'list-panes',
     '-a',
     '-F',
-    '#{session_name} #{@job-runner} #{session_path} #{pane_current_path}',
+    `#{session_name} #{${marks.tmuxTag}} #{session_path} #{pane_current_path}`,
   );
   return new Set(out.split('\n').filter((line) => /^(\S+) \1 (.+) \2-[A-Za-z]+-\d+$/.test(line))).size;
 }
@@ -875,12 +868,12 @@ async function poll(
     const since = state?.seen ?? '',
       at = touched(issue),
       mark = `${since} ${at}`;
-    const quiet = ctx.quiet.get(w.key),
+    const quiet = ctx.memory.quiet.get(w.key),
       fresh = at > since && quiet?.mark !== mark;
     const seen = fresh
       ? await linear.events(issue, since)
       : { events: [], mine: quiet?.mark === mark ? quiet.mine : [] };
-    if (fresh && seen && !seen.events.length) ctx.quiet.set(w.key, { mark, mine: seen.mine });
+    if (fresh && seen && !seen.events.length) ctx.memory.quiet.set(w.key, { mark, mine: seen.mine });
     const asking = (issue.asked.nodes[0]?.createdAt ?? '') > (issue.answered.nodes[0]?.createdAt ?? '');
     if (!dryRun && isLive && !asking && issue.assignee?.name === config.askAssignee) await linear.unassign(issue.id);
     const ticket = seen && {
@@ -913,12 +906,12 @@ async function poll(
       if (
         opts.audit &&
         ctx.webhook &&
-        e.at >= ctx.listeningSince &&
-        !ctx.handled.has(id) &&
-        !(e.issue && (ctx.webhookAt.get(e.issue) ?? '') >= e.at)
+        e.at >= ctx.memory.listeningSince &&
+        !ctx.memory.handled.has(id) &&
+        !(e.issue && (ctx.memory.webhookAt.get(e.issue) ?? '') >= e.at)
       )
         console.log(`missed: ${w.key} ${e.at} ${e.what.split('\n')[0]!.slice(0, 120)}`);
-      ctx.handled.add(id);
+      ctx.memory.handled.add(id);
     }
   };
   for (const { w, ticket, live: isLive, lost } of tickets) {
@@ -1004,17 +997,10 @@ async function poll(
     );
 }
 
-const newCtx = (config: Config, fetchFn: Fetch, webhook: boolean): Ctx => ({
-  config,
-  linear: linearClient(config, fetchFn),
-  quiet: new Map(),
-  reacted: new Set(),
-  webhook,
-  listeningSince: new Date().toISOString(),
-  handled: new Set(),
-  webhookAt: new Map(),
-  typedAt: new Map(),
-});
+const newCtx = (config: Config, fetchFn: Fetch, webhook: boolean): Ctx => {
+  const memory = newMemory();
+  return { config, linear: linearClient(config, fetchFn, memory), webhook, memory };
+};
 
 export function signed(secret: string, raw: Buffer, signature: string | undefined) {
   const want = Buffer.from(createHmac('sha256', secret).update(raw).digest('hex'));
@@ -1029,21 +1015,20 @@ function issueOf(payload: Delivery) {
 
 export async function serve(config: Config, fetchFn: Fetch, secret: string, port = config.webhookPort) {
   const ctx = newCtx(config, fetchFn, true);
-  let said = new Set<string>();
+  const { memory } = ctx;
   const say = (line: string) => {
-    if (!said.has(line)) console.log(line);
-    said.add(line);
+    if (!memory.said.has(line)) console.log(line);
+    memory.said.add(line);
   };
-  let queue: Promise<unknown> = Promise.resolve();
   const enqueue = (what: string, work: () => Promise<unknown>) => {
-    const done = queue.then(work).then(
+    const done = memory.queue.then(work).then(
       () => true,
       (error) => {
         console.error(`${what} failed`, error);
         return false;
       },
     );
-    return (queue = done);
+    return (memory.queue = done);
   };
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     if (req.method !== 'POST' || req.url !== '/linear') {
@@ -1079,7 +1064,7 @@ export async function serve(config: Config, fetchFn: Fetch, secret: string, port
     res.writeHead(200).end();
     const id = issueOf(payload);
     if (id) {
-      ctx.webhookAt.set(id, new Date().toISOString());
+      memory.webhookAt.set(id, new Date().toISOString());
       void enqueue(`webhook ${payload.type} ${id}`, () => poll(ctx, false, say, { only: [id] }));
     }
   };
@@ -1087,7 +1072,7 @@ export async function serve(config: Config, fetchFn: Fetch, secret: string, port
   return {
     port: (server.address() as { port: number }).port,
     audit: async () => {
-      said = new Set();
+      memory.said = new Set();
       if (await enqueue('backup poll', () => poll(ctx, false, say, { audit: true })))
         if (config.pingUrl) await ping(config.pingUrl, fetchFn);
     },
@@ -1111,8 +1096,8 @@ export async function serve(config: Config, fetchFn: Fetch, secret: string, port
         writeRunning(config, leads);
         if (gone) await poll(ctx, false, say);
       }),
-    idle: () => queue,
-    close: () => queue.then(() => new Promise<void>((resolve) => server.close(() => resolve()))),
+    idle: () => memory.queue,
+    close: () => memory.queue.then(() => new Promise<void>((resolve) => server.close(() => resolve()))),
   };
 }
 
@@ -1142,13 +1127,12 @@ export async function main(argv: string[], config: Config, fetchFn: Fetch = fetc
       await sleep(600_000);
     }
   }
-  let said = new Set<string>();
-  let next = new Set<string>();
-  const say = (line: string) => {
-    if (!said.has(line)) console.log(line);
-    next.add(line);
-  };
   const ctx = newCtx(config, fetchFn, false);
+  const { memory } = ctx;
+  const say = (line: string) => {
+    if (!memory.said.has(line)) console.log(line);
+    memory.saidThisPass.add(line);
+  };
   if (dryRun) console.log(`Config: ${JSON.stringify(config, null, 2)}`);
   for (;;) {
     try {
@@ -1158,7 +1142,7 @@ export async function main(argv: string[], config: Config, fetchFn: Fetch = fetc
     } catch (error) {
       console.error('poll failed', error);
     }
-    [said, next] = [next, new Set()];
+    [memory.said, memory.saidThisPass] = [memory.saidThisPass, new Set()];
     if (once) return;
     await redeploy(async () => {});
     await sleep(config.pollSeconds * 1000);

@@ -5,7 +5,20 @@ export const read = (name: string) => readFileSync(new URL(name, import.meta.url
 const runner = read('./runner.ts');
 export const code =
   runner +
-  ['checkout', 'linear', 'linear-writes', 'reap', 'routines', 'sessions', 'shell', 'state-files', 'timers', 'writes']
+  [
+    'checkout',
+    'linear',
+    'linear-writes',
+    'marks',
+    'memory',
+    'reap',
+    'routines',
+    'sessions',
+    'shell',
+    'state-files',
+    'timers',
+    'writes',
+  ]
     .map((name) => read(`./${name}.ts`))
     .join('');
 export const readme = read('./README.md');

@@ -30,6 +30,13 @@ const bannedSyntax = [
       (node) => `${node}[${node === 'Literal' ? 'value' : 'value.raw'}=/(^|\\n)\\s*mutation(\\s+\\w+)?\\s*[({]/]`,
     ),
   },
+  {
+    home: 'memory',
+    message: 'Keep state in the object that newMemory in runner/memory.ts returns, so the facts budget counts it.',
+    selectors: ["VariableDeclaration[kind!='const']", 'NewExpression[callee.name=/^(Weak)?(Map|Set)$/]'].map(
+      (state) => `${state}:not(:function *)`,
+    ),
+  },
 ];
 
 const readsOfFs = [
