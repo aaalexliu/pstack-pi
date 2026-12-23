@@ -10,7 +10,7 @@
   ],
   "project": [
     "{extensions,runner}/**/*.ts!",
-    "scripts/*.mjs!",
+    "scripts/**/*.mjs!",
     "!extensions/interactive-subagents/**!",
     "!runner/{ledger,*.test}.ts!",
     "tests/**/*.mjs",

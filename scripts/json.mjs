@@ -1,5 +1,4 @@
 /**
- * `JSON.parse`, with the type the caller declares for the text instead of `any`.
  * @template T
  * @param {string} text
  * @returns {T}
