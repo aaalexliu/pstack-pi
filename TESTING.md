@@ -25,7 +25,7 @@ CI runs once for each push to a pull request, and once for each push to `main`. 
 
 ## Lint
 
-`eslint-suppressions.json` counts the known findings per file and rule. A file fails `npm run lint` when it has more findings of a rule than its count, and when it has fewer. After you fix some, run `npm run lint -- --prune-suppressions` to lower the counts. Never raise one.
+`eslint-suppressions.json` counts the known findings per file and rule. A file fails `npm run lint` when it has more findings of a rule than its count, and when it has fewer. After you fix some, run `npm run lint -- --prune-suppressions` to lower the counts. Never raise one: CI runs `scripts/check-suppressions.mjs`, which fails a count above `main`'s and an entry `main` does not have.
 
 In files that are not tests, a function may have a complexity of 10, 50 lines and 3 levels of nesting. `no-undef` is off because `tsc` checks names in `.mjs` files too.
 

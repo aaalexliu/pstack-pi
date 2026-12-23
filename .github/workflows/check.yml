@@ -30,6 +30,8 @@ jobs:
       - run: npm ci
       - run: pipx install uv==0.14.0
       - run: scripts/check-python.sh
+      - name: Check that no ESLint finding was added to the known ones
+        run: node scripts/check-suppressions.mjs
       - run: npm install --global --ignore-scripts @earendil-works/pi-coding-agent@1.5.2
       - run: npm run check
       - name: Check clean archive
