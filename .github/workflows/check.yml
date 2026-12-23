@@ -2,6 +2,7 @@ name: Check
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -37,4 +38,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      - run: node --test runner/*.test.ts
+
+  macos:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run test:fast
       - run: node --test runner/*.test.ts
