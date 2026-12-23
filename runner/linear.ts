@@ -2,7 +2,7 @@ import type { Config, Ticket } from './runner.ts';
 import { commentCreate, commentUpdate, issueUpdate, reactionCreate } from './linear-writes.ts';
 import { marks } from './marks.ts';
 import { newMemory, type Memory } from './memory.ts';
-import { sleep } from './timers.ts';
+import { limit, sleep, timers } from './timers.ts';
 import { routineTokenCommand, tokenCommand } from './writes.ts';
 
 export type Fetch = typeof fetch;
@@ -60,7 +60,9 @@ export type Event = {
   comment?: { id: string; issueId: string; thread: string; reacted: boolean; url?: string };
 };
 const NEWEST = 'updatedAt comments(first: 1) { nodes { createdAt } }';
-const ASK_STARTS = marks.ask.starts.map((start) => `{ body: { startsWith: "${start}" } }`).join(', ');
+const ASK_STARTS = [marks.ask.beforeMentions, marks.ask.mention]
+  .map((start) => `{ body: { startsWith: "${start}" } }`)
+  .join(', ');
 const ISSUE_FIELDS = `assignee { name } asked: comments(first: 1, filter: { or: [${ASK_STARTS}], user: { name: { eq: $user } } }) { nodes { createdAt } } answered: comments(first: 1, filter: { user: { name: { eq: $alex } } }) { nodes { createdAt } } id identifier title description url createdAt priority state { type } labels { nodes { name } } ${NEWEST} children(first: 100) { nodes { id identifier title url createdAt ${NEWEST} } pageInfo { hasNextPage } } inverseRelations(first: 50) { nodes { type issue { id identifier url state { type } } } pageInfo { hasNextPage } }`;
 export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 export const newest = (i: Newest) => [i.updatedAt, ...i.comments.nodes.map((c) => c.createdAt)].sort().at(-1)!;
@@ -71,7 +73,12 @@ const CHANGE =
 const page = (conn: string, fields: string, after = '') =>
   `${conn}(first: 25${after}) { nodes { ${fields} } pageInfo { hasNextPage endCursor } }`;
 
-async function send<T>(fetchFn: Fetch, token: string, body: Record<string, unknown>, signal?: AbortSignal) {
+async function send<T>(
+  fetchFn: Fetch,
+  token: string,
+  body: Record<string, unknown>,
+  signal?: ReturnType<typeof limit>,
+) {
   const res = await fetchFn('https://api.linear.app/graphql', {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -94,17 +101,17 @@ const transport =
       const answer = await send<T>(fetchFn, await tokenCommand(config.linearTokenCommand), { query, variables });
       const { res, body } = answer;
       if (res.status !== 429 && !body.errors?.some((e) => e.extensions?.code === 'RATELIMITED')) return dataOf(answer);
-      const wait = Number(res.headers.get('Retry-After')) || 60;
-      console.log(`Linear rate limit hit; waiting ${wait} s`);
-      await sleep(wait * 1000);
+      const retryAfter = res.headers.get('Retry-After');
+      console.log(`Linear rate limit hit; waiting ${timers.rateLimitWait(retryAfter) / 1000} s`);
+      await sleep(timers.rateLimitWait(retryAfter));
     }
   };
 
 export const routineTransport =
-  (linearTokenCommand: string, fetchFn: Fetch, timeoutMs: number): Gql =>
+  (linearTokenCommand: string, fetchFn: Fetch): Gql =>
   async <T>(query: string, variables: Record<string, unknown>) => {
-    const token = routineTokenCommand(linearTokenCommand, timeoutMs);
-    return dataOf(await send<T>(fetchFn, token, { query, variables }, AbortSignal.timeout(timeoutMs)));
+    const token = routineTokenCommand(linearTokenCommand);
+    return dataOf(await send<T>(fetchFn, token, { query, variables }, limit(timers.routineCall)));
   };
 
 function moveText(h: Change) {
@@ -127,7 +134,7 @@ function eventsOf(config: Config, key: string, id: string, comments: Comment[], 
   const byIntegration = (h: Change) =>
     !!h.botActor ||
     (!!(h.toState || h.toAssignee) &&
-      links.some((at) => Date.parse(h.createdAt) - at >= 0 && Date.parse(h.createdAt) - at < 2000));
+      links.some((at) => Date.parse(h.createdAt) - at >= 0 && Date.parse(h.createdAt) - at < timers.integrationLink));
   return [
     ...comments
       .filter((c) => c.user && !c.botActor && c.user.name !== config.runnerUser)
@@ -293,7 +300,7 @@ export function linearClient(config: Config, fetchFn: Fetch, memory: Pick<Memory
     handle: async () => (await user()).displayName,
     async ask(issueId: string, body: string) {
       const { id, displayName } = await user();
-      await comment(issueId, `**Needs @${displayName}:** ${body.trim().replace(marks.ask.lead, '')}`);
+      await comment(issueId, `${marks.ask.mention}${displayName}:** ${body.trim().replace(marks.ask.lead, '')}`);
       await assign(issueId, id).catch((error) => {
         throw new Error(
           `posted the ask, so do not ask again, but Linear did not assign ${config.askAssignee}: ${message(error)}`,

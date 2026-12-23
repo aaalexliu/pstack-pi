@@ -1,13 +1,14 @@
 import { routineTransport, type Fetch } from './linear.ts';
 import { issueCreate } from './linear-writes.ts';
 import { marks } from './marks.ts';
+import { timers } from './timers.ts';
 
 export type Routine = { name: string; schedule: string; repo: string; title: string; prompt: string };
 type Setup = { linearTokenCommand: string; team: string; runnerUser: string; routines?: Routine[] };
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export function parseSchedule(schedule: string) {
-  const m = /^(?:daily|weekly (Sun|Mon|Tue|Wed|Thu|Fri|Sat)) ([01]\d|2[0-3]):([0-5]\d)$/.exec(schedule);
+  const m = timers.routineSchedule.exec(schedule);
   if (!m)
     throw new Error(
       `Bad routine schedule "${schedule}": use "daily HH:MM" or "weekly Mon HH:MM", hours 00-23, minutes 00-59`,
@@ -38,9 +39,9 @@ export function startHold(description: string, now: Date): string | null {
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
-export async function createDueRoutines(config: Setup, fetchFn: Fetch, now = new Date(), timeoutMs = 30_000) {
+export async function createDueRoutines(config: Setup, fetchFn: Fetch, now = new Date()) {
   const routines = config.routines ?? [];
-  const gql = routineTransport(config.linearTokenCommand, fetchFn, timeoutMs);
+  const gql = routineTransport(config.linearTokenCommand, fetchFn);
   for (const r of routines) {
     try {
       const due = lastDue(r.schedule, now);

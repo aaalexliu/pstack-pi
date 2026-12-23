@@ -567,6 +567,7 @@ ESLint keeps raw calls in one place, so that a new one shows up there. It covers
 - the global `fetch` belongs in [linear.ts](linear.ts), and in the line of `main` that passes it in;
 - `node:child_process` and `createServer` belong in [writes.ts](writes.ts): one named export per command, and per file or folder the runner makes or removes outside `.runner/`. The helpers there that run any command are private, so a new process needs a new export. `tmuxRead` is the one export that does not count: it takes only the tmux commands that change nothing;
 - a write through `node:fs` belongs in [state-files.ts](state-files.ts), one key per state file, or in `writes.ts` for any other file;
-- a module-level `let`, `Map` or `Set` belongs in the object `newMemory` returns in [memory.ts](memory.ts). The marks the runner reads back from Linear and tmux are the keys of `marks` in [marks.ts](marks.ts); no rule finds a mark written elsewhere.
+- a module-level `let`, `Map` or `Set` belongs in the object `newMemory` returns in [memory.ts](memory.ts). The marks the runner reads back from Linear and tmux are the keys of `marks` in [marks.ts](marks.ts); no rule finds a mark written elsewhere;
+- `setTimeout`, `setInterval` and `AbortSignal` belong in [timers.ts](timers.ts). Elsewhere, `sleep`, `every` and `limit` take the place of all three, and the type check refuses them any wait but an entry of `timers`. No rule finds a duration compared with a bare number.
 
 What the count check cannot see: [ledger.test.ts](ledger.test.ts) checks the ledger against the code for config fields, state files, Linear mutations and tmux commands. It does not check timers or in-memory facts. Those two counts hold only while review keeps the ledger true.
