@@ -17,6 +17,8 @@
 
 `npm run check` runs `npm run static`, then `npm test`. CI runs the same command in the checkout and in a clean Git archive with no `.git` directory. A second CI job, `runner`, runs `node --test runner/*.test.ts` on Node 24; `npm run check` does not run those tests. Both jobs run on Ubuntu, where tests that need the macOS `lockf` or zsh skip, so a third job, `macos`, runs `test:fast` and the runner suite on macOS. It names an Intel machine because GitHub often has no free Apple-chip one: on 2026-12-22, 6 of 15 short Apple-chip jobs failed after 15 minutes with no machine, and 0 of 16 Intel jobs did.
 
+The `check` job first runs `gitleaks git` over every commit up to the one it tests, so a secret that a later commit deletes still fails it. `.gitleaks.toml` allows the one made-up secret in the tests. `npm run check` leaves this scan out, because it also runs where there is no `.git`.
+
 CI runs once for each push to a pull request, and once for each push to `main`. A push to a branch with no pull request runs nothing. The `macos` job takes about 16 minutes, the others under 5.
 
 ## Before you push
