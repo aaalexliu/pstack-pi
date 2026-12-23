@@ -32,17 +32,28 @@ const bannedSyntax = [
   },
 ];
 
-const bannedImports = [
-  ...['node:child_process', 'child_process'].map((name) => ({
-    name,
-    message: 'Start a process from an exported function of runner/writes.ts, so the writes budget counts it.',
-  })),
-  ...['node:http', 'http'].map((name) => ({
-    name,
-    importNames: ['createServer', 'default'],
-    message: 'Start a server from an exported function of runner/writes.ts, so the writes budget counts it.',
-  })),
+const readsOfFs = [
+  ...['closeSync', 'existsSync', 'fstatSync', 'lstatSync', 'readdirSync', 'readFileSync'],
+  ...['readSync', 'realpathSync', 'statSync'],
 ];
+const countProcess = 'Start a process from an exported function of runner/writes.ts, so the writes budget counts it.';
+const countServer = 'Start a server from an exported function of runner/writes.ts, so the writes budget counts it.';
+const countFile =
+  'Write a state file through runner/state-files.ts, and any other file through runner/writes.ts, so a budget counts it.';
+const bannedImports = [
+  { homes: ['writes'], module: 'child_process', ban: { message: countProcess } },
+  { homes: ['writes'], module: 'http', ban: { importNames: ['createServer', 'default'], message: countServer } },
+  { homes: ['state-files', 'writes'], module: 'fs', ban: { allowImportNames: readsOfFs, message: countFile } },
+  { homes: ['state-files', 'writes'], module: 'fs/promises', ban: { message: countFile } },
+];
+
+/** @returns {import('eslint').Linter.RulesRecord} */
+const banImportsOutside = (/** @type {string | undefined} */ home) => {
+  const paths = bannedImports
+    .filter(({ homes }) => !home || !homes.includes(home))
+    .flatMap(({ module, ban }) => [module, `node:${module}`].map((name) => ({ name, ...ban })));
+  return { 'no-restricted-imports': paths.length ? ['error', { paths }] : 'off' };
+};
 
 /** @returns {import('eslint').Linter.RulesRecord} */
 const banSyntaxOutside = (/** @type {string | undefined} */ home) => {
@@ -86,7 +97,7 @@ export default defineConfig([
     ignores: notCounted,
     rules: {
       ...banSyntaxOutside(undefined),
-      'no-restricted-imports': ['error', { paths: bannedImports }],
+      ...banImportsOutside(undefined),
       'no-restricted-globals': [
         'error',
         {
@@ -96,7 +107,7 @@ export default defineConfig([
       ],
     },
   },
-  { files: inRunner('writes'), rules: { 'no-restricted-imports': 'off' } },
+  ...['state-files', 'writes'].map((home) => ({ files: inRunner(home), rules: banImportsOutside(home) })),
   { files: inRunner('linear'), rules: { 'no-restricted-globals': 'off' } },
   ...bannedSyntax.map(({ home }) => ({ files: inRunner(home), rules: banSyntaxOutside(home) })),
 ]);

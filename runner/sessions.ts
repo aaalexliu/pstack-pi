@@ -1,6 +1,7 @@
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openToRead } from './state-files.ts';
 
 export const agentDir = () => process.env.PI_CODING_AGENT_DIR ?? path.join(os.homedir(), '.pi', 'agent');
 export const sessionFolder = (cwd: string) =>
@@ -14,7 +15,7 @@ type LogEntry = {
 export function lastMessage(
   file: string,
 ): { role?: string; stopReason?: string; text?: string; unknown?: boolean } | null {
-  const fd = openSync(file, 'r');
+  const fd = openToRead(file);
   try {
     const size = fstatSync(fd).size;
     const buffer = Buffer.alloc(Math.min(size, 1 << 20));
