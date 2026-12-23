@@ -67,7 +67,7 @@ export function registerPapercuts(pi: ExtensionAPI, rootDirectory = join(getAgen
   const observer = new PapercutObserver();
   const host = hostname().replace(/\.local$/u, '');
   let build: Promise<string> | undefined;
-  const recordedKeys = new Set<string>();
+  const keysClaimedBeforeAwait = new Set<string>();
   let recordedThisTurn = 0;
 
   pi.on('turn_start', () => {
@@ -103,14 +103,14 @@ export function registerPapercuts(pi: ExtensionAPI, rootDirectory = join(getAgen
       const note = normalizePapercutNote(params.note);
       const fix = params.fix ? normalizePapercutNote(params.fix) : undefined;
       const key = papercutKey({ sessionId, culprit, note });
-      const refusal = recordedKeys.has(key)
+      const refusal = keysClaimedBeforeAwait.has(key)
         ? 'duplicate'
         : recordedThisTurn >= maxPapercutsPerTurn
           ? 'turn-limit'
           : null;
       if (refusal)
         return { content: [{ type: 'text' as const, text: refusals[refusal] }], details: { status: refusal } };
-      recordedKeys.add(key);
+      keysClaimedBeforeAwait.add(key);
       recordedThisTurn += 1;
 
       const at = new Date().toISOString();
@@ -137,7 +137,7 @@ export function registerPapercuts(pi: ExtensionAPI, rootDirectory = join(getAgen
         };
         file = await journal.append(record);
       } catch (error) {
-        recordedKeys.delete(key);
+        keysClaimedBeforeAwait.delete(key);
         throw error;
       }
       return {
