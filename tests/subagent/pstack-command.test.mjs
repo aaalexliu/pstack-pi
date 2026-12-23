@@ -5,18 +5,21 @@ import { join } from 'node:path';
 import test from 'node:test';
 import pstack from '../../extensions/pstack/index.ts';
 
+/** @typedef {{ handler(args: string, ctx: object): Promise<void> }} Command */
+
 test('/pstack shows fresh config and edit path without writing or calling a model', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pstack-command-'));
   const previous = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = root;
   try {
+    /** @type {Map<string, Command>} */
     const commands = new Map();
     pstack(
       /** @type {import('@earendil-works/pi-coding-agent').ExtensionAPI} */ (
         /** @type {unknown} */ ({
           on() {},
           registerTool() {},
-          /** @param {string} name @param {unknown} command */
+          /** @param {string} name @param {Command} command */
           registerCommand(name, command) {
             commands.set(name, command);
           },

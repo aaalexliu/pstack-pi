@@ -6,12 +6,14 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { registerCodemodeImages } from '../../extensions/pstack/codemode-images.ts';
 
+/** @typedef {(event: object) => Promise<{ content: { type: string, text: string }[] }>} Handler */
+
 function extension() {
-  /** @type {Map<string, (event: any) => any>} */
+  /** @type {Map<string, Handler>} */
   const handlers = new Map();
   registerCodemodeImages(
     /** @type {any} */ ({
-      on(/** @type {string} */ name, /** @type {any} */ fn) {
+      on(/** @type {string} */ name, /** @type {Handler} */ fn) {
         handlers.set(name, fn);
       },
     }),
@@ -29,7 +31,7 @@ function extension() {
         content: [{ type: 'text', text: 'Read image file [image/png]' }, image],
         isError: false,
       }),
-    /** @param {any[]} content @param {Record<string, unknown>} [details] */
+    /** @param {object[]} content @param {Record<string, unknown>} [details] */
     script: (content, details = {}) =>
       onResult({
         toolName: 'codemode',
@@ -56,14 +58,14 @@ test('an image printed as text becomes a marker, and the image follows the outpu
   await run.read('shot.png', shot);
   const result = await run.script([{ type: 'text', text: `${printed(shot)}\ndone` }]);
   const text = result.content
-    .filter((/** @type {any} */ item) => item.type === 'text')
-    .map((/** @type {any} */ item) => item.text)
+    .filter((item) => item.type === 'text')
+    .map((item) => item.text)
     .join('\n');
   assert.ok(!text.includes(shot.data.slice(0, 64)), 'no base64 is left');
   assert.match(text, /\[image data of shot\.png: the image follows the output\]/u);
   assert.match(text, /\ndone/u);
   assert.deepEqual(
-    result.content.filter((/** @type {any} */ item) => item.type === 'image'),
+    result.content.filter((item) => item.type === 'image'),
     [shot],
   );
 });
@@ -74,14 +76,10 @@ test('an image the script also showed with image() is not shown twice', async ()
   await run.read('shot.png', shot);
   const result = await run.script([{ type: 'text', text: `${printed(shot)}\n[Image saved to /tmp/x.png]` }, shot]);
   assert.deepEqual(
-    result.content.filter((/** @type {any} */ item) => item.type === 'image'),
+    result.content.filter((item) => item.type === 'image'),
     [shot],
   );
-  assert.ok(
-    !JSON.stringify(result.content.filter((/** @type {any} */ item) => item.type === 'text')).includes(
-      shot.data.slice(0, 64),
-    ),
-  );
+  assert.ok(!JSON.stringify(result.content.filter((item) => item.type === 'text')).includes(shot.data.slice(0, 64)));
 });
 
 test('a script that shows its read images only with image() is left alone', async () => {
@@ -107,7 +105,7 @@ test('an image printed only in the cut middle is found in the full-output file, 
       `head\n${printed({ ...shot, data: '[image data of shot.png: the image follows the output]' })}\ntail`,
     );
     assert.deepEqual(
-      result.content.filter((/** @type {any} */ item) => item.type === 'image'),
+      result.content.filter((item) => item.type === 'image'),
       [shot],
     );
   } finally {
@@ -128,8 +126,8 @@ test('output still over the cap without image data stays cut, and its full-outpu
     const cut = `Warning: truncated output\n\n${printed(shot).slice(0, 200)}…truncated…${long.slice(0, 100)}\n\n${notice}`;
     const result = await run.script([{ type: 'text', text: cut }], { fullOutputPath: path });
     const text = result.content
-      .filter((/** @type {any} */ item) => item.type === 'text')
-      .map((/** @type {any} */ item) => item.text)
+      .filter((item) => item.type === 'text')
+      .map((item) => item.text)
       .join('\n');
     assert.match(text, /…truncated…/u, 'the output stays cut');
     assert.ok(!text.includes(shot.data.slice(0, 64)));
@@ -137,7 +135,7 @@ test('output still over the cap without image data stays cut, and its full-outpu
     assert.ok(!full.includes(shot.data.slice(0, 64)), 'the full-output file holds no base64');
     assert.ok(full.endsWith(long), 'the full-output file keeps the rest of the output');
     assert.deepEqual(
-      result.content.filter((/** @type {any} */ item) => item.type === 'image'),
+      result.content.filter((item) => item.type === 'image'),
       [shot],
     );
   } finally {

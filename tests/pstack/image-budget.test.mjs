@@ -6,23 +6,27 @@ import pstack from '../../extensions/pstack/index.ts';
 const requestLimit = 32_000_000;
 const MB = 1024 * 1024;
 
+/** @typedef {{ type: string, text?: string, data?: string, [field: string]: unknown }} Block */
+/** @typedef {{ role: string, content: string | Block[], [field: string]: unknown }} Message */
+/** @typedef {(event: object, ctx: object) => Promise<{ messages?: Message[] } | undefined>} Handler */
+
 /** The messages Pi sends after every `context` handler the pstack extension registers. */
 function contextHandlers() {
-  /** @type {((event: any, ctx: any) => any)[]} */
+  /** @type {Handler[]} */
   const handlers = [];
   const pi = new Proxy(
     {},
     {
       get: (_target, name) =>
         name === 'on'
-          ? (/** @type {string} */ event, /** @type {any} */ fn) => {
+          ? (/** @type {string} */ event, /** @type {Handler} */ fn) => {
               if (event === 'context') handlers.push(fn);
             }
           : () => ({}),
     },
   );
   pstack(/** @type {any} */ (pi));
-  /** @param {any[]} messages */
+  /** @param {Message[]} messages */
   return async (messages) => {
     let current = structuredClone(messages);
     for (const handler of handlers) {
@@ -33,6 +37,9 @@ function contextHandlers() {
   };
 }
 
+/** @param {Message} message */
+const blocks = ({ content }) => (Array.isArray(content) ? content : []);
+
 /** @param {number} bytes @param {string} fill */
 const imageData = (bytes, fill) => fill.repeat(bytes);
 
@@ -41,7 +48,7 @@ const imageData = (bytes, fill) => fill.repeat(bytes);
  * @param {string[]} shots base64 data of each screenshot, oldest first
  */
 function session(shots) {
-  /** @type {any[]} */
+  /** @type {Message[]} */
   const messages = [{ role: 'user', content: 'Prove the card in the VM.', timestamp: 0 }];
   shots.forEach((data, index) => {
     const id = `read-${index}`;
@@ -65,12 +72,9 @@ function session(shots) {
   return messages;
 }
 
-/** @param {any[]} messages */
-const images = (messages) =>
-  messages.flatMap((message) =>
-    Array.isArray(message.content) ? message.content.filter((/** @type {any} */ block) => block.type === 'image') : [],
-  );
-/** @param {any[]} messages */
+/** @param {Message[]} messages */
+const images = (messages) => messages.flatMap((message) => blocks(message).filter((block) => block.type === 'image'));
+/** @param {Message[]} messages */
 const requestBytes = (messages) => Buffer.byteLength(JSON.stringify(messages));
 
 test('a session of 40 full-size screenshots sends a request under 32 MB that ends with the newest shot', async () => {
@@ -86,9 +90,7 @@ test('a session of 40 full-size screenshots sends a request under 32 MB that end
   assert.ok(requestBytes(sent) < requestLimit, `request is ${requestBytes(sent)} bytes`);
   assert.equal(sent.length, session(shots).length, 'every message and tool result is still sent');
   assert.equal(images(sent).at(-1)?.data, newest, 'the newest screenshot is sent whole');
-  const note = sent[2].content.find(
-    (/** @type {any} */ block) => block.type === 'text' && block.text !== 'Read image file [image/png]',
-  );
+  const note = blocks(sent[2]).find((block) => block.type === 'text' && block.text !== 'Read image file [image/png]');
   assert.match(note?.text ?? '', /Read the file again/, 'the oldest screenshot is replaced by a note');
 });
 

@@ -5,10 +5,17 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { Check } from 'typebox/value';
 import pstack from '../../extensions/pstack/index.ts';
+import { parseJson } from '../../scripts/json.mjs';
+import { registered } from './registered.mjs';
+
+/** @typedef {{ name: string, parameters: import('typebox').TSchema, execute(id: string, input: object, signal?: undefined, onUpdate?: undefined, ctx?: object): Promise<{ content: { text: string }[], details: unknown }> }} Tool */
+/** @typedef {{ anyOf?: { const: string }[], enum?: string[] }} Action */
+/** @typedef {{ pattern?: string, minLength: number, maxLength: number }} Item */
 
 function registeredTools() {
   /** @type {unknown[]} */
   const appended = [];
+  /** @type {Map<string, Tool>} */
   const tools = new Map();
   pstack(
     /** @type {any} */ ({
@@ -17,7 +24,7 @@ function registeredTools() {
         appended.push({ type, data });
       },
       registerCommand() {},
-      registerTool(/** @type {any} */ tool) {
+      registerTool(/** @type {Tool} */ tool) {
         tools.set(tool.name, tool);
       },
     }),
@@ -29,7 +36,8 @@ function registeredTools() {
  * @param {unknown} schema
  */
 function anthropicProjection(schema) {
-  const json = JSON.parse(JSON.stringify(schema));
+  /** @type {{ properties?: Record<string, Action>, required?: string[] }} */
+  const json = parseJson(JSON.stringify(schema));
   return {
     type: 'object',
     properties: json.properties ?? {},
@@ -37,22 +45,23 @@ function anthropicProjection(schema) {
   };
 }
 
-/** @param {any} action */
+/** @param {Action} action */
 function actionLiterals(action) {
-  if (Array.isArray(action?.anyOf)) return action.anyOf.map((/** @type {any} */ branch) => branch.const);
+  if (Array.isArray(action?.anyOf)) return action.anyOf.map((branch) => branch.const);
   if (Array.isArray(action?.enum)) return action.enum;
   return [];
 }
 
 test('pstack_todo stays visible to Anthropic and rejects a bad call', async () => {
   const { tools } = registeredTools();
-  const tool = tools.get('pstack_todo');
+  const tool = registered(tools, 'pstack_todo');
   const projection = anthropicProjection(tool.parameters);
   assert.deepEqual(actionLiterals(projection.properties.action), ['get', 'set', 'add', 'complete']);
   assert.notEqual(projection.properties.items, undefined);
   assert.notEqual(projection.properties.item, undefined);
   assert.deepEqual(projection.required, ['action']);
-  const parameters = JSON.parse(JSON.stringify(tool.parameters));
+  /** @type {{ properties: { items: { items: Item }, item: Item } }} */
+  const parameters = parseJson(JSON.stringify(tool.parameters));
   assert.equal(parameters.properties.items.items.pattern, undefined);
   assert.equal(parameters.properties.item.pattern, undefined);
   assert.equal(parameters.properties.items.items.minLength, 1);
@@ -61,7 +70,7 @@ test('pstack_todo stays visible to Anthropic and rejects a bad call', async () =
   assert.equal(parameters.properties.item.maxLength, 4096);
 
   const session = registeredTools();
-  const live = session.tools.get('pstack_todo');
+  const live = registered(session.tools, 'pstack_todo');
   const calls = [
     { input: { action: 'get' }, text: 'No pstack todo items.', items: [] },
     {
@@ -111,7 +120,7 @@ test('pstack_todo stays visible to Anthropic and rejects a bad call', async () =
   ];
   for (const { input, field } of crossField) {
     const fresh = registeredTools();
-    const next = fresh.tools.get('pstack_todo');
+    const next = registered(fresh.tools, 'pstack_todo');
     assert.equal(Check(next.parameters, input), true, JSON.stringify(input));
     await assert.rejects(() => next.execute('bad', input), new RegExp(`pstack_todo ${field}\\b`));
     assert.equal(fresh.appended.length, 0);
@@ -128,7 +137,7 @@ test('pstack_config stays visible to Anthropic and rejects a bad call', async (t
     await rm(root, { recursive: true, force: true });
   });
 
-  const tool = registeredTools().tools.get('pstack_config');
+  const tool = registered(registeredTools().tools, 'pstack_config');
   const projection = anthropicProjection(tool.parameters);
   assert.deepEqual(actionLiterals(projection.properties.action), ['get', 'list-models']);
   assert.deepEqual(projection.required, ['action']);

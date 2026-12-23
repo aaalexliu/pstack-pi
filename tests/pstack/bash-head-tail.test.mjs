@@ -6,12 +6,16 @@ import test from 'node:test';
 import { createBashTool } from '@earendil-works/pi-coding-agent';
 import { registerBashHeadTail } from '../../extensions/pstack/bash-head-tail.ts';
 
+/** @typedef {{ truncated: boolean, truncatedBy: string, outputLines: number }} Truncation */
+/** @typedef {{ content: { text: string }[], details: { truncation: Truncation, fullOutputPath: string }, structuredContent?: unknown, isError?: boolean }} Result */
+/** @typedef {(event: object, ctx: object) => Promise<Result>} Handler */
+
 function handler() {
-  /** @type {Map<string, (event: any, ctx: any) => Promise<any>>} */
+  /** @type {Map<string, Handler>} */
   const handlers = new Map();
   registerBashHeadTail(
     /** @type {any} */ ({
-      on(/** @type {string} */ name, /** @type {any} */ fn) {
+      on(/** @type {string} */ name, /** @type {Handler} */ fn) {
         handlers.set(name, fn);
       },
     }),
@@ -31,33 +35,25 @@ async function run(command) {
   const cwd = await mkdtemp(join(tmpdir(), 'bash-head-tail-'));
   try {
     const tool = createBashTool(cwd);
-    /** @type {any} */
-    let result;
-    let isError = false;
-    try {
-      result = await tool.execute('call', { command });
-    } catch (error) {
-      return { before: undefined, after: undefined, error: error instanceof Error ? error.message : String(error) };
-    }
-    if (result.isError) isError = true;
+    const before = /** @type {Result} */ (await tool.execute('call', { command }));
     const event = {
       type: 'tool_result',
       toolName: 'bash',
       toolCallId: 'call',
       input: { command },
-      content: result.content,
-      details: result.details,
-      structuredContent: result.structuredContent,
-      isError,
+      content: before.content,
+      details: before.details,
+      structuredContent: before.structuredContent,
+      isError: before.isError ?? false,
     };
     const after = await onResult(event, { cwd });
-    return { before: result, after, error: undefined };
+    return { before, after };
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
 }
 
-/** @param {any} result */
+/** @param {Result} result */
 function text(result) {
   return result.content[0].text;
 }

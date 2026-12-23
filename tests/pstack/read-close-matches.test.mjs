@@ -6,12 +6,15 @@ import test from 'node:test';
 import { createReadTool } from '@earendil-works/pi-coding-agent';
 import { registerReadCloseMatches } from '../../extensions/pstack/read-close-matches.ts';
 
+/** @typedef {{ content: { text: string }[], isError?: boolean }} Result */
+/** @typedef {(event: object, ctx: object) => Promise<Result>} Handler */
+
 function handler() {
-  /** @type {Map<string, (event: any, ctx: any) => Promise<any>>} */
+  /** @type {Map<string, Handler>} */
   const handlers = new Map();
   registerReadCloseMatches(
     /** @type {any} */ ({
-      on(/** @type {string} */ name, /** @type {any} */ fn) {
+      on(/** @type {string} */ name, /** @type {Handler} */ fn) {
         handlers.set(name, fn);
       },
     }),
@@ -71,7 +74,7 @@ function stemOf(name) {
   return dot > 0 ? name.slice(0, dot) : name;
 }
 
-/** @param {any} result */
+/** @param {Result} result */
 function suggested(result) {
   assert.equal(result.content.length, 2);
   const lines = result.content[1].text.split('\n');
@@ -322,6 +325,7 @@ test('a successful read is untouched, including text that mentions ENOENT', asyn
   await withRoot(async (root) => {
     await writeFile(join(root, 'ok.txt'), "ENOENT: no such file or directory, access '/tmp/nope'\n");
     const tool = createReadTool(root);
+    /** @type {{ content: object[], details: unknown }} */
     const read = await tool.execute('call', { path: 'ok.txt' });
     const event = {
       type: 'tool_result',

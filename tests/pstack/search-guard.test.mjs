@@ -25,6 +25,8 @@ import {
   slowdownHint,
 } from '../../extensions/pstack/search-guard.ts';
 
+/** @typedef {(event: object, ctx: object) => unknown} Handler */
+
 const home = '/Users/someone';
 const repo = '/Users/someone/dev/app';
 
@@ -386,11 +388,11 @@ test('blocks git stash only in a repo with a linked worktree', (t) => {
 });
 
 test('the tool_call hook blocks only bash calls that trip the guard', async () => {
-  /** @type {Map<string, (event: any, ctx: any) => any>} */
+  /** @type {Map<string, Handler>} */
   const handlers = new Map();
   registerSearchGuard(
     /** @type {any} */ ({
-      on(/** @type {string} */ name, /** @type {any} */ fn) {
+      on(/** @type {string} */ name, /** @type {Handler} */ fn) {
         handlers.set(name, fn);
       },
     }),
@@ -583,11 +585,11 @@ test(
 );
 
 test("the tool_call hook patches a runner lead's test suite into the heavy slot and runs it", async () => {
-  /** @type {Map<string, (event: any, ctx: any) => any>} */
+  /** @type {Map<string, Handler>} */
   const handlers = new Map();
   registerSearchGuard(
     /** @type {any} */ ({
-      on(/** @type {string} */ name, /** @type {any} */ fn) {
+      on(/** @type {string} */ name, /** @type {Handler} */ fn) {
         handlers.set(name, fn);
       },
     }),
@@ -701,7 +703,7 @@ test('while the backpressure file exists, a runner lead starts no next dev, Play
     rmSync(file);
     for (const [command] of starts)
       assert.equal(
-        launchGuard(command, dir, home, env)?.hasOwnProperty('reason') ?? false,
+        Object.hasOwn(launchGuard(command, dir, home, env) ?? {}, 'reason'),
         false,
         `no slowdown: ${command}`,
       );
@@ -789,11 +791,14 @@ test(
     const lines = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []);
     /** @type {import('node:child_process').ChildProcess[]} */
     const calls = [];
+    const guarded = (/** @type {string} */ command) => {
+      const guard = launchGuard(command, checkout, home, env);
+      assert.ok(guard && 'command' in guard);
+      return guard.command;
+    };
     try {
       // Pi checks the calls of one message one after another, then runs them together.
-      const [a, b] = ['npm run dev', 'touch edited && npm run dev'].map(
-        (command) => /** @type {any} */ (launchGuard(command, checkout, home, env))?.command,
-      );
+      const [a, b] = ['npm run dev', 'touch edited && npm run dev'].map(guarded);
       assert.ok(a && b);
       calls.push(spawn('bash', ['-c', a], { cwd: checkout, detached: true, stdio: 'ignore' }));
       while (!lines().length) await new Promise((resolve) => setTimeout(resolve, 20));
@@ -809,7 +814,7 @@ test(
       assert.equal(existsSync(join(checkout, 'edited')), false, 'a step before the second server ran');
       process.kill(-(calls[0].pid ?? 0), 'SIGKILL');
       await new Promise((resolve) => calls[0].once('exit', resolve));
-      const third = /** @type {any} */ (launchGuard('npm run dev', checkout, home, env))?.command;
+      const third = guarded('npm run dev');
       calls.push(spawn('bash', ['-c', third], { cwd: checkout, detached: true, stdio: 'ignore' }));
       while (lines().length < 2) await new Promise((resolve) => setTimeout(resolve, 20));
       assert.deepEqual(
@@ -833,11 +838,11 @@ test(
   "while the backpressure file exists, the tool_call hook refuses a runner lead's sub-lead and its ffmpeg, and heavy-slot its wrapped suite (ALE-1377)",
   { skip: !existsSync('/usr/bin/lockf') && 'heavy-slot needs the macOS lockf' },
   async () => {
-    /** @type {Map<string, (event: any, ctx: any) => any>} */
+    /** @type {Map<string, Handler>} */
     const handlers = new Map();
     registerSearchGuard(
       /** @type {any} */ ({
-        on(/** @type {string} */ name, /** @type {any} */ fn) {
+        on(/** @type {string} */ name, /** @type {Handler} */ fn) {
           handlers.set(name, fn);
         },
       }),
@@ -962,11 +967,11 @@ test('ignores staging and prod as a search pattern, a file a local tool reads, o
 });
 
 test('the tool_call hook asks for one line per shared-environment program before it runs, until the message has them', async () => {
-  /** @type {Map<string, (event: any, ctx: any) => any>} */
+  /** @type {Map<string, Handler>} */
   const handlers = new Map();
   registerSearchGuard(
     /** @type {any} */ ({
-      on(/** @type {string} */ name, /** @type {any} */ fn) {
+      on(/** @type {string} */ name, /** @type {Handler} */ fn) {
         handlers.set(name, fn);
       },
     }),

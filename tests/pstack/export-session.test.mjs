@@ -11,6 +11,9 @@ import {
   registerExport,
   tokensFromUsage,
 } from '../../extensions/pstack/export-session.ts';
+import { registered } from './registered.mjs';
+
+/** @typedef {{ handler(args: string, ctx: object): Promise<void> }} Command */
 
 test('tokensFromUsage sums provider usage fields', () => {
   assert.deepEqual(
@@ -176,11 +179,11 @@ test('enhanceExportedHtml is a no-op for empty branches', () => {
 });
 
 test('registerExport wires one command', () => {
-  /** @type {Map<string, any>} */
+  /** @type {Map<string, Command>} */
   const commands = new Map();
   registerExport(
     /** @type {any} */ ({
-      registerCommand(/** @type {string} */ name, /** @type {any} */ value) {
+      registerCommand(/** @type {string} */ name, /** @type {Command} */ value) {
         commands.set(name, value);
       },
     }),
@@ -229,18 +232,18 @@ test('pstack-export enhances stock HTML from a session file', async () => {
   ];
   await writeFile(sessionPath, `${lines.join('\n')}\n`);
 
-  /** @type {Map<string, any>} */
+  /** @type {Map<string, Command>} */
   const commands = new Map();
   /** @type {Array<{message: string, level: string}>} */
   const notifications = [];
   registerExport(
     /** @type {any} */ ({
-      registerCommand(/** @type {string} */ name, /** @type {any} */ value) {
+      registerCommand(/** @type {string} */ name, /** @type {Command} */ value) {
         commands.set(name, value);
       },
     }),
   );
-  const command = commands.get('pstack-export');
+  const command = registered(commands, 'pstack-export');
   await command.handler(outPath, {
     cwd: dir,
     sessionManager: {
@@ -279,7 +282,7 @@ test('pstack-export enhances stock HTML from a session file', async () => {
   assert.match(html, /id="pstack-timeline-js"/);
   assert.match(html, /"firstEntryId":"u1"/);
   assert.match(html, /id="session-data"/);
-  assert.match(html, /entry-"|entry-\"|firstEntryId|pstack-timeline-data/);
+  assert.match(html, /entry-"|firstEntryId|pstack-timeline-data/);
   assert.equal(notifications.at(-1)?.level, 'info');
   assert.match(notifications.at(-1)?.message ?? '', /Exported:/);
 });
