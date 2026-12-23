@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-// proof-media KEY FILE...
-// Uploads proof images and videos to Linear and attaches each to ticket KEY, through the runner's Linear app, so proof
-// stays on the ticket and off GitHub. For each file it prints a Markdown line for the PR body.
-// proof-media fetch PR_URL
-// Downloads every Linear upload the PR body links to a new temp folder, with the runner's Linear token: plain curl gets
-// 401 (ALE-1516, tested 2026-12-20). For each link, in body order, it prints the HTTP status, the file's path and its
-// type, and exits 1 when any link did not download.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -15,8 +8,7 @@ import { configFile, linearClient, loadConfig, type Config } from './runner.ts';
 
 const USAGE = 'usage: proof-media KEY FILE...\n       proof-media fetch PR_URL';
 class Usage extends Error {}
-/** Content types by extension, so Linear serves an image or video as one; anything else goes up as plain bytes. */
-const TYPES: Record<string, string> = {
+const CONTENT_TYPE_BY_EXTENSION: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -32,7 +24,6 @@ type Upload = { uploadFile: { uploadUrl: string; assetUrl: string; headers: { ke
 export async function proofMedia(argv: string[], o: { config?: Config; fetchFn?: typeof fetch } = {}): Promise<string> {
   const [key, ...files] = argv;
   if (!key || !/^[A-Za-z0-9-]+$/.test(key) || !files.length) throw new Usage(USAGE);
-  // Read every file before the first upload, so a wrong path uploads nothing.
   const media = files.map((file) => ({ name: path.basename(file), bytes: readFileSync(file) }));
   const config = o.config ?? loadConfig(configFile());
   const fetchFn = o.fetchFn ?? fetch;
@@ -42,7 +33,7 @@ export async function proofMedia(argv: string[], o: { config?: Config; fetchFn?:
   });
   const lines: string[] = [];
   for (const { name, bytes } of media) {
-    const contentType = TYPES[path.extname(name).toLowerCase()] ?? 'application/octet-stream';
+    const contentType = CONTENT_TYPE_BY_EXTENSION[path.extname(name).toLowerCase()] ?? 'application/octet-stream';
     const { fileUpload } = await linear.gql<{ fileUpload: Upload }>(
       'mutation Upload($contentType: String!, $filename: String!, $size: Int!) { fileUpload(contentType: $contentType, filename: $filename, size: $size) { uploadFile { uploadUrl assetUrl headers { key value } } } }',
       { contentType, filename: name, size: bytes.length },

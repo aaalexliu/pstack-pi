@@ -29,12 +29,9 @@ pr opens a PR from the branch checked out here, or replaces the title and body o
 GitHub link, which assigns Alex, does not link it; then it links the PR to each issue a Fixes or Part of line names.`;
 
 class Usage extends Error {}
-/** Linear's priority numbers by name: 1 is Urgent, 4 is Low. */
-const PRIORITY: Record<string, number> = { urgent: 1, high: 2, medium: 3, low: 4 };
-/** Words that leave Alex a choice. [ALE-833](https://linear.app/aaalexliu/issue/ALE-833) closed on "it is your call; say if you want a ticket" with no mention, so the choice never reached his Inbox. */
-const PARKED = /your call|up to you|say if you want|say the word|option, not built/i;
-/** The words of a comment that offer a choice: quoted or code text only talks about such words, as this ticket's do. */
-const offered = (body: string) => PARKED.exec(body.replace(/"[^"\n]*"|“[^”\n]*”|`[^`\n]*`/g, ''))?.[0];
+const LINEAR_PRIORITY: Record<string, number> = { urgent: 1, high: 2, medium: 3, low: 4 };
+const LEAVES_A_CHOICE = /your call|up to you|say if you want|say the word|option, not built/i;
+const choiceOffered = (body: string) => LEAVES_A_CHOICE.exec(body.replace(/"[^"\n]*"|“[^”\n]*”|`[^`\n]*`/g, ''))?.[0];
 
 type Shown = {
   identifier: string;
@@ -64,18 +61,10 @@ type Shown = {
   };
 };
 
-/**
- * The ticket the runner started this lead for: `.runner/work.json` in `cwd` or the nearest folder above it. A sub-lead's
- * worktree is the lead's path plus `-<sub-issue key>`, so each folder also tries the folders its name extends, longest
- * first; found there, `sub` is that sub-issue key. When none is, the same search runs from the folder the calling Pi session
- * started in, the `cwd` in the header of its `session` file ($PI_SESSION_FILE), so a lead working in a second worktree
- * or `/tmp` still finds its own ticket. Pi sets that variable for each session's commands, and the runner starts each
- * lead and sub-lead in its own checkout, so a sub-lead finds its sub-issue, never the parent.
- */
-export function findWork(cwd: string, session?: string): Work & { sub?: string } {
+export function findWork(cwd: string, sessionFile?: string): Work & { sub?: string } {
   const started =
-    session && existsSync(session)
-      ? (JSON.parse(readFileSync(session, 'utf8').split('\n')[0]!) as { cwd?: string }).cwd
+    sessionFile && existsSync(sessionFile)
+      ? (JSON.parse(readFileSync(sessionFile, 'utf8').split('\n')[0]!) as { cwd?: string }).cwd
       : undefined;
   for (const start of started ? [cwd, started] : [cwd]) {
     for (let dir = path.resolve(start); ; dir = path.dirname(dir)) {
@@ -97,7 +86,6 @@ export function findWork(cwd: string, session?: string): Work & { sub?: string }
   );
 }
 
-/** The repo label a lead names: the label, or the folder of exactly one repo, since leads see folders more than labels. */
 function repoLabel(config: Config, name: string) {
   const found = Object.hasOwn(config.repos, name)
     ? [name]
@@ -109,12 +97,7 @@ function repoLabel(config: Config, name: string) {
   return found[0];
 }
 
-/**
- * Runs `step` while no other `ticket.ts` on this Mac runs its own: every lead runs here, so two leads' reads and writes
- * of one description take turns. The lock is SQLite's on one file in $TMPDIR, which the system drops when its process
- * dies, so a killed edit leaves nothing to clean up. Edits take a second, so one lock for every issue is enough.
- */
-async function locked<T>(step: () => Promise<T>): Promise<T> {
+async function withEditLock<T>(step: () => Promise<T>): Promise<T> {
   const file = path.join(os.tmpdir(), 'job-runner-edits.sqlite');
   const db = new DatabaseSync(file);
   try {
@@ -134,8 +117,7 @@ async function locked<T>(step: () => Promise<T>): Promise<T> {
   }
 }
 
-/** A Linear time in this Mac's time zone, with its name: `Nov 17, 6:18 PM EST`. */
-const local = (at: string) =>
+const localTime = (at: string) =>
   new Date(at).toLocaleString('en-US', {
     month: 'short',
     day: 'numeric',
@@ -144,10 +126,6 @@ const local = (at: string) =>
     timeZoneName: 'short',
   });
 
-/**
- * The lead's Linear commands for its own ticket. They go through the runner's Linear client, so a lead asks Alex
- * exactly as the runner does: one comment that mentions him. Returns what to print.
- */
 export async function ticket(
   argv: string[],
   o: { cwd: string; session?: string | undefined; config?: Config; fetchFn?: typeof fetch; stdin?: () => string },
@@ -183,7 +161,7 @@ export async function ticket(
         { id },
       )
     ).issue;
-  const child = async (key: string) => {
+  const subIssueId = async (key: string) => {
     const found = (await read()).children.nodes.find((c) => c.identifier === key);
     if (!found)
       throw new Error(
@@ -191,22 +169,13 @@ export async function ticket(
       );
     return found.id;
   };
-  /** The ticket or one of its sub-issues. */
-  const own = async (key: string) => (key === work.key ? work.id : await child(key));
-  /**
-   * The file that keeps the description this agent last read of an issue, so `edit` can tell when someone else changed it
-   * since: one folder per Pi session, or per checkout when no session runs the command.
-   */
-  const seen = (id: string) =>
+  const ticketOrSubIssueId = async (key: string) => (key === work.key ? work.id : await subIssueId(key));
+  const lastReadFile = (id: string) =>
     path.join(work.dir, '.runner', 'seen', o.session ? path.basename(o.session, '.jsonl') : (work.sub ?? work.key), id);
   const remember = (id: string, description: string | null) => {
-    mkdirSync(path.dirname(seen(id)), { recursive: true });
-    writeFileSync(seen(id), description ?? '');
+    mkdirSync(path.dirname(lastReadFile(id)), { recursive: true });
+    writeFileSync(lastReadFile(id), description ?? '');
   };
-  /**
-   * The one comment on the ticket or a sub-issue that a comment id names: whole, its first 8 characters as events and
-   * Linear's links give it, or such a link.
-   */
   const findComment = async (target: string) => {
     const prefix = target.replace(/^.*#comment-/, '');
     type Page = {
@@ -239,11 +208,7 @@ export async function ticket(
       );
     return matches[0]!;
   };
-  /**
-   * A ticket next to this one that a lead may read, comment on and edit: the ticket, a sub-issue, an issue a Linear relation
-   * ties to it either way (`follow-up` links each one it files), or a key its description names. Never any other ticket.
-   */
-  const tied = async (key: string) => {
+  const tiedTicketId = async (key: string) => {
     if (key === work.key) return work.id;
     type Ref = { id: string; identifier: string };
     const { issue: i } = await linear.gql<{
@@ -272,7 +237,7 @@ export async function ticket(
     );
   };
   if (command === 'show') {
-    const id = args[0] === undefined ? work.id : await tied(args[0]);
+    const id = args[0] === undefined ? work.id : await tiedTicketId(args[0]);
     const i = await read(id);
     remember(id, i.description);
     const comments = [...i.comments.nodes].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -293,44 +258,38 @@ export async function ticket(
       ...(comments.length
         ? comments.map(
             (c) =>
-              `\n${c.user?.name ?? c.botActor?.name ?? 'someone'}, ${local(c.createdAt)} (comment ${c.id}):\n${c.body}`,
+              `\n${c.user?.name ?? c.botActor?.name ?? 'someone'}, ${localTime(c.createdAt)} (comment ${c.id}):\n${c.body}`,
           )
         : ['- none']),
     ].join('\n');
   }
   if (command === 'comment') {
-    // A key names the issue, a comment id a thread on the ticket or a sub-issue. With neither, a sub-lead posts on its
-    // sub-issue, a lead on the ticket.
     const text = body(args[0]!);
     const target = args[1] ?? work.sub ?? work.key;
     let to: { id: string; key: string; thread?: string };
-    if (/^[A-Z]+-\d+$/.test(target)) to = { id: await tied(target), key: target };
+    if (/^[A-Z]+-\d+$/.test(target)) to = { id: await tiedTicketId(target), key: target };
     else {
       const found = await findComment(target);
-      // Linear threads are one level deep, so a reply's id names its parent's thread.
-      to = { id: found.issue.id, key: found.issue.identifier, thread: found.parent?.id ?? found.id };
+      const threadRoot = found.parent?.id ?? found.id;
+      to = { id: found.issue.id, key: found.issue.identifier, thread: threadRoot };
     }
     await linear.comment(to.id, text, to.thread);
     return `Commented on ${to.key}${to.thread ? ` in the thread of ${to.thread}` : ''}.`;
   }
   if (command === 'edit') {
-    // The runner app writes, as for every command here. The linear-personal MCP writes as Alex, and its description edits
-    // assigned him the issue.
     const [text, target] = [body(args[0]!), args[1]!];
     if (/^[A-Z]+-\d+$/.test(target)) {
-      // The whole description goes, so a lead's file holds every line it read. A line someone changed since would be lost:
-      // edit refuses then, and the lead reads it again.
-      const id = await tied(target);
-      if (!existsSync(seen(id)))
+      const id = await tiedTicketId(target);
+      if (!existsSync(lastReadFile(id)))
         throw new Error(`run ticket.ts show ${target} first: edit replaces only a description you have read`);
-      return locked(async () => {
+      return withEditLock(async () => {
         const now = (
           await linear.gql<{ issue: { description: string | null } }>(
             'query Description($id: String!) { issue(id: $id) { description } }',
             { id },
           )
         ).issue.description;
-        if ((now ?? '') !== readFileSync(seen(id), 'utf8'))
+        if ((now ?? '') !== readFileSync(lastReadFile(id), 'utf8'))
           throw new Error(
             `${target}'s description changed since you last read it, so edit wrote nothing; run ticket.ts show ${target} and edit again from what it prints`,
           );
@@ -342,7 +301,6 @@ export async function ticket(
         );
         if (!issueUpdate.success || !issueUpdate.issue)
           throw new Error(`Linear did not replace the description of ${target}`);
-        // As Linear stores it, which may tidy the Markdown, so the next edit compares like with like.
         remember(id, issueUpdate.issue.description);
         return `Replaced the description of ${target}.`;
       });
@@ -352,7 +310,6 @@ export async function ticket(
       throw new Error(
         `comment ${found.id.slice(0, 8)} on ${found.issue.identifier} is not the runner's; reply in its thread with ticket.ts comment`,
       );
-    // The runner finds its status comment by this opening and rewrites it itself.
     if (found.body.startsWith('**Runner:**'))
       throw new Error(
         `comment ${found.id.slice(0, 8)} on ${found.issue.identifier} is the runner's status comment, which only the runner edits`,
@@ -361,7 +318,6 @@ export async function ticket(
     return `Replaced comment ${found.id.slice(0, 8)} on ${found.issue.identifier}.`;
   }
   if (command === 'sub-issue') {
-    // Idempotent on title: a rerun after a crash prints the sub-issue the first run filed.
     const [title, description] = [args[0]!.trim(), body(args[1]!)];
     if (!title) throw new Usage(USAGE);
     const { issue: i } = await linear.gql<{
@@ -386,9 +342,7 @@ export async function ticket(
     return issueCreate.issue.identifier;
   }
   if (command === 'follow-up') {
-    // Work that is not this ticket's, filed for another lead: a Todo ticket delegated to the runner, which starts it in its turn.
-    // Each step reads what Linear already has, so a rerun after a crash files nothing twice and makes the link that is missing.
-    const [title, description, priority] = [args[0]!.trim(), body(args[1]!), PRIORITY[args[2] ?? 'low']];
+    const [title, description, priority] = [args[0]!.trim(), body(args[1]!), LINEAR_PRIORITY[args[2] ?? 'low']];
     if (!title || !priority) throw new Usage(USAGE);
     const label = repoLabel(config, args[3] ?? work.repo);
     type Ids = {
@@ -420,7 +374,6 @@ export async function ticket(
         throw new Error(
           `Linear team ${config.team} lacks its Todo state, the user ${config.runnerUser}, or the label "${label}"`,
         );
-      // The project names an area, so a follow-up for another repo gets none.
       const project = label === work.repo && ids.issue.project ? { projectId: ids.issue.project.id } : {};
       const { issueCreate } = await linear.gql<{
         issueCreate: { success: boolean; issue: { id: string; identifier: string; url: string } | null };
@@ -453,47 +406,40 @@ export async function ticket(
     return `${filed.identifier} ${filed.url}`;
   }
   if (command === 'in-review') {
-    // For a ticket whose Done when ends with Alex's check. The assignee stays: Linear's GitHub link may have made the review his.
     await linear.setState(work.id, 'In Review');
     return `Moved ${work.key} to In Review.`;
   }
   if (command === 'done') {
     const key = args[0] ?? work.key;
-    const id = await own(key);
-    // A choice left for Alex must reach him before the issue closes: the comment that offers it, or one after it, mentions
-    // him, or he has commented since.
+    const id = await ticketOrSubIssueId(key);
     const comments = (await linear.comments(id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    const at = comments.findLastIndex((c) => c.user?.name !== config.askAssignee && offered(c.body));
-    if (at >= 0) {
+    const lastOffer = comments.findLastIndex((c) => c.user?.name !== config.askAssignee && choiceOffered(c.body));
+    if (lastOffer >= 0) {
       const handle = await linear.handle();
-      // His whole handle: `@alex-other` or `@alex.liu` mentions someone else, while `@alex.` ends a sentence.
-      const mention = new RegExp(`@${handle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-]|\\.\\w)`);
-      if (!comments.slice(at).some((c) => c.user?.name === config.askAssignee || mention.test(c.body))) {
+      const wholeHandle = new RegExp(`@${handle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-]|\\.\\w)`);
+      if (!comments.slice(lastOffer).some((c) => c.user?.name === config.askAssignee || wholeHandle.test(c.body))) {
         throw new Error(
-          `comment ${comments[at]!.id.slice(0, 8)} on ${key} leaves ${config.askAssignee} a choice ("${offered(comments[at]!.body)}") and no comment since mentions @${handle}; ask him with ticket.ts ask, then run done again`,
+          `comment ${comments[lastOffer]!.id.slice(0, 8)} on ${key} leaves ${config.askAssignee} a choice ("${choiceOffered(comments[lastOffer]!.body)}") and no comment since mentions @${handle}; ask him with ticket.ts ask, then run done again`,
         );
       }
     }
-    // Linear's GitHub link assigns the PR author, Alex, when a PR names an issue; a closed issue is nobody's move.
     await linear.setState(id, 'Done', true);
     return `Moved ${key} to Done.`;
   }
   if (command === 'cancel') {
     const [key, reason] = args.length === 2 ? [args[0]!, body(args[1]!)] : [work.key, body(args[0]!)];
-    const id = await own(key);
+    const id = await ticketOrSubIssueId(key);
     await linear.comment(id, reason);
     await linear.setState(id, 'Canceled', true);
     return `Commented on ${key} and moved it to Canceled.`;
   }
   if (command === 'checkout') {
-    // The sub-lead's own repo: a copy-on-write copy of the lead's checkout, at the path the runner watches for its heartbeat.
-    await child(args[0]!);
+    await subIssueId(args[0]!);
     const repo = config.repos[work.repo];
     if (!repo) throw new Error(`${work.key} has no repo label, so there is nothing to check out`);
     const [dir, branch] = [`${work.dir}-${args[0]}`, `${work.branch}-${args[0]!.toLowerCase()}`];
     if (existsSync(dir)) return `${dir} already exists; use it as it is.`;
     let fellBack = '';
-    // A linked worktree's `.git` is a file naming the repo's worktree entry, so a copy of it would share that entry.
     if (await copiesOff(config, async (key) => (await linear.ticket(key)).closed))
       fellBack = `${copyOff(config)} exists`;
     else if (!statSync(path.join(work.dir, '.git')).isDirectory())
@@ -515,9 +461,6 @@ export async function ticket(
     return `Made ${dir} on ${branch} as a linked worktree, which shares your stash and branches, since ${fellBack}`;
   }
   if (command === 'pr') {
-    // `gh` runs as Alex, so Linear's GitHub link assigns him an unassigned issue that the PR's branch, title or a magic word
-    // such as `Fixes` names. An `Ignore <key>` line stops that link for its key, and the runner app's link assigns no one
-    // ([ALE-1257](https://linear.app/aaalexliu/issue/ALE-1257)).
     const key = `${config.team}-\\d+`;
     const [title, text] = [
       args[0]!,
@@ -525,38 +468,35 @@ export async function ticket(
         .replace(new RegExp(`^Ignore ${key}\\n?`, 'gim'), '')
         .trimEnd(),
     ];
-    // One kind per issue, so the last PR's `Part of KEY` and `Fixes KEY` close KEY.
-    const kinds = new Map<string, 'closes' | 'contributes'>();
+    const kindByKey = new Map<string, 'closes' | 'contributes'>();
     for (const m of text.matchAll(/^(Fixes|Part of):? +\[?([A-Z][A-Z0-9]*-\d+)(?!\d)/gim)) {
-      // The Ignore lines below cover only this team's keys.
       if (!new RegExp(`^${key}$`, 'i').test(m[2]!))
         throw new Error(
           `${m[2]} is not in team ${config.team}; a PR names only ${config.team} issues on its Fixes and Part of lines`,
         );
-      if (kinds.get(m[2]!.toUpperCase()) !== 'closes')
-        kinds.set(m[2]!.toUpperCase(), /^f/i.test(m[1]!) ? 'closes' : 'contributes');
+      if (kindByKey.get(m[2]!.toUpperCase()) !== 'closes')
+        kindByKey.set(m[2]!.toUpperCase(), /^f/i.test(m[1]!) ? 'closes' : 'contributes');
     }
-    if (!kinds.size)
+    if (!kindByKey.size)
       throw new Error(
         `the body names no issue on a \`Fixes <key>\` or \`Part of <key>\` line, so Linear would not show the PR`,
       );
-    // Each key must be the ticket's own, or one tied to it, before anything reaches GitHub.
-    const links = await Promise.all([...kinds].map(async ([k, kind]) => ({ key: k, kind, id: await tied(k) })));
+    const tiedLinks = await Promise.all(
+      [...kindByKey].map(async ([k, kind]) => ({ key: k, kind, id: await tiedTicketId(k) })),
+    );
     const branch = execFileSync('git', ['branch', '--show-current'], { cwd: o.cwd, encoding: 'utf8' }).trim();
     if (!branch) throw new Error(`${o.cwd} has no branch checked out; check out the PR's branch and push it first`);
-    // A sub-lead's branch ends in `-<sub-issue key>`, so a key may follow a dash.
-    const keys = [branch, title, text].flatMap((s) =>
+    const namedKeys = [branch, title, text].flatMap((s) =>
       [...s.matchAll(new RegExp(`(?<![a-z\\d])${key}(?!\\d)`, 'gi'))].map((m) => m[0].toUpperCase()),
     );
-    const full = `${text}\n\n${[...new Set(keys)].map((k) => `Ignore ${k}`).join('\n')}\n`;
+    const full = `${text}\n\n${[...new Set(namedKeys)].map((k) => `Ignore ${k}`).join('\n')}\n`;
     const gh = (...a: string[]) =>
       execFileSync('gh', a, { cwd: o.cwd, encoding: 'utf8', input: full, stdio: ['pipe', 'pipe', 'inherit'] }).trim();
     const open = gh('pr', 'list', '--head', branch, '--state', 'open', '--json', 'url', '--jq', '.[0].url // ""');
     const url = open
       ? (gh('pr', 'edit', open, '--title', title, '--body-file', '-'), open)
       : gh('pr', 'create', '--head', branch, '--title', title, '--body-file', '-').split('\n').at(-1)!;
-    for (const { id, kind } of links) {
-      // Linear keeps one link per URL on an issue, so a rerun keeps a link of the right kind and replaces one of another.
+    for (const { id, kind } of tiedLinks) {
       const { issue } = await linear.gql<{
         issue: { attachments: { nodes: { id: string; metadata: { linkKind?: string } }[] } };
       }>(
@@ -572,11 +512,10 @@ export async function ticket(
         { issueId: id, url, kind },
       );
     }
-    const linked = links.map(({ key: k, kind }) => `${k} (${kind})`);
+    const linked = tiedLinks.map(({ key: k, kind }) => `${k} (${kind})`);
     return `${open ? 'Edited' : 'Opened'} ${url}, linked to ${linked.join(' and ')} by the runner, so no one is assigned.`;
   }
   if (command === 'label') {
-    // Only a label the runner maps to a repo: the lead picks it, and the runner then starts a lead in that repo's worktree.
     const name = repoLabel(config, args[0]!);
     const { issueLabels } = await linear.gql<{
       issueLabels: { nodes: { id: string; team: { key: string } | null }[] };

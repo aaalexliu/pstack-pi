@@ -1,26 +1,4 @@
 #!/usr/bin/env node
-// review.ts <pr> --round <n> --trigger first|fix|rebase|cut [--same-head <why>]
-// Runs one review round of the lead prompt's merge gate. It reads the PR head and base (and, for a rebase, the merge base
-// it sits on; for a later round, the head the last record reviewed). When this checkout's origin is the PR's repo and it
-// holds the PR's branch, it first waits up to a minute for GitHub to show that branch's tip as the head. It takes asked_by from $PI_SESSION_ID, gives the reviewer a new session id, runs it with `pi -p` and prompts/review.md,
-// and waits. The reviewer runs in its own process session with its output in a log file, so a caller killed by a bash
-// timeout leaves it running. A file per PR head and round in the temp folder names that reviewer: a later call for the
-// same head and round waits on it, or reads its record if it already posted, and starts a new reviewer only when it
-// ended with no record. It refuses a new `fix` round on the head of the last record, since the lead's push has not landed, unless the PR body
-// was edited after that record or --same-head says why; the reviewer gets that reason. The runner reads these files too: a running reviewer holds a lead slot.
-// Then it finds that session's record on the PR, checks the record names the same head, session, round and
-// asker, and prints it. Exit 0 on `verdict: clean`, 2 on `must-fix`, 1 when the record is missing or wrong, 64 on bad use.
-// Before any reviewer starts, the PR body must say, once and outside code fences, `Repro: <sha>`, naming a commit of the PR before its last
-// or, for a failure already on the base, the base tip or an ancestor of it; or `Repro: none`; it exits 1 otherwise, so a bug fix's missing red commit costs no round. It also exits 1 when the body, a file
-// the PR changes, or a local file a word of the body names holds the lead's checkout path, since the reviewer reruns the proof elsewhere.
-// The ticket's key, title, description and review model come from the .runner/work.json the runner writes, found as
-// `ticket.ts` finds it, so it works in a sub-lead's worktree, and in any folder from a session the runner started, too. When a `Fixes` line in the PR body names a sub-issue
-// of the ticket, that sub-issue is the reviewer's goal, and the ticket and its other sub-issues are context only.
-// It refuses a must-fix record whose blocking findings do not say, in `at_base`, what the same input did on the base commit.
-// After three must-fix rounds on a PR it starts no reviewer, except one `cut` round once the lead has taken the failing part out,
-// and a round on a PR whose latest record is clean, such as after a rebase.
-// The reviewer runs with this folder first on PATH, so a PR's proof that calls `vm-slot`, `screen-lock` or `heavy-slot` by bare name
-// runs as written. JOB_RUNNER_PI replaces the pi binary, and JOB_RUNNER_HEAD_WAIT_MS the minute, for tests.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -65,8 +43,7 @@ function parseArgs(argv: string[]) {
   return { pr: rest[0]!, round, trigger: opts.trigger!, sameHead };
 }
 
-/** The record's header lines, up to the first blank line, as fields. */
-function fields(body: string) {
+function headerFields(body: string) {
   const out: Record<string, string> = {};
   for (const line of body.split('\n')) {
     if (!line.trim()) break;
@@ -77,9 +54,8 @@ function fields(body: string) {
 }
 
 type Finding = { must_fix?: boolean; caused_by_change?: boolean; where?: string; at_base?: unknown };
-/** The blocking findings of a must-fix record that do not say what the same input did on the base commit, by place. */
-function withoutBase(body: string): string[] {
-  if (fields(body).verdict !== 'must-fix') return [];
+function blockersMissingAtBase(body: string): string[] {
+  if (headerFields(body).verdict !== 'must-fix') return [];
   try {
     const json = body.slice(body.indexOf('\n\n'));
     const findings = JSON.parse(json.slice(json.indexOf('['), json.lastIndexOf(']') + 1)) as Finding[];
@@ -105,8 +81,7 @@ try {
   fail((error as Error).message);
 }
 
-/** The runner-review records on the PR, oldest first. */
-function records() {
+function recordsOldestFirst() {
   const { reviews } = JSON.parse(run('gh', ['pr', 'view', pr, '--json', 'reviews'])) as {
     reviews: { body: string; submittedAt: string }[];
   };
@@ -129,29 +104,26 @@ const view = () =>
 let head = view();
 const repo = head.url.match(/github\.com\/([^/]+\/[^/]+)\/pull\//)?.[1] ?? fail(`not a GitHub PR url: ${head.url}`);
 
-// GitHub's PR shows a push seconds after `git push` returns, so a round asked for right after a push would review the old
-// head. A checkout of the PR's repo that holds its branch says which head the caller means.
 const git = (...args: string[]) => spawnSync('git', args, { encoding: 'utf8' }).stdout?.trim() ?? '';
 const origin = git('remote', 'get-url', 'origin').match(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/)?.[1];
-const tip =
+const branchTipHere =
   origin?.toLowerCase() === repo.toLowerCase()
     ? git('rev-parse', '--verify', '--quiet', `refs/heads/${head.headRefName}^{commit}`)
     : '';
-const wait = Number(process.env.JOB_RUNNER_HEAD_WAIT_MS || 60_000);
-if (tip && head.headRefOid !== tip)
+const headWaitMs = Number(process.env.JOB_RUNNER_HEAD_WAIT_MS || 60_000);
+if (branchTipHere && head.headRefOid !== branchTipHere)
   console.error(
-    `review: GitHub shows ${head.headRefOid} as the head of ${head.url}; waiting for ${head.headRefName}'s tip ${tip}`,
+    `review: GitHub shows ${head.headRefOid} as the head of ${head.url}; waiting for ${head.headRefName}'s tip ${branchTipHere}`,
   );
-for (const deadline = Date.now() + wait; tip && head.headRefOid !== tip; head = view()) {
+for (const deadline = Date.now() + headWaitMs; branchTipHere && head.headRefOid !== branchTipHere; head = view()) {
   if (Date.now() >= deadline)
     fail(
-      `GitHub still shows ${head.headRefOid} as the head of ${head.url} after ${wait / 1000} s, but ${head.headRefName} here is at ${tip}. Push the branch, or pull GitHub's head, then ask again.`,
+      `GitHub still shows ${head.headRefOid} as the head of ${head.url} after ${headWaitMs / 1000} s, but ${head.headRefName} here is at ${branchTipHere}. Push the branch, or pull GitHub's head, then ask again.`,
     );
   await sleep(1000);
 }
 
-/** The body without its Markdown code fences, whose `Repro:` lines are examples, not the PR's own. */
-function unfenced(body: string) {
+function withoutCodeFences(body: string) {
   const out: string[] = [];
   let close: RegExp | undefined;
   for (const line of body.split('\n')) {
@@ -162,9 +134,8 @@ function unfenced(body: string) {
   }
   return out.join('\n');
 }
-// A PR that fixes a bug names the commit with that bug's failing repro, which the fix must follow; any other PR says none.
 const declared = new Set(
-  [...unfenced(head.body).matchAll(/^Repro: +`?(none|[0-9a-f]{7,40})\b/gim)].map((m) => m[1]!.toLowerCase()),
+  [...withoutCodeFences(head.body).matchAll(/^Repro: +`?(none|[0-9a-f]{7,40})\b/gim)].map((m) => m[1]!.toLowerCase()),
 );
 if (declared.size > 1)
   fail(
@@ -175,8 +146,7 @@ const reproLine =
   fail(
     "the PR body has no `Repro:` line. A PR that fixes a bug says `Repro: <sha>`, the commit with that bug's failing repro, before the fix, or a base commit where it already fails; any other PR says `Repro: none`. A fix for a review finding needs no repro commit of its own.",
   );
-/** The full sha of `sha` when it is the base tip or an ancestor of it: a failure already on the base needs no repro commit. */
-function onBase(sha: string) {
+function fullShaIfOnBase(sha: string) {
   const r = spawnSync(
     'gh',
     ['api', `repos/${repo}/compare/${sha}...${head.baseRefOid}`, '--jq', '.status + " " + .merge_base_commit.sha'],
@@ -186,7 +156,7 @@ function onBase(sha: string) {
   return status === 'identical' || status === 'ahead' ? full : undefined;
 }
 const reproAt = head.commits.findIndex((c) => c.oid.startsWith(reproLine));
-const baseRepro = reproLine !== 'none' && reproAt < 0 ? onBase(reproLine) : undefined;
+const baseRepro = reproLine !== 'none' && reproAt < 0 ? fullShaIfOnBase(reproLine) : undefined;
 if (reproLine !== 'none' && reproAt < 0 && !baseRepro)
   fail(
     `Repro: ${reproLine} is neither a commit of ${head.url} nor on its base ${head.baseRefOid}. A rewrite or rebase gives the repro commit a new sha; name it as it is now.`,
@@ -202,15 +172,11 @@ const repro =
       ? `Repro commit: ${baseRepro}, on the base, so the failure predates this PR.`
       : `Repro commit: ${head.commits[reproAt]!.oid}.`;
 
-// The reviewer reruns the proof unchanged at the head in a detached worktree of its own, where a path into the lead's
-// checkout reads the lead's files, not the head's (ALE-849). The lead's path is a prefix of each sub-lead's, so one
-// search finds both, in the body, in the files the PR changes as they are at the head, and in local files the body names,
-// such as a /tmp script. A file the PR leaves alone, such as a log on the base that records a lead's checkout, is not the proof's (ALE-897).
 const home = os.homedir();
 const inHome = work.dir.startsWith(`${home}/`) ? work.dir.slice(home.length) : undefined;
 const forms = [work.dir, ...(inHome ? [`~${inHome}`, `$HOME${inHome}`, `\${HOME}${inHome}`] : [])];
-const names = (text: string) => forms.some((form) => text.includes(form));
-const found: string[] = names(head.body) ? ['the PR body'] : [];
+const namesCheckout = (text: string) => forms.some((form) => text.includes(form));
+const found: string[] = namesCheckout(head.body) ? ['the PR body'] : [];
 const root = git('rev-parse', '--show-toplevel') || process.cwd();
 const read = new Set<string>();
 const mergeBase = run('gh', [
@@ -244,10 +210,7 @@ for (const line of grep?.status === 0 ? grep.stdout.trim().split('\n') : []) {
   read.add(path.join(root, line.slice(head.headRefOid.length + 1)));
   found.push(`${line.slice(head.headRefOid.length + 1)} at the head`);
 }
-// Each word of the body that is a file: an absolute, ~/ or relative path. A relative one is read from the root of the
-// caller's checkout, where the lead runs its proof, and from each folder the body names, as after `cd /tmp/x`. The
-// runner's own files in `.runner` name the checkout, and a body may mention them without running them.
-const words = [
+const bodyWords = [
   ...new Set(
     head.body
       .replace(/\$\{?HOME\}?\//g, '~/')
@@ -266,15 +229,15 @@ const stat = (file: string) => {
 };
 const folders = [
   root,
-  ...words.map((word) => path.resolve(root, word)).filter((folder) => stat(folder)?.isDirectory()),
+  ...bodyWords.map((word) => path.resolve(root, word)).filter((folder) => stat(folder)?.isDirectory()),
 ];
-for (const word of words.filter((word) => !names(word))) {
+for (const word of bodyWords.filter((word) => !namesCheckout(word))) {
   for (const file of new Set(folders.map((folder) => path.resolve(folder, word)))) {
     const it = stat(file);
     if (!it?.isFile() || it.size > 1 << 20 || read.has(file) || file.startsWith(path.join(work.dir, '.runner/')))
       continue;
     read.add(file);
-    if (names(readFileSync(file, 'utf8')))
+    if (namesCheckout(readFileSync(file, 'utf8')))
       found.push(`${file === path.resolve(root, word) ? word : file}, which the body names`);
   }
 }
@@ -284,8 +247,7 @@ if (found.length)
   );
 const fullTrigger = trigger === 'rebase' ? `rebase onto ${mergeBase}` : trigger;
 
-// A lead's PR says `Fixes <sub-issue key>`, plain or as a Markdown link, and the last one also `Fixes <ticket key>`.
-const fixed = [...head.body.matchAll(/^Fixes:? +\[?([A-Z][A-Z0-9]*-\d+)\b/gim)]
+const fixedKeys = [...head.body.matchAll(/^Fixes:? +\[?([A-Z][A-Z0-9]*-\d+)\b/gim)]
   .map((m) => m[1]!.toUpperCase())
   .filter((key) => key !== work.key);
 type SubIssue = {
@@ -296,7 +258,7 @@ type SubIssue = {
   state: { name: string; type: string };
 };
 let subIssues: SubIssue[] = [];
-if (fixed.length) {
+if (fixedKeys.length) {
   try {
     const { issue } = await linearClient(loadConfig(configFile()), fetch).gql<{
       issue: { children: { nodes: SubIssue[] } };
@@ -309,17 +271,15 @@ if (fixed.length) {
     fail(`could not read ${work.key}'s sub-issues from Linear: ${(error as Error).message}`);
   }
 }
-const goals = subIssues.filter((s) => fixed.includes(s.identifier));
-const strays = fixed.filter((key) => !goals.some((s) => s.identifier === key));
+const goals = subIssues.filter((s) => fixedKeys.includes(s.identifier));
+const strays = fixedKeys.filter((key) => !goals.some((s) => s.identifier === key));
 if (strays.length)
   console.error(
     `review: ${strays.join(', ')} ${strays.length > 1 ? 'are not sub-issues' : 'is not a sub-issue'} of ${work.key}; ${goals.length ? 'leaving it out of the goal' : 'the goal is the ticket'}`,
   );
-// A canceled sub-issue owns no work, so it is not a sibling the reviewer must leave alone.
-const siblings = subIssues.filter((s) => !goals.includes(s) && s.state.type !== 'canceled');
+const siblingsNotCanceled = subIssues.filter((s) => !goals.includes(s) && s.state.type !== 'canceled');
 const section = (s: SubIssue) => [`${s.identifier} (${s.state.name}): ${s.title} (${s.url})`, '', s.description ?? ''];
 
-// `cwd` finds the reviewer's Pi session log, so the runner can count it against lead slots.
 type Round = {
   sessionId: string;
   pid: number;
@@ -333,28 +293,23 @@ type Round = {
 };
 const roundFile = path.join(reviewsDir(), `${repo.replace('/', '-')}-${head.number}-${head.headRefOid}-r${round}.json`);
 const recordOf = (sessionId: string) =>
-  records()
+  recordsOldestFirst()
     .map((r) => r.body)
-    .filter((body) => fields(body).session_id === sessionId)
+    .filter((body) => headerFields(body).session_id === sessionId)
     .at(-1);
-// Pi renames its process, so ps shows no session id; a process with the reviewer's pid and start time is the reviewer,
-// not a later process that reused its pid.
+const NO_SUCH_PROCESS = '';
 const startTime = (pid: number) =>
   spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim();
-// A reviewer gone before its start time was read has no start time, and is not running.
-const running = (r: Round) => r.started !== '' && startTime(r.pid) === r.started;
+const running = (r: Round) => r.started !== NO_SUCH_PROCESS && startTime(r.pid) === r.started;
 const earlier = existsSync(roundFile) ? (JSON.parse(readFileSync(roundFile, 'utf8')) as Round) : undefined;
 const joined = earlier && (running(earlier) || recordOf(earlier.sessionId)) ? earlier : undefined;
 
 const MUST_FIX_ROUNDS = 3;
-// The first record refused for a missing at_base is left out, so one careless review costs no round; a second one counts, so asking again cannot loop.
-const all = records();
-const refused = all.findIndex((r) => withoutBase(r.body).length > 0);
-const past = all.filter((_, i) => i !== refused).map((r) => fields(r.body));
-// A refused review is not the last one, or the next round would see an empty diff and pass a fix nobody read.
-const last = all.filter((r) => !withoutBase(r.body).length && fields(r.body).head).at(-1);
-const lastFields = last && fields(last.body);
-/** Whether the PR body was edited after `time`. `gh pr view` has no field for it. */
+const all = recordsOldestFirst();
+const firstRefused = all.findIndex((r) => blockersMissingAtBase(r.body).length > 0);
+const past = all.filter((_, i) => i !== firstRefused).map((r) => headerFields(r.body));
+const lastAccepted = all.filter((r) => !blockersMissingAtBase(r.body).length && headerFields(r.body).head).at(-1);
+const lastAcceptedFields = lastAccepted && headerFields(lastAccepted.body);
 function bodyEditedSince(time: string) {
   const [owner, name] = repo.split('/');
   const query = `{ repository(owner: "${owner}", name: "${name}") { pullRequest(number: ${head.number}) { lastEditedAt } } }`;
@@ -383,24 +338,23 @@ if (!joined) {
   if (
     trigger === 'fix' &&
     !sameHead &&
-    last &&
-    lastFields?.head === head.headRefOid &&
-    !bodyEditedSince(last.submittedAt)
+    lastAccepted &&
+    lastAcceptedFields?.head === head.headRefOid &&
+    !bodyEditedSince(lastAccepted.submittedAt)
   )
     fail(
-      `nothing was pushed to ${head.url} since its last review: round ${lastFields.round} already reviewed its head, ${lastFields.head}. Commit, then push, then ask again, each after the one before it has ended, not as parallel tool calls. If the fix changes no code, edit the PR body first, or pass --same-head "<why this head needs a new round>".`,
+      `nothing was pushed to ${head.url} since its last review: round ${lastAcceptedFields.round} already reviewed its head, ${lastAcceptedFields.head}. Commit, then push, then ask again, each after the one before it has ended, not as parallel tool calls. If the fix changes no code, edit the PR body first, or pass --same-head "<why this head needs a new round>".`,
     );
 }
 
 const sessionId = joined?.sessionId ?? randomUUID();
 const name = `review ${work.key} PR ${head.number} round ${round}`;
-// The reviewer reads the diff file by file against the base, and a later round starts from the last head reviewed.
-const lastHead = round > 1 ? lastFields?.head : undefined;
+const lastAcceptedHead = round > 1 ? lastAcceptedFields?.head : undefined;
 const why =
-  sameHead && lastHead === head.headRefOid
+  sameHead && lastAcceptedHead === head.headRefOid
     ? ` Why the same head gets a new round: ${sameHead.replace(/\.$/, '')}.`
     : '';
-const facts = `round ${round}, trigger ${fullTrigger}. Head commit: ${head.headRefOid}. asked_by: ${askedBy}. Base commit: ${head.baseRefOid}.${lastHead ? ` Last reviewed head: ${lastHead}.` : ''}${why} ${repro}`;
+const facts = `round ${round}, trigger ${fullTrigger}. Head commit: ${head.headRefOid}. asked_by: ${askedBy}. Base commit: ${head.baseRefOid}.${lastAcceptedHead ? ` Last reviewed head: ${lastAcceptedHead}.` : ''}${why} ${repro}`;
 const task = (
   goals.length
     ? [
@@ -414,7 +368,7 @@ const task = (
         work.description,
         '',
         `${work.key}'s other sub-issues, whose work belongs to other PRs:`,
-        ...(siblings.length ? siblings.flatMap((s) => ['', ...section(s)]) : ['', 'none']),
+        ...(siblingsNotCanceled.length ? siblingsNotCanceled.flatMap((s) => ['', ...section(s)]) : ['', 'none']),
       ]
     : [
         `Review PR ${head.url} for ${work.key}, ${facts} Goal: ${work.title} (${work.url}). Follow ${REVIEW_PROMPT}.`,
@@ -434,8 +388,6 @@ if (joined) {
   const log = roundFile.replace(/\.json$/, `-${sessionId}.log`);
   mkdirSync(path.dirname(roundFile), { recursive: true });
   const out = openSync(log, 'w');
-  // No codemode: the reviewer reads every line of each diff, so a script saves it nothing, and
-  // batching diffs into one script result passed the output cap and lost its middle (ALE-265).
   const child = spawn(
     process.env.JOB_RUNNER_PI || 'pi',
     [
@@ -479,17 +431,16 @@ const said = () => `The reviewer ended and said:\n${readFileSync(reviewer.log, '
 
 const record = recordOf(sessionId);
 if (!record) fail(`no runner-review record with session_id ${sessionId} on ${head.url}. ${said()}`);
-const got = fields(record);
+const got = headerFields(record);
 const want = { head: head.headRefOid, round: reviewer.round, trigger: reviewer.trigger, asked_by: reviewer.askedBy };
 const wrong = Object.entries(want).filter(([field, value]) => got[field] !== value);
 if (wrong.length) {
-  // A wrong record ends this reviewer's claim on the head, so asking again starts a new one.
   rmSync(roundFile, { force: true });
   fail(
     `the record does not match this round: ${wrong.map(([field, value]) => `${field} is ${got[field] ?? 'missing'}, not ${value}`).join('; ')}. Ask for a new round.\n\n${record}`,
   );
 }
-const unproven = withoutBase(record);
+const unproven = blockersMissingAtBase(record);
 if (unproven.length) {
   rmSync(roundFile, { force: true });
   fail(
