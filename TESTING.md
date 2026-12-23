@@ -4,10 +4,11 @@
 
 | Script | Use |
 | --- | --- |
-| `npm run static` | `typecheck`, `lint`, `knip`, `knip:production`, `format:check`, `sync:check` and `check:content`, with no tests |
+| `npm run static` | `typecheck`, `lint`, `knip`, `knip:production`, `deslop`, `format:check`, `sync:check` and `check:content`, with no tests |
 | `npm run lint` | ESLint with type-aware rules over the files `tsconfig.json` includes; a warning fails it |
 | `npm run knip` | Fails on a file, export, type or dependency nothing uses, tests included |
 | `npm run knip:production` | The same without tests, so an export only a test uses fails it |
+| `npm run deslop` | Fails on a new code structure finding from deslop-please, such as a module cycle or a test that sleeps |
 | `npm run format` | Lays out our `.ts` and `.mjs` files with Prettier; `npm run format:check` only reports |
 | `npm run test:fast` | Every suite `npm test` runs but the packed real-Pi tests |
 | `npm test` or `npm run test:full` | Full suite, the same one `npm run check` and CI run |
@@ -48,9 +49,25 @@ First try to drop an export only a test uses. If the test needs it, add it to `.
 
 `npm run knip` hides Knip's configuration hints. It would ask to remove `ignoreDependencies`, which only the production run needs: Pi supplies those packages, and `scripts/` may use a development one.
 
+## Code structure
+
+`npm run deslop` runs [deslop-please](https://github.com/deterministic-machines/deslop-please) 0.3.0 over the TypeScript and JavaScript files. `scripts/deslop.sh` pins it by sha256 and downloads it into `node_modules/.cache` on first use. It has builds for Apple-chip Macs and Linux only. It finds seven things: a module cycle, a tangle, a field used outside its module, a shallow module (one that exports most of its functions), a directory with more than 15 entries, a file with more than 2,000 lines, and a test that sleeps or reads the real clock.
+
+`.deslop-please.allow` lists the findings that were there on 2026-12-23. Those pass, and a new one fails. Fix a new finding by asking what the code is for, not by moving files until the check passes:
+
+- **Module cycle or tangle**: decide which module sits on which layer, and make the lower one stop using the upper one.
+- **Field leak or shallow module**: find how callers use the module and hide the rest behind a narrow interface, all at once, not one export at a time.
+- **Wide directory**: group the files by what they are for. Do not make a folder for one file.
+- **Long file**: split it where its parts stop sharing state.
+- **Time in test**: wait for the thing the test waits for, such as an event, a process exit or a file, or pass the clock in and let the test set it.
+
+Never add a finding to the list to get past the check. CI runs `scripts/check-suppressions.mjs`, which counts what the list names for each kind of finding, each module of a cycle or tangle counting as one, and fails a count above `main`'s. So a new finding passes only when you fix an old one of its kind in the same pull request. After you fix a listed finding, run `npm run deslop:allow` to drop it: CI fails while the list names a finding that is gone.
+
+Findings in `vendor/`, `skills/`, `agents/` and `extensions/interactive-subagents/` are not counted, because that code takes its shape from upstream. When a sync or a subtree pull brings one, add it with `npm run deslop:allow`.
+
 ## The pre-commit hook
 
-`npm ci` in a checkout installs a Git hook through lefthook. On each commit it runs the type check, ESLint, both Knip runs, the format check and `gitleaks git --staged`, side by side, in about 10 seconds. `lefthook.yml` lists them. The checks run on a copy of the tree Git is about to commit, in the git folder, so an unstaged change can neither hide a broken commit nor block a good one. It runs no tests, so you can commit a failing test before its fix. It needs `gitleaks` on `PATH` and refuses the commit without it.
+`npm ci` in a checkout installs a Git hook through lefthook. On each commit it runs the type check, ESLint, both Knip runs, deslop-please, the format check and `gitleaks git --staged`, side by side, in about 10 seconds. `lefthook.yml` lists them. The checks run on a copy of the tree Git is about to commit, in the git folder, so an unstaged change can neither hide a broken commit nor block a good one. It runs no tests, so you can commit a failing test before its fix. It needs `gitleaks` on `PATH` and refuses the commit without it.
 
 There is no `prepare` script on purpose. Pi installs this package with `npm install --omit=dev`, which would run it with no lefthook there. Lefthook's own install step does the work, and does nothing where there is no `.git`.
 
