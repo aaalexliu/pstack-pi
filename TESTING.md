@@ -5,7 +5,7 @@
 | Script | Use |
 | --- | --- |
 | `npm run static` | `typecheck`, `sync:check` and `check:content`, with no tests |
-| `npm run test:fast` | Every suite but the packed real-Pi tests |
+| `npm run test:fast` | Every suite `npm test` runs but the packed real-Pi tests |
 | `npm test` or `npm run test:full` | Full suite, the same one `npm run check` and CI run |
 | `npm run test:pi` | Pi harness tests and packed real-Pi tests |
 | `npm run test:pi:unit` | Pi harness tests without launching Pi |

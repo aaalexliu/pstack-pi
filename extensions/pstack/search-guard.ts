@@ -599,14 +599,14 @@ const noValueFlags = new Set(['--run', '--watch', '-w', '--coverage', '--ui', '-
 const option = (word: Word | undefined): boolean => !!word && word.text.startsWith('-') && word.text !== '--' && !word.text.includes('=') && !noValueFlags.has(word.text) && !word.text.startsWith('--no-');
 
 // Whether a command runs a full test suite: vitest or jest however started, a package script whose name starts with test
-// or check (`test:fast`, `checkAll` and the like), or the repo's `.agents/verify`, with no test file named.
+// or check (`test:fast`, `checkAll` and the like), with no test file named. A repo's `.agents/verify`
+// is not one: it runs fast static checks and leaves the suites to CI.
 function runsSuite(words: Word[]): boolean {
   const [head, ...args] = words;
   if (args.some((arg, index) => !arg.text.startsWith('-') && testFile.test(arg.text) && !option(args[index - 1]))) return false;
   const name = base(head.text);
-  if (suiteRunners.has(name) || head.text.endsWith('.agents/verify')) return true;
+  if (suiteRunners.has(name)) return true;
   const plain = args.filter((arg, index) => !arg.text.startsWith('-') && !packageValueFlags.has(args[index - 1]?.text ?? '')).map((arg) => arg.text);
-  if (shells.has(name)) return plain[0]?.endsWith('.agents/verify') ?? false;
   if (packageRunners.has(name)) return suiteRunners.has(base(plain[0] ?? ''));
   if (!packageManagers.has(name)) return false;
   if (['exec', 'x', 'dlx'].includes(plain[0])) return suiteRunners.has(base(plain[1] ?? ''));
