@@ -12,7 +12,7 @@
 - `smoke.test.mjs` proves package loading, three sampled skill expansions (`bro`, `poteto-mode`, one principle), and the declared tool surface. `todo.test.mjs` proves persisted todos. `read-order.test.mjs` proves that a `read` after a `bash` call in the same message sees the file that call wrote, new or overwritten, and that a `read` before it does not wait.
 - `delegate.test.mjs` proves a real parent waiting on real headless bundled, user, and poteto children through `subagent` with `wait: true`, with exact child tool lists and the `resolved-model:` and session lines. A child with host default tools gets no `subagent` tools.
 - `depth.test.mjs` proves the runner's two-level limit: a lead started like the runner starts it has the `subagent` tools, and a `sub-lead` child, plus a `pi -p` it runs from bash, has none.
-- `execution-safety.test.mjs` proves the spawning rule (`PI_DENY_TOOLS` hides `subagent`), `timeoutMs`, simultaneous wait calls, eight wait calls in one message with a four-child ceiling, fake `pi` in `PATH`, and parent `SIGTERM` and `SIGHUP` cleanup.
+- `execution-safety.test.mjs` proves the spawning rule (`PI_DENY_TOOLS` hides `subagent`), `timeoutMs`, simultaneous wait calls, eight wait calls in one message with a four-child ceiling, fake `pi` in `PATH`, and parent `SIGTERM` and `SIGHUP` cleanup. The `timeoutMs` test holds that one timer in the real parent Pi and fires it with `SIGUSR2` once the child has made its request, so a slow child start cannot use up the deadline.
 
 Packed test files run serially in one process via `--experimental-test-isolation=none --test-concurrency=1`. This shares preparation without sharing test profiles. Non-packed files retain process isolation. Individual packed tests still run concurrent children. Explicit child tool lists include the agent's tools plus `pstack_todo` and the two control tools, never `subagent`.
 
@@ -22,7 +22,7 @@ The runner deletes its shared pack at suite teardown and on normal process exit.
 
 | Evidence or operation | Limit |
 | --- | --- |
-| Root watchdog | 20 seconds after spawn by default |
+| Root watchdog | 20 seconds after spawn by default; 60 seconds, a hang guard, in the `timeoutMs` and parent signal tests |
 | `npm pack` | 120 seconds, a hang guard; it needs about 1 second of CPU but took up to 22 seconds at load 55 to 180 |
 | `tar` and `git rev-parse` steps | 15 seconds each |
 | Process polling | 100 ms interval, 1 second per `ps`, 1.5 seconds between polls |

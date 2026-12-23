@@ -95,32 +95,51 @@ test(
   },
 );
 
-test('packed deadline returns after child cleanup before the outer watchdog', { timeout: 12000 }, async (t) => {
+const HANG_GUARD_MS = 60_000;
+const CHILD_DEADLINE_MS = 1_234;
+
+/** @param {number} deadlineMs */
+function holdDeadlineUntilSigusr2(deadlineMs) {
+  const preload = `
+    globalThis.setTimeout = new Proxy(globalThis.setTimeout, {
+      apply(start, self, [fire, ms, ...rest]) {
+        if (ms !== ${deadlineMs}) return Reflect.apply(start, self, [fire, ms, ...rest]);
+        process.once('SIGUSR2', () => fire(...rest));
+        return start(fire, 2 ** 31 - 1, ...rest);
+      },
+    });
+  `;
+  return { NODE_OPTIONS: `--import data:text/javascript,${encodeURIComponent(preload)}` };
+}
+
+test('packed deadline returns after child cleanup, however slowly Pi starts', { timeout: 90_000 }, async (t) => {
   const observer = observation(t);
-  let childRequestedAt = 0;
+  let deadlinePassedAt = 0;
   let returnedAt = 0;
   await runPiSmoke({
     keepArtifacts: true,
-    timeoutMs: 7000,
+    timeoutMs: HANG_GUARD_MS,
+    launchEnvironment: holdDeadlineUntilSigusr2(CHILD_DEADLINE_MS),
     expectedRequests: 3,
     expectedText: 'Deadline verified.',
     onSpawn: (pid) => observer.start(pid),
     fixture: {
       script: [
-        { reply: { kind: 'tool', ...delegate, arguments: { ...delegate.arguments, timeoutMs: 1500 } } },
+        { reply: { kind: 'tool', ...delegate, arguments: { ...delegate.arguments, timeoutMs: CHILD_DEADLINE_MS } } },
         {
           reply: { kind: 'stall' },
           check: (request) => {
             assert.ok(!tools(request).includes('subagent'));
             observer.sample();
-            childRequestedAt = Date.now();
+            deadlinePassedAt = Date.now();
+            process.kill(observer.root, 'SIGUSR2');
           },
         },
         {
           reply: { kind: 'text', text: 'Deadline verified.' },
           check: (request) => {
             returnedAt = Date.now();
-            assert.match(result(request, 'delegate'), /timed out after 1500 ms/);
+            assert.match(result(request, 'delegate'), /timed out after 1234 ms/);
             assert.equal(
               observer.sample().filter((row) => row.pid !== observer.root).length,
               0,
@@ -131,9 +150,9 @@ test('packed deadline returns after child cleanup before the outer watchdog', { 
       ],
     },
     verify: async (run) => {
-      assert.ok(childRequestedAt > 0);
-      assert.ok(returnedAt - childRequestedAt < 3000);
-      t.diagnostic(JSON.stringify({ childRequestToReturnMs: returnedAt - childRequestedAt, watchdogMs: 7000 }));
+      assert.ok(deadlinePassedAt > 0);
+      assert.ok(returnedAt - deadlinePassedAt < 3000);
+      t.diagnostic(JSON.stringify({ deadlineToReturnMs: returnedAt - deadlinePassedAt }));
       await verified(t, observer, run);
     },
   });
@@ -337,7 +356,7 @@ test(
 for (const signal of /** @type {const} */ (['SIGTERM', 'SIGHUP'])) {
   test(
     `parent PID ${signal} awaits packed child cleanup and preserves unrelated sibling`,
-    { timeout: 12000 },
+    { timeout: 90_000 },
     async (t) => {
       const observer = observation(t);
       const sibling = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
@@ -345,7 +364,7 @@ for (const signal of /** @type {const} */ (['SIGTERM', 'SIGHUP'])) {
       let stoppedAt = 0;
       await runPiSmoke({
         keepArtifacts: true,
-        timeoutMs: 7000,
+        timeoutMs: HANG_GUARD_MS,
         expectedRequests: 2,
         expectedExit: { code: signal === 'SIGTERM' ? 143 : 129, signal: null },
         onSpawn: (pid) => observer.start(pid),
