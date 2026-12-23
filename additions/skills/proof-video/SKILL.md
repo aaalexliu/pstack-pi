@@ -97,7 +97,7 @@ Read `contact.png` first. Each cursor must sit on the thing clicked, and the las
 - **Chrome's profile:** Chrome writes to it until its process ends, even after it removes its lock. The recorder waits for the process, then removes the folder. The lock names the process as `<host>-<pid>`.
 - **Still stretches:** `freezedetect`'s threshold ignores a blinking caret or a loading spinner, but not a toast or a changed word. No cut comes within 0.6 s before an event, 1 s after it, or 1.5 s of the end, so the last frame stays on screen.
 - **Film size:** events are placed in points, so `compose` scales a Retina film down to points. x264's `yuv420p` needs an even width and height, so an odd side gets one more pixel of margin.
-- **Motion blur:** it averages the film over the second half of each camera move, as a film camera's half-open shutter would.
+- **Camera:** it starts to move 0.5 s before an event, so it has arrived when the click lands; its spring settles in about 0.9 s. Its motion blur averages the film over the second half of each camera move, as a film camera's half-open shutter would.
 
 ## Limits
 
