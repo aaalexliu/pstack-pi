@@ -5,6 +5,7 @@
 | Script | Use |
 | --- | --- |
 | `npm run static` | `typecheck`, `sync:check` and `check:content`, with no tests |
+| `npm run format` | Lays out our `.ts` and `.mjs` files with Prettier; `npm run format:check` only reports |
 | `npm run test:fast` | Every suite `npm test` runs but the packed real-Pi tests |
 | `npm test` or `npm run test:full` | Full suite, the same one `npm run check` and CI run |
 | `npm run test:pi` | Pi harness tests and packed real-Pi tests |
