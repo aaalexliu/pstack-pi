@@ -20,11 +20,12 @@ const notCounted = inRunner('*.test', 'ledger', 'proof-media', 'review', 'slowdo
 const countTimer =
   'Use sleep, every or limit from runner/timers.ts, on an entry of timers, so the timers budget counts it.';
 
+const importAtTop = 'Import at the top of the file, where the rules on imports see it.';
 const bannedSyntax = [
   {
     home: '',
-    message: 'Import at the top of the file, where the rules on imports see it.',
-    selectors: ['ImportExpression'],
+    message: importAtTop,
+    selectors: ['ImportExpression', '[property.name="getBuiltinModule"]', '[key.name="getBuiltinModule"]'],
   },
   {
     home: 'linear-writes',
@@ -53,6 +54,7 @@ const countServer = 'Start a server from an exported function of runner/writes.t
 const countFile =
   'Write a state file through runner/state-files.ts, and any other file through runner/writes.ts, so a budget counts it.';
 const bannedImports = [
+  { homes: [''], module: 'module', ban: { message: importAtTop } },
   { homes: ['writes'], module: 'child_process', ban: { message: countProcess } },
   { homes: ['writes'], module: 'http', ban: { importNames: ['createServer', 'default'], message: countServer } },
   { homes: ['state-files', 'writes'], module: 'fs', ban: { allowImportNames: readsOfFs, message: countFile } },
@@ -78,6 +80,11 @@ const banSyntaxOutside = (/** @type {string | undefined} */ home) => {
 };
 
 const bannedGlobals = [
+  {
+    home: '',
+    names: ['globalThis', 'global'],
+    message: 'Name the global itself, where the rules on globals see it.',
+  },
   { home: 'linear', names: ['fetch'], message: 'Use the fetchFn that main passes in.' },
   {
     home: 'timers',
