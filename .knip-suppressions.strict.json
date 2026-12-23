@@ -312,6 +312,13 @@
         }
       }
     },
+    "scripts/no-comments.mjs": {
+      "files": {
+        "scripts/no-comments.mjs": {
+          "why": "eslint.config.mjs loads it, and the production run leaves development configuration out"
+        }
+      }
+    },
     "scripts/run-tests.mjs": {
       "exports": {
         "PI_UNIT_TESTS": {
