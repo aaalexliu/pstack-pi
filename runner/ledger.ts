@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import * as linearWrites from './linear-writes.ts';
+import { writeEntries } from './entries.ts';
 import { marks } from './marks.ts';
 import { newMemory } from './memory.ts';
 import { stateFiles } from './state-files.ts';
 import { timers } from './timers.ts';
-import * as otherWrites from './writes.ts';
 
 export const read = (name: string) => readFileSync(new URL(name, import.meta.url), 'utf8');
 
@@ -14,10 +13,8 @@ function configFields(): string[] {
   return [...type.matchAll(/^ {2}(\w+)\??:/gm)].map((m) => m[1]!);
 }
 
-const changesNothing = 'tmuxRead' satisfies keyof typeof otherWrites;
-
 export const entries = {
-  writes: [...Object.keys(linearWrites), ...Object.keys(otherWrites).filter((name) => name !== changesNothing)],
+  writes: writeEntries,
   facts: [stateFiles, newMemory(), marks].flatMap((table) => Object.keys(table)),
   timers: Object.keys(timers),
   configFields: configFields(),

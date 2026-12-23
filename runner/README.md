@@ -391,7 +391,7 @@ Every mechanism in `runner.ts`, `routines.ts`, `checkout.ts`, `reap.ts`, `sessio
 | `gitListBranches`: Process: `git for-each-ref`, for the other branches a copy brought from its source | `copyCheckout` | [ALE-1885](https://linear.app/aaalexliu/issue/ALE-1885): copies kept a lead's unpushed branches, so the runner never deleted 13 sub-lead checkouts of closed tickets |
 | `gitDeleteBranches`: Process: `git branch -D`: the seed's local base branch, and the other branches in a copy | `refreshSeed`, `copyCheckout` | [ALE-407](https://linear.app/aaalexliu/issue/ALE-407). [ALE-1885](https://linear.app/aaalexliu/issue/ALE-1885) |
 | `gitResetBisect`: Process: `git bisect reset`, to end a bisect a copy brought from its source | `copyCheckout` | [ALE-1887](https://linear.app/aaalexliu/issue/ALE-1887) |
-| `gitClean`: Process: `git clean` in a copy, so it holds no untracked file of its source | `copyCheckout` | [ALE-407](https://linear.app/aaalexliu/issue/ALE-407). None found |
+| `gitClean`: Process: `git clean` in a copy, so it drops the untracked files of its source; files git ignores, such as `node_modules`, stay | `copyCheckout` | [ALE-407](https://linear.app/aaalexliu/issue/ALE-407). None found |
 | `gitClearStash`: Process: `git stash clear` in a copy | `copyCheckout` | [ALE-407](https://linear.app/aaalexliu/issue/ALE-407): two leads' pops swapped their changes |
 | `gitPruneWorktrees`: Process: `git worktree prune`, before a linked worktree and after a closed one is deleted, so its branch is free again | `makeCheckout`, `reap` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68), [ALE-1387](https://linear.app/aaalexliu/issue/ALE-1387). None found |
 | `gitAddWorktree`: Process: `git worktree add`, the checkout when copies are off or fail | `makeCheckout` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61), [#68](https://github.com/aaalexliu/pstack-pi/pull/68) |
@@ -412,6 +412,7 @@ Every mechanism in `runner.ts`, `routines.ts`, `checkout.ts`, `reap.ts`, `sessio
 | `makeGitInfoFolder`: File: the checkout's `.git/info`, when git made none | `makeCheckout` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61). None found |
 | `makeNoRepoFolder`: File: the folder with no repo, `<worktreeRoot>/job-<key>`, for a ticket with no repo label | `launch`, `workFor` | [ALE-212](https://linear.app/aaalexliu/issue/ALE-212): the runner dropped [ALE-108](https://linear.app/aaalexliu/issue/ALE-108), whose label Alex added 21 s after delegating it |
 | `excludeRunnerFolder`: File: a `.runner/` line in the checkout's `.git/info/exclude` | `makeCheckout` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
+| `writeFireLog`: File: the fire log, `<worktreeRoot>/fires.json`, written after each backup poll with a webhook, after each poll without one, and before the runner exits for new code. Its own write is the one entry the log does not count | `saveFires` | [ALE-1608](https://linear.app/aaalexliu/issue/ALE-1608): principle 10 of the design record deletes a mechanism that has not fired in 30 days, and nothing counted fires |
 | `ping`: HTTP: a GET to `pingUrl` after each pass that succeeded: the backup poll with a webhook, every poll without one | `serve`, `main` | [#220](https://github.com/aaalexliu/pstack-pi/pull/220): a runner whose process stayed alive could stop doing work, and nothing said so |
 | `webhookServer`: Process: an HTTP server on `127.0.0.1:<webhookPort>` | `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) |
 
@@ -437,6 +438,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | `.state/KEY.json`: in `worktreeRoot`: the ticket's `seen` time, the lead's `dir` and this lead run's `stall` | `readState`, `writeState`, `poll` | [#71](https://github.com/aaalexliu/pstack-pi/pull/71) (start), [#105](https://github.com/aaalexliu/pstack-pi/pull/105) (stall), [#109](https://github.com/aaalexliu/pstack-pi/pull/109): 62 asks in 26 minutes (failed start), [#112](https://github.com/aaalexliu/pstack-pi/pull/112) (passed events). [ALE-202](https://linear.app/aaalexliu/issue/ALE-202) folded their four files into this one |
 | `copy-on-write-off`: in `worktreeRoot`: while it exists, tickets get linked worktrees; it holds the link to the ticket that says why | `copyOff`, `copiesOff`, `makeCheckout`, `startMessage` | [ALE-407](https://linear.app/aaalexliu/issue/ALE-407): an agent that hits a problem with copies turns them off with no runner restart. [ALE-1064](https://linear.app/aaalexliu/issue/ALE-1064): the runner deletes it once the tickets it names close. It replaced `started`, which no open ticket used on 2026-11-29 |
 | `running.json`: in `worktreeRoot`: the live leads, for other leads | `writeRunning`, `runningEntry` | [#108](https://github.com/aaalexliu/pstack-pi/pull/108): two screen tickets could not run at once |
+| `fires.json`: in `worktreeRoot`: how often the runner called each entry of the writes and of this table's files, per day, for the last 60 days. The counts since the last write sit in memory in the same entry; a crash loses them | `counted`, `saveFires`, `readFires` | [ALE-1608](https://linear.app/aaalexliu/issue/ALE-1608) |
 | `tmuxTag`: tmux: the option `@job-runner` marks a session the runner made; its `session_path` is the lead's folder | `launch`, `leadSessions`, `subLeads` | [#78](https://github.com/aaalexliu/pstack-pi/pull/78) |
 | `statusComment`: Linear: the status comment, found by its `**Runner:**` start | `status`, `statusCommentOf` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) |
 | `seenReply`: Linear: a `Seen.` reply newer than the event means "acked" | `ack` | [#100](https://github.com/aaalexliu/pstack-pi/pull/100) |
@@ -520,7 +522,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | `routineSchedule`: `daily HH:MM`, `weekly Mon HH:MM` | `parseSchedule`, `lastDue` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) |
 | `ping`: 10 s limit, then one log line | `ping` | [#220](https://github.com/aaalexliu/pstack-pi/pull/220): a ping must never hold up the runner |
 
-Size limits are not in the ledger: 100 sub-issues, 50 relations to a ticket (a Todo ticket with more waits, and says why), pages of 25, a 1 MB webhook body, a 1 MB log tail and a passed event cut at 1,500 characters.
+Size limits are not in the ledger: 100 sub-issues, 50 relations to a ticket (a Todo ticket with more waits, and says why), pages of 25, a 1 MB webhook body, a 1 MB log tail, a passed event cut at 1,500 characters, and 60 days of fires.
 
 ## Config
 
@@ -606,6 +608,13 @@ The decision log is in `~/dev/agent-memory/orchestration/README.md`. A PR that a
 | `configFields` | The top-level fields of the `Config` type in `runner.ts` | |
 
 The rules cover every `.ts` file in `runner/` but the tests, `ledger.ts`, `ticket.ts`, `review.ts`, `slowdown.ts` and `proof-media.ts`. The helpers in `writes.ts` that run any command are private, so a new process needs a new export. No covered file may name `globalThis` or load a built-in module other than by an `import` at the top, since a rule would miss what came in that way.
+
+`node runner/fires.ts` prints how often each write and state file fired over the last 30 days, and lists the entries with none. That is the data behind principle 10 of the design record: delete a mechanism with no incident that has not fired in 30 days. Read it with these in mind:
+
+- the log starts empty, so the first line says how many of the 30 days it covers;
+- a call counts whether or not it succeeds, and a look at a state file counts even when the file is not there. So a count above zero does not show that anybody touched `takeover`;
+- an entry that writes a line into `lead.sh` or `stall.sh`, such as `heldPi`, counts when the runner writes the line, not when the line runs;
+- `ticket.ts`, `review.ts` and `slowdown.ts` share some entries, and their calls do not count.
 
 No lint catches these, so review must:
 

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copiesOff, copyCheckout, refreshSeed } from './checkout.ts';
+import { saveFires } from './fire-log.ts';
 import {
   linearClient,
   message,
@@ -450,7 +451,7 @@ export async function deploy(dir = CHECKOUT): Promise<boolean> {
   return (await gitDiff('spawnResult', dir, from, to, 'runner/*.ts', ':!runner/*.test.ts')).code !== 0;
 }
 
-async function redeploy(stop: () => Promise<unknown>) {
+async function redeploy(config: Config, stop: () => Promise<unknown>) {
   try {
     if (!(await deploy())) return;
   } catch (error) {
@@ -459,6 +460,7 @@ async function redeploy(stop: () => Promise<unknown>) {
   }
   console.log('The runner code changed, so the runner exits for launchd to start it again');
   await stop();
+  saveFires(config);
   process.exit(0);
 }
 
@@ -1075,6 +1077,7 @@ export async function serve(config: Config, fetchFn: Fetch, secret: string, port
       memory.said = new Set();
       if (await enqueue('backup poll', () => poll(ctx, false, say, { audit: true })))
         if (config.pingUrl) await ping(config.pingUrl, fetchFn);
+      saveFires(config);
     },
     heartbeat: () =>
       enqueue('heartbeat', async () => {
@@ -1118,7 +1121,7 @@ export async function main(argv: string[], config: Config, fetchFn: Fetch = fetc
     void (async () => {
       for (;;) {
         await createDueRoutines(config, fetchFn);
-        await redeploy(stop);
+        await redeploy(config, stop);
         await sleep(timers.routinesAndUpdate(config));
       }
     })();
@@ -1143,8 +1146,9 @@ export async function main(argv: string[], config: Config, fetchFn: Fetch = fetc
       console.error('poll failed', error);
     }
     [memory.said, memory.saidThisPass] = [memory.saidThisPass, new Set()];
+    if (!dryRun) saveFires(config);
     if (once) return;
-    await redeploy(async () => {});
+    await redeploy(config, async () => {});
     await sleep(timers.poll(config));
   }
 }
