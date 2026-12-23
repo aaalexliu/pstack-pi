@@ -3,7 +3,11 @@ import { readFileSync } from 'node:fs';
 
 export const read = (name: string) => readFileSync(new URL(name, import.meta.url), 'utf8');
 export const runner = read('./runner.ts');
-export const code = runner + read('./routines.ts') + read('./checkout.ts') + read('./reap.ts') + read('./sessions.ts');
+export const code =
+  runner +
+  ['checkout', 'linear', 'linear-writes', 'reap', 'routines', 'sessions', 'timers', 'writes']
+    .map((name) => read(`./${name}.ts`))
+    .join('');
 export const readme = read('./README.md');
 export const ledger = readme.slice(readme.indexOf('\n## Mechanism ledger\n'), readme.indexOf('\n## Config\n'));
 

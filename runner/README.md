@@ -1,6 +1,6 @@
 # Job runner
 
-The job runner starts a Pi lead for each Linear issue delegated to its app user that is in `Todo` or a started state, and wakes it on any event that is not its own. The lead does the rest: it builds, opens small PRs, gets each one reviewed by a separate Pi session, merges after CI (or, in a repo with `merge: false`, asks you to merge), asks you on the ticket, and closes the ticket. An ask mentions you, so it lands in your Linear Inbox. The runner is one TypeScript file with no dependencies, plus two commands for leads: `screen-lock` and `ticket.ts`. It is not part of the Pi package, and `npm pack` leaves it out.
+The job runner starts a Pi lead for each Linear issue delegated to its app user that is in `Todo` or a started state, and wakes it on any event that is not its own. The lead does the rest: it builds, opens small PRs, gets each one reviewed by a separate Pi session, merges after CI (or, in a repo with `merge: false`, asks you to merge), asks you on the ticket, and closes the ticket. An ask mentions you, so it lands in your Linear Inbox. The runner is `runner.ts` and the modules beside it that it imports, with no dependencies, plus two commands for leads: `screen-lock` and `ticket.ts`. It is not part of the Pi package, and `npm pack` leaves it out.
 
 ## What the runner does
 
@@ -348,7 +348,7 @@ If any step fails, the runner removes the half-made copy and makes a linked work
 
 ## Mechanism ledger
 
-Every mechanism in `runner.ts`, `routines.ts`, `checkout.ts`, `reap.ts` and `sessions.ts`: 27 writes and processes, 27 facts, 20 config fields, 16 other inputs and 16 timers. [ledger.test.ts](ledger.test.ts) fails when the ledger misses a config field, a state file, a Linear mutation or a tmux command the code has, or names a config field or function the code no longer has. It cannot check the timers or the "Paid for by" column; a person fills those in. "None found" there means no PR or review names an incident.
+Every mechanism in `runner.ts`, `routines.ts`, `checkout.ts`, `reap.ts`, `sessions.ts` and the modules only they use: 27 writes and processes, 27 facts, 20 config fields, 16 other inputs and 16 timers. [ledger.test.ts](ledger.test.ts) fails when the ledger misses a config field, a state file, a Linear mutation or a tmux command the code has, or names a config field or function the code no longer has. It cannot check the timers or the "Paid for by" column; a person fills those in. "None found" there means no PR or review names an incident.
 
 ### Writes and processes
 
@@ -560,5 +560,10 @@ The runner is meant to stay thin. [budget.test.ts](budget.test.ts) holds it to [
 - **One cap covers all prompts.** The files in `prompts/` may total 4,700 words, so words cannot move from one file to another. A PR that adds prompt text cuts as much elsewhere, or gets Alex's row in the decision log first and then raises the cap.
 
 The decision log is in `~/dev/agent-memory/orchestration/README.md`. A PR that adds or removes no mechanism and stays under the cap does not touch `budget.json`.
+
+ESLint keeps raw calls in one place, so that a new one shows up there. It covers every `.ts` file in `runner/` but the tests, `ledger.ts`, `ticket.ts`, `review.ts`, `slowdown.ts` and `proof-media.ts`:
+
+- a GraphQL `mutation` string belongs in [linear-writes.ts](linear-writes.ts), one exported function per mutation;
+- the global `fetch` belongs in [linear.ts](linear.ts), and in the line of `main` that passes it in.
 
 What the count check cannot see: [ledger.test.ts](ledger.test.ts) checks the ledger against the code for config fields, state files, Linear mutations and tmux commands. It does not check timers or in-memory facts. Those two counts hold only while review keeps the ledger true.
