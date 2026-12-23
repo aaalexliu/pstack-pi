@@ -39,6 +39,12 @@ First try to drop an export only a test uses. If the test needs it, add it to `.
 
 `npm run knip` hides Knip's configuration hints. It would ask to remove `ignoreDependencies`, which only the production run needs: Pi supplies those packages, and `scripts/` may use a development one.
 
+## The pre-commit hook
+
+`npm ci` in a checkout installs a Git hook through lefthook. On each commit it runs the type check, ESLint, both Knip runs, the format check and `gitleaks git --staged`, side by side, in about 10 seconds. `lefthook.yml` lists them. The checks run on a copy of the tree Git is about to commit, in the git folder, so an unstaged change can neither hide a broken commit nor block a good one. It runs no tests, so you can commit a failing test before its fix. It needs `gitleaks` on `PATH` and refuses the commit without it.
+
+There is no `prepare` script on purpose. Pi installs this package with `npm install --omit=dev`, which would run it with no lefthook there. Lefthook's own install step does the work, and does nothing where there is no `.git`.
+
 ## Before you push
 
 Two steps, for any change:
