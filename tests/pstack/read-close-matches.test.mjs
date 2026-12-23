@@ -77,7 +77,7 @@ function stemOf(name) {
 /** @param {Result} result */
 function suggested(result) {
   assert.equal(result.content.length, 2);
-  const lines = result.content[1].text.split('\n');
+  const lines = /** @type {{ text: string; }} */ (result.content[1]).text.split('\n');
   assert.equal(lines[0], 'Closest existing paths:');
   return lines.slice(1);
 }
@@ -92,7 +92,7 @@ test('a .ts guess for an existing .js file lists the .js path first', async () =
     assert.match(message, /^ENOENT: no such file or directory, access '/u);
     const event = enoentEvent('widget.ts', message);
     const result = await onReadError(event, { cwd: root });
-    assert.equal(result.content[0].text, message);
+    assert.equal(/** @type {{ text: string; }} */ (result.content[0]).text, message);
     assert.equal(result.isError, undefined);
     assert.deepEqual(suggested(result), ['widget.js', 'widget.md', 'widgt.ts']);
   });
@@ -284,7 +284,7 @@ test('a special relative suggestion reads the fixture, not a rewritten path', as
     const message = await readFailure(root, requestPath);
     const result = await onReadError(enoentEvent(requestPath, message), { cwd: root });
     const tool = createReadTool(root);
-    const read = await tool.execute('call', { path: suggested(result)[0] });
+    const read = await tool.execute('call', { path: /** @type {string} */ (suggested(result)[0]) });
     return /** @type {{ text: string }} */ (read.content[0]).text;
   };
   await withRoot(async (root) => {

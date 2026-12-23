@@ -108,7 +108,7 @@ test('packed real Pi leaves fast results bare, journals version 3 papercuts, dro
         ...Array.from({ length: 8 }, () => ['pstack_papercut', false]),
       ]);
       const directory = path.join(run.paths.profile, 'pstack-pi', 'papercuts');
-      const [file, ...rest] = await readdir(directory);
+      const [file, ...rest] = /** @type {[string, ...string[]]} */ (await readdir(directory));
       assert.deepEqual(rest, []);
       assert.match(file, /^[0-9a-f-]+\.\d+\.jsonl$/u);
       /** @type {{ version: number, build: string, cwd: string, host: string, model: string, note: string, callId: string, culprit: object, impact: string }[]} */
@@ -127,7 +127,10 @@ test('packed real Pi leaves fast results bare, journals version 3 papercuts, dro
         assert.equal(record.host, hostname().replace(/\.local$/u, ''));
         assert.equal(record.model, `pi-fixture/${FIXTURE_MODEL}`);
       }
-      const [record] = records.filter((entry) => entry.note === note);
+      const [record] =
+        /** @type {[{ version: number; build: string; cwd: string; host: string; model: string; note: string; callId: string; culprit: object; impact: string; }]} */ (
+          records.filter((entry) => entry.note === note)
+        );
       assert.deepEqual([record.callId, record.culprit, record.impact], ['papercut', culprit, 'extra-steps']);
     },
   });

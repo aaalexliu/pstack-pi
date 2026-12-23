@@ -76,7 +76,7 @@ type Entry = { type: string; customType?: string; data?: unknown; message?: unkn
 /** The last name this extension applied in the session, so a resumed session keeps renaming. */
 export function restoreAutoTitle(entries: readonly Entry[]): string | undefined {
   for (let index = entries.length - 1; index >= 0; index--) {
-    const entry = entries[index];
+    const entry = entries[index]!;
     if (entry.type !== 'custom' || entry.customType !== titleEntryType) continue;
     const data = entry.data as { title?: unknown } | undefined;
     if (typeof data?.title === 'string') return data.title;
@@ -86,8 +86,9 @@ export function restoreAutoTitle(entries: readonly Entry[]): string | undefined 
 
 export function lastAssistantText(entries: readonly Entry[]): string | undefined {
   for (let index = entries.length - 1; index >= 0; index--) {
-    const message = entries[index].message as { role?: unknown; content?: unknown } | undefined;
-    if (entries[index].type !== 'message' || message?.role !== 'assistant' || !Array.isArray(message.content)) continue;
+    const entry = entries[index]!;
+    const message = entry.message as { role?: unknown; content?: unknown } | undefined;
+    if (entry.type !== 'message' || message?.role !== 'assistant' || !Array.isArray(message.content)) continue;
     const text = replyText(message as Pick<AssistantMessage, 'content'>).trim();
     if (text) return text;
   }

@@ -55,7 +55,7 @@ async function run(command) {
 
 /** @param {Result} result */
 function text(result) {
-  return result.content[0].text;
+  return /** @type {{ text: string; }} */ (result.content[0]).text;
 }
 
 test('a long diff keeps its first and last lines around a marker', async () => {
@@ -83,7 +83,7 @@ test('the byte cap splits evenly and the result stays inside it', async () => {
   const { before, after } = await run('for i in $(seq 1 1500); do printf "%04d %0194d\\n" $i 0; done');
   assert.equal(before.details.truncation.truncatedBy, 'bytes');
   const shown = text(after);
-  const [head, tail] = shown.split(/\n\n\[\.\.\. .*\]\n\n/u);
+  const [head, tail] = /** @type {[string, string]} */ (shown.split(/\n\n\[\.\.\. .*\]\n\n/u));
   assert.ok(Buffer.byteLength(head) <= 25 * 1024, `head ${Buffer.byteLength(head)}`);
   assert.ok(Buffer.byteLength(tail) <= 25 * 1024, `tail ${Buffer.byteLength(tail)}`);
   assert.ok(Buffer.byteLength(shown) <= 50 * 1024 + 200, `shown ${Buffer.byteLength(shown)}`);

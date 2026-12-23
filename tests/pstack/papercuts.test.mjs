@@ -93,7 +93,7 @@ test('trails only top-level calls of 10 seconds or more', (t) => {
     undefined,
   );
   /** @type {{ ok: boolean }} */
-  const nested = parseJson(content[0].text);
+  const nested = parseJson(/** @type {{ type: string; text: string; }} */ (content[0]).text);
   assert.equal(nested.ok, true, 'a nested result stays parseable');
   assert.deepEqual(result({ toolCallId: 'slow', toolName: 'bash', content, isError: true }).content, [
     ...content,
@@ -141,7 +141,9 @@ test('writes a version 3 record stamped with the call, the build and the repo', 
     { ...f.ctx, cwd: join(repo) },
   );
   assert.deepEqual(result.content, [{ type: 'text', text: 'Recorded papercut [pi-tool:read]' }]);
-  const [line, ...rest] = (await readFile(result.details.file, 'utf8')).trim().split('\n');
+  const [line, ...rest] = /** @type {[string, ...string[]]} */ (
+    (await readFile(result.details.file, 'utf8')).trim().split('\n')
+  );
   assert.deepEqual(rest, []);
   /** @type {PapercutRecord} */
   const written = parseJson(line);
@@ -201,10 +203,13 @@ test('lists the journal for this project or all projects', async () => {
   await command.handler('aggregate', f.ctx);
   assert.equal(f.notifications.length, 4);
   assert.match(
-    f.notifications[0].message,
+    /** @type {{ message: string; level: string; }} */ (f.notifications[0]).message,
     /^.+ \| self \| guessed a path \| extra-steps\n.+ \| command:cat \| cat dumped a lockfile \| extra-steps$/u,
   );
-  assert.match(f.notifications[1].message, /\| \/work\/alpha \| self \|/u);
+  assert.match(
+    /** @type {{ message: string; level: string; }} */ (f.notifications[1]).message,
+    /\| \/work\/alpha \| self \|/u,
+  );
   assert.deepEqual(f.notifications[2], { message: 'No papercuts for this project', level: 'info' });
   assert.deepEqual(f.notifications[3], { message: 'Usage: /papercuts [all]', level: 'error' });
 });
@@ -222,12 +227,15 @@ test('thousands of concurrent calls with one note write one record', async () =>
   );
   const recorded = results.filter((result) => result.details.status === 'recorded');
   assert.equal(recorded.length, 1);
-  assert.equal((await readFile(recorded[0].details.file, 'utf8')).trim().split('\n').length, 1);
+  assert.equal((await readFile(/** @type {Reply} */ (recorded[0]).details.file, 'utf8')).trim().split('\n').length, 1);
   const duplicates = results.filter((result) => result.details.status === 'duplicate');
   assert.equal(duplicates.length, 2999);
   for (const result of duplicates) {
     assert.equal(result.isError, undefined);
-    assert.match(result.content[0].text, /^Not recorded: this session already recorded the same papercut/u);
+    assert.match(
+      /** @type {{ type: string; text: string; }} */ (result.content[0]).text,
+      /^Not recorded: this session already recorded the same papercut/u,
+    );
   }
   registered(f.handlers, 'turn_start')({ type: 'turn_start', turnIndex: 1, timestamp: 1 });
   const later = await tool.execute(
@@ -265,7 +273,7 @@ test('caps distinct papercuts per turn and resets the cap on the next turn', asy
   for (const result of first.slice(5)) {
     assert.equal(result.isError, undefined);
     assert.equal(
-      result.content[0].text,
+      /** @type {{ type: string; text: string; }} */ (result.content[0]).text,
       'Not recorded: reached the limit of 5 papercuts per turn. Record only distinct problems.',
     );
   }
@@ -279,7 +287,7 @@ test('caps distinct papercuts per turn and resets the cap on the next turn', asy
     second.map((result) => result.details.status),
     ['recorded', 'recorded'],
   );
-  const lines = (await readFile(second[0].details.file, 'utf8')).trim().split('\n');
+  const lines = (await readFile(/** @type {Reply} */ (second[0]).details.file, 'utf8')).trim().split('\n');
   const notes = lines.map((line) => {
     /** @type {PapercutRecord} */
     const record = parseJson(line);

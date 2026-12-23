@@ -14,7 +14,7 @@ function reason(error: unknown): string {
   const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : '';
   const text = cause && !message.includes(cause) ? `${message}: ${cause}` : message;
   // Pi's refresh errors can carry the stack after "; stack=" on the same line.
-  const line = text.split('\n')[0].split('; stack=')[0];
+  const line = text.split('\n')[0]!.split('; stack=')[0]!;
   return line.length > 500 ? `${line.slice(0, 500)}...` : line;
 }
 

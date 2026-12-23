@@ -139,7 +139,7 @@ export class ModelRouter {
       if (assignment?.kind === 'pool' && candidate !== undefined) {
         const index = this.#cursors.get(candidate) ?? 0;
         this.#cursors.set(candidate, (index + 1) % assignment.choices.length);
-        return { source: 'role', choice: assignment.choices[index % assignment.choices.length] };
+        return { source: 'role', choice: assignment.choices[index % assignment.choices.length]! };
       }
     }
     if (agentModel !== undefined) return { source: 'agent', choice: parseModelChoice(agentModel) };

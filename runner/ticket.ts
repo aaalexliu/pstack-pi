@@ -75,7 +75,7 @@ type Shown = {
 export function findWork(cwd: string, session?: string): Work & { sub?: string } {
   const started =
     session && existsSync(session)
-      ? (JSON.parse(readFileSync(session, 'utf8').split('\n')[0]) as { cwd?: string }).cwd
+      ? (JSON.parse(readFileSync(session, 'utf8').split('\n')[0]!) as { cwd?: string }).cwd
       : undefined;
   for (const start of started ? [cwd, started] : [cwd]) {
     for (let dir = path.resolve(start); ; dir = path.dirname(dir)) {
@@ -101,7 +101,7 @@ export function findWork(cwd: string, session?: string): Work & { sub?: string }
 function repoLabel(config: Config, name: string) {
   const found = Object.hasOwn(config.repos, name)
     ? [name]
-    : Object.keys(config.repos).filter((label) => path.basename(config.repos[label].path) === name);
+    : Object.keys(config.repos).filter((label) => path.basename(config.repos[label]!.path) === name);
   if (found.length !== 1)
     throw new Error(
       `"${name}" names ${found.length ? 'more than one' : 'no'} repo in the runner config; the repo labels, each with its folder, are ${repoLabels(config)}`,
@@ -150,7 +150,7 @@ const local = (at: string) =>
  */
 export async function ticket(
   argv: string[],
-  o: { cwd: string; session?: string; config?: Config; fetchFn?: typeof fetch; stdin?: () => string },
+  o: { cwd: string; session?: string | undefined; config?: Config; fetchFn?: typeof fetch; stdin?: () => string },
 ): Promise<string> {
   const [command, ...args] = argv;
   const arity: Record<string, number[]> = {
@@ -237,7 +237,7 @@ export async function ticket(
           ? `${prefix} starts the ids of ${matches.length} comments; give more of the id`
           : `no comment on ${work.key} or its sub-issues has an id starting with ${prefix}`,
       );
-    return matches[0];
+    return matches[0]!;
   };
   /**
    * A ticket next to this one that a lead may read, comment on and edit: the ticket, a sub-issue, an issue a Linear relation
@@ -301,7 +301,7 @@ export async function ticket(
   if (command === 'comment') {
     // A key names the issue, a comment id a thread on the ticket or a sub-issue. With neither, a sub-lead posts on its
     // sub-issue, a lead on the ticket.
-    const text = body(args[0]);
+    const text = body(args[0]!);
     const target = args[1] ?? work.sub ?? work.key;
     let to: { id: string; key: string; thread?: string };
     if (/^[A-Z]+-\d+$/.test(target)) to = { id: await tied(target), key: target };
@@ -316,7 +316,7 @@ export async function ticket(
   if (command === 'edit') {
     // The runner app writes, as for every command here. The linear-personal MCP writes as Alex, and its description edits
     // assigned him the issue.
-    const [text, target] = [body(args[0]), args[1]];
+    const [text, target] = [body(args[0]!), args[1]!];
     if (/^[A-Z]+-\d+$/.test(target)) {
       // The whole description goes, so a lead's file holds every line it read. A line someone changed since would be lost:
       // edit refuses then, and the lead reads it again.
@@ -362,7 +362,7 @@ export async function ticket(
   }
   if (command === 'sub-issue') {
     // Idempotent on title: a rerun after a crash prints the sub-issue the first run filed.
-    const [title, description] = [args[0].trim(), body(args[1])];
+    const [title, description] = [args[0]!.trim(), body(args[1]!)];
     if (!title) throw new Usage(USAGE);
     const { issue: i } = await linear.gql<{
       issue: { team: { id: string }; project: { id: string } | null; children: { nodes: { identifier: string }[] } };
@@ -388,7 +388,7 @@ export async function ticket(
   if (command === 'follow-up') {
     // Work that is not this ticket's, filed for another lead: a Todo ticket delegated to the runner, which starts it in its turn.
     // Each step reads what Linear already has, so a rerun after a crash files nothing twice and makes the link that is missing.
-    const [title, description, priority] = [args[0].trim(), body(args[1]), PRIORITY[args[2] ?? 'low']];
+    const [title, description, priority] = [args[0]!.trim(), body(args[1]!), PRIORITY[args[2] ?? 'low']];
     if (!title || !priority) throw new Usage(USAGE);
     const label = repoLabel(config, args[3] ?? work.repo);
     type Ids = {
@@ -470,7 +470,7 @@ export async function ticket(
       const mention = new RegExp(`@${handle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-]|\\.\\w)`);
       if (!comments.slice(at).some((c) => c.user?.name === config.askAssignee || mention.test(c.body))) {
         throw new Error(
-          `comment ${comments[at].id.slice(0, 8)} on ${key} leaves ${config.askAssignee} a choice ("${offered(comments[at].body)}") and no comment since mentions @${handle}; ask him with ticket.ts ask, then run done again`,
+          `comment ${comments[at]!.id.slice(0, 8)} on ${key} leaves ${config.askAssignee} a choice ("${offered(comments[at]!.body)}") and no comment since mentions @${handle}; ask him with ticket.ts ask, then run done again`,
         );
       }
     }
@@ -479,7 +479,7 @@ export async function ticket(
     return `Moved ${key} to Done.`;
   }
   if (command === 'cancel') {
-    const [key, reason] = args.length === 2 ? [args[0], body(args[1])] : [work.key, body(args[0])];
+    const [key, reason] = args.length === 2 ? [args[0]!, body(args[1]!)] : [work.key, body(args[0]!)];
     const id = await own(key);
     await linear.comment(id, reason);
     await linear.setState(id, 'Canceled', true);
@@ -487,10 +487,10 @@ export async function ticket(
   }
   if (command === 'checkout') {
     // The sub-lead's own repo: a copy-on-write copy of the lead's checkout, at the path the runner watches for its heartbeat.
-    await child(args[0]);
+    await child(args[0]!);
     const repo = config.repos[work.repo];
     if (!repo) throw new Error(`${work.key} has no repo label, so there is nothing to check out`);
-    const [dir, branch] = [`${work.dir}-${args[0]}`, `${work.branch}-${args[0].toLowerCase()}`];
+    const [dir, branch] = [`${work.dir}-${args[0]}`, `${work.branch}-${args[0]!.toLowerCase()}`];
     if (existsSync(dir)) return `${dir} already exists; use it as it is.`;
     let fellBack = '';
     // A linked worktree's `.git` is a file naming the repo's worktree entry, so a copy of it would share that entry.
@@ -520,8 +520,8 @@ export async function ticket(
     // ([ALE-1257](https://linear.app/aaalexliu/issue/ALE-1257)).
     const key = `${config.team}-\\d+`;
     const [title, text] = [
-      args[0],
-      body(args[1])
+      args[0]!,
+      body(args[1]!)
         .replace(new RegExp(`^Ignore ${key}\\n?`, 'gim'), '')
         .trimEnd(),
     ];
@@ -529,12 +529,12 @@ export async function ticket(
     const kinds = new Map<string, 'closes' | 'contributes'>();
     for (const m of text.matchAll(/^(Fixes|Part of):? +\[?([A-Z][A-Z0-9]*-\d+)(?!\d)/gim)) {
       // The Ignore lines below cover only this team's keys.
-      if (!new RegExp(`^${key}$`, 'i').test(m[2]))
+      if (!new RegExp(`^${key}$`, 'i').test(m[2]!))
         throw new Error(
           `${m[2]} is not in team ${config.team}; a PR names only ${config.team} issues on its Fixes and Part of lines`,
         );
-      if (kinds.get(m[2].toUpperCase()) !== 'closes')
-        kinds.set(m[2].toUpperCase(), /^f/i.test(m[1]) ? 'closes' : 'contributes');
+      if (kinds.get(m[2]!.toUpperCase()) !== 'closes')
+        kinds.set(m[2]!.toUpperCase(), /^f/i.test(m[1]!) ? 'closes' : 'contributes');
     }
     if (!kinds.size)
       throw new Error(
@@ -577,7 +577,7 @@ export async function ticket(
   }
   if (command === 'label') {
     // Only a label the runner maps to a repo: the lead picks it, and the runner then starts a lead in that repo's worktree.
-    const name = repoLabel(config, args[0]);
+    const name = repoLabel(config, args[0]!);
     const { issueLabels } = await linear.gql<{
       issueLabels: { nodes: { id: string; team: { key: string } | null }[] };
     }>('query Label($name: String!) { issueLabels(filter: { name: { eq: $name } }) { nodes { id team { key } } } }', {
@@ -591,7 +591,7 @@ export async function ticket(
     );
     return `Labeled ${work.key} ${name}.`;
   }
-  const text = body(args[0]);
+  const text = body(args[0]!);
   await linear.ask(work.id, text);
   return `Posted the ask on ${work.key}, mentioning ${config.askAssignee}.`;
 }

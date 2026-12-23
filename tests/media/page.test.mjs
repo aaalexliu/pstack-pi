@@ -92,7 +92,7 @@ async function render(/** @type {object[]} */ items) {
       Promise.resolve({ ok: true, status: 200, headers: { get: () => '1' }, json: () => Promise.resolve(feed) }),
   });
   await new Promise((resolve) => setTimeout(resolve, 10));
-  return { main: byId.main, body };
+  return { main: /** @type {FakeElement} */ (byId.main), body };
 }
 
 const item = (/** @type {string} */ caption, /** @type {string} */ name) => ({
@@ -118,8 +118,8 @@ test('a caption shows the file name once when the alt text is the file name', as
     ['blank.png', 'Copy path'],
   ]);
   const images = /** @type {(FakeElement & { onclick: () => void })[]} */ (main.all('img'));
-  images[0].onclick();
+  /** @type {FakeElement & { onclick: () => void; }} */ (images[0]).onclick();
   assert.match(body.all('span').at(-1)?.textContent ?? '', /^demo\.png · 1\/3 · /u);
-  images[1].onclick();
+  /** @type {FakeElement & { onclick: () => void; }} */ (images[1]).onclick();
   assert.match(body.all('span').at(-1)?.textContent ?? '', /^Home screen · home\.png · 2\/3 · /u);
 });

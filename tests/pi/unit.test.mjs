@@ -129,7 +129,7 @@ test('prepared production pack is reused and extracts stay isolated', async () =
     const b = join(root, 'b', 'packed skills');
     await extractPreparedPackage(first, a);
     await extractPreparedPackage(first, b);
-    const sample = first.files[0];
+    const sample = /** @type {string} */ (first.files[0]);
     assert.deepEqual(await readFile(join(a, sample)), await readFile(join(repository, sample)));
     await writeFile(join(a, sample), 'mutated extract');
     assert.deepEqual(await readFile(join(b, sample)), await readFile(join(repository, sample)));

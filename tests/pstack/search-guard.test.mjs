@@ -760,29 +760,42 @@ test("a runner lead starts no next dev in a checkout where one runs, found by th
       guard('nohup npm run dev > a.log 2>&1 & nohup npx next dev -p 3002 > b.log 2>&1 & echo started', other),
       { reason: nextDevTwiceHint },
     );
-    await started(servers[0].pid);
-    const first = { reason: nextDevHint({ pid: servers[0].pid ?? 0, command: 'next-server (v15.5.4) 60' }, checkout) };
+    await started(/** @type {import('node:child_process').ChildProcess} */ (servers[0]).pid);
+    const first = {
+      reason: nextDevHint(
+        {
+          pid: /** @type {import('node:child_process').ChildProcess} */ (servers[0]).pid ?? 0,
+          command: 'next-server (v15.5.4) 60',
+        },
+        checkout,
+      ),
+    };
     assert.deepEqual(guard('npm run dev', join(checkout, 'web')), first);
     assert.deepEqual(guard('npx next dev'), first, "from the checkout's root");
     assert.deepEqual(guard('cd web && npm run dev'), first);
     assert.equal(allowed(guard('npm run dev', other)), true, 'another checkout starts its own');
     assert.equal(launchGuard('npm run dev', checkout, home, {}), undefined, 'outside a lead');
     assert.equal(guard('npm run build'), undefined);
-    process.kill(servers[0].pid ?? 0, 'SIGKILL');
+    process.kill(/** @type {import('node:child_process').ChildProcess} */ (servers[0]).pid ?? 0, 'SIGKILL');
     servers.push(serve(`node ${checkout}/node_modules/.bin/next dev`, tmpdir()));
-    await started(servers[1].pid);
+    await started(/** @type {import('node:child_process').ChildProcess} */ (servers[1]).pid);
     assert.deepEqual(
       guard('next dev'),
       {
         reason: nextDevHint(
-          { pid: servers[1].pid ?? 0, command: `node ${checkout}/node_modules/.bin/next dev 60` },
+          {
+            pid: /** @type {import('node:child_process').ChildProcess} */ (servers[1]).pid ?? 0,
+            command: `node ${checkout}/node_modules/.bin/next dev 60`,
+          },
           checkout,
         ),
       },
       'found by its command line',
     );
-    process.kill(servers[1].pid ?? 0, 'SIGKILL');
-    await new Promise((resolve) => servers[1].once('exit', resolve));
+    process.kill(/** @type {import('node:child_process').ChildProcess} */ (servers[1]).pid ?? 0, 'SIGKILL');
+    await new Promise((resolve) =>
+      /** @type {import('node:child_process').ChildProcess} */ (servers[1]).once('exit', resolve),
+    );
     assert.equal(allowed(guard('next dev')), true, 'once the server is gone');
   } finally {
     for (const server of servers)
@@ -833,8 +846,10 @@ test(
         ),
       );
       assert.equal(existsSync(join(checkout, 'edited')), false, 'a step before the second server ran');
-      process.kill(-(calls[0].pid ?? 0), 'SIGKILL');
-      await new Promise((resolve) => calls[0].once('exit', resolve));
+      process.kill(-(/** @type {import('node:child_process').ChildProcess} */ (calls[0]).pid ?? 0), 'SIGKILL');
+      await new Promise((resolve) =>
+        /** @type {import('node:child_process').ChildProcess} */ (calls[0]).once('exit', resolve),
+      );
       const third = guarded('npm run dev');
       calls.push(spawn('bash', ['-c', third], { cwd: checkout, detached: true, stdio: 'ignore' }));
       while (lines().length < 2) await new Promise((resolve) => setTimeout(resolve, 20));

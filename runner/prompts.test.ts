@@ -23,9 +23,9 @@ test('the lead prompt gives a wait on a background job that returns within secon
 });
 
 test("each ticket.ts command the lead prompt's Linear section names takes the arguments it names (ALE-541, ALE-996)", () => {
-  const linear = read('./prompts/lead.md').split('\n## Linear\n')[1];
+  const linear = read('./prompts/lead.md').split('\n## Linear\n')[1]!;
   const named = [...linear.matchAll(/`([a-z-]+(?: [^`]*)?)`/g)]
-    .map((m) => m[1])
+    .map((m) => m[1]!)
     .filter((n) => !n.startsWith('linear-personal') && !n.startsWith('date '));
   assert.deepEqual(
     named.map((n) => n.split(' ')[0]),

@@ -59,7 +59,7 @@ async function read(at: number): Promise<Reading> {
   const swapMB = Number(/used = ([\d.]+)M/.exec(await out('sysctl', ['-n', 'vm.swapusage']))?.[1]);
   const level = Number((await out('sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'])).trim());
   if ([swapins, swapMB, level].some(Number.isNaN)) throw new Error('vm_stat or sysctl printed no reading');
-  return { at, swapins, swapMB, level, load: os.loadavg()[0] };
+  return { at, swapins, swapMB, level, load: os.loadavg()[0]! };
 }
 
 /**
@@ -80,7 +80,7 @@ function overLimit(readings: Reading[], maxSwapIns: number): string | null {
 /** Memory in MB from a `top` MEM cell such as `4951M+`, `512K` or `2G`. */
 const mb = (cell: string) => {
   const m = /^([\d.]+)([BKMGT])/.exec(cell);
-  return m ? Number(m[1]) * 1024 ** ('BKMGT'.indexOf(m[2]) - 2) : 0;
+  return m ? Number(m[1]) * 1024 ** ('BKMGT'.indexOf(m[2]!) - 2) : 0;
 };
 
 type Owned = { pid: number; command: string; mb: number; owner: string };
@@ -94,12 +94,12 @@ async function owners(config: Config): Promise<{ owned: Owned[]; windows: string
   const top = (await out('top', ['-l', '1', '-o', 'mem', '-n', '40', '-stats', 'pid,command,mem'])).split('\n');
   const rows = top.slice(top.findIndex((l) => /^PID\s+COMMAND\s+MEM/.test(l)) + 1).flatMap((l) => {
     const m = /^(\d+)\s+(.*?)\s+(\S+)\s*$/.exec(l);
-    return m ? [{ pid: Number(m[1]), command: m[2], mb: mb(m[3]) }] : [];
+    return m ? [{ pid: Number(m[1]), command: m[2]!, mb: mb(m[3]!) }] : [];
   });
   const procs = new Map((await processes()).map((p) => [p.pid, p]));
   const agents = new Map(
     (await out('launchctl', ['list']).catch(() => '')).split('\n').flatMap((l) => {
-      const [pid, , label] = l.split('\t');
+      const [pid = '', , label] = l.split('\t');
       // An app's label ends in instance numbers, as in application.com.google.Chrome.170496.319248406.
       return /^\d+$/.test(pid) && label ? [[Number(pid), label.replace(/(\.\d+)+$/, '')] as const] : [];
     }),
@@ -108,7 +108,7 @@ async function owners(config: Config): Promise<{ owned: Owned[]; windows: string
   let tmuxFailed = '';
   const tmux = (args: string[]) =>
     out(env.JOB_RUNNER_TMUX ?? 'tmux', args).catch((e: Error) => {
-      tmuxFailed = e.message.split('\n')[0];
+      tmuxFailed = e.message.split('\n')[0]!;
       return '';
     });
   const panes = new Map(

@@ -23,13 +23,13 @@ function isContinuationByte(byte: number): boolean {
 // Move a cut back so it does not split a UTF-8 character.
 function charBoundaryAtOrBefore(buffer: Buffer, end: number): number {
   let cut = end;
-  while (cut > 0 && cut < buffer.length && isContinuationByte(buffer[cut])) cut--;
+  while (cut > 0 && cut < buffer.length && isContinuationByte(buffer[cut]!)) cut--;
   return cut;
 }
 
 function charBoundaryAtOrAfter(buffer: Buffer, start: number): number {
   let cut = start;
-  while (cut < buffer.length && isContinuationByte(buffer[cut])) cut++;
+  while (cut < buffer.length && isContinuationByte(buffer[cut]!)) cut++;
   return cut;
 }
 
@@ -164,7 +164,7 @@ export function registerBashHeadTail(pi: ExtensionAPI): void {
           ...event.details,
           truncation: { ...truncation, outputLines: kept.outputLines, outputBytes: kept.outputBytes },
         },
-        structuredContent: event.structuredContent,
+        ...(event.structuredContent === undefined ? {} : { structuredContent: event.structuredContent }),
       };
     } catch {
       return;

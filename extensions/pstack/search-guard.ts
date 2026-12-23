@@ -41,7 +41,7 @@ type SharedWrite = { program: string; target: string };
 
 export const sharedWriteHint = (writes: SharedWrite[]): string => {
   const runs = writes.map(({ program, target }) => `\`${program}\` against \`${target}\``).join(' and ');
-  const { program, target } = writes[0];
+  const { program, target } = writes[0]!;
   return `Shared-system write: this command runs ${runs}, a shared environment, and the text of the message that holds it has no line naming that. Before it runs, write one line of reply text, not thinking, for each: name the program, the target, and whether the target is local or hosted, such as "Running \`${program}\` against ${target} (hosted)." Then call it again in the message that holds the lines. This is a routine redirect, not a papercut.`;
 };
 
@@ -151,7 +151,7 @@ function readHeredocDelimiter(
   if (strip) index++;
   while (command[index] === ' ' || command[index] === '\t') index++;
   let delimiter = '';
-  while (index < command.length && !/[\s;&|<>()]/u.test(command[index])) {
+  while (index < command.length && !/[\s;&|<>()]/u.test(command[index]!)) {
     const char = command[index];
     if (char !== '"' && char !== "'" && char !== '\\') delimiter += char;
     index++;
@@ -399,7 +399,7 @@ function stripPrefixes(words: Word[]): Word[] {
 function grepIsUnboundedRecursive(args: Word[]): boolean {
   let recursive = false;
   for (let index = 0; index < args.length; index++) {
-    const arg = args[index].text;
+    const arg = args[index]!.text;
     if (arg === '--') break;
     if (arg.startsWith('--exclude-dir')) return false;
     if (arg === '--recursive' || arg === '--dereference-recursive' || arg === '--directories=recurse') {
@@ -417,7 +417,7 @@ function grepIsUnboundedRecursive(args: Word[]): boolean {
     }
     if (!arg.startsWith('-') || arg === '-') continue;
     for (let position = 1; position < arg.length; position++) {
-      const flag = arg[position];
+      const flag = arg.charAt(position);
       if (flag === 'r' || flag === 'R') recursive = true;
       if (grepArgFlags.has(flag)) {
         const value = arg.slice(position + 1) || args[index + 1]?.text;
@@ -452,11 +452,11 @@ function isHomeOrAncestor(path: string, cwd: string | undefined, home: string): 
 function findIsHomeWide(args: Word[], cwd: string | undefined, home: string): boolean {
   let index = 0;
   const roots: string[] = [];
-  while (index < args.length && /^-[HLPEXdsx]+$/u.test(args[index].text)) index++;
+  while (index < args.length && /^-[HLPEXdsx]+$/u.test(args[index]!.text)) index++;
   while (index < args.length) {
-    const arg = args[index].text;
+    const arg = args[index]!.text;
     if (arg === '-f' && args[index + 1]) {
-      roots.push(args[index + 1].text);
+      roots.push(args[index + 1]!.text);
       index += 2;
       continue;
     }
@@ -466,7 +466,7 @@ function findIsHomeWide(args: Word[], cwd: string | undefined, home: string): bo
   }
   if (roots.length === 0) roots.push('.');
   for (let position = index; position < args.length; position++) {
-    if (args[position].text !== '-maxdepth') continue;
+    if (args[position]!.text !== '-maxdepth') continue;
     const depth = Number(args[position + 1]?.text);
     if (Number.isInteger(depth) && depth <= maxFindDepth) return false;
   }
@@ -486,7 +486,7 @@ function changeDirectory(args: Word[], cwd: string | undefined, home: string): s
 // The index of git's subcommand in `args`, past options such as `-C DIR`.
 function gitSubcommand(args: Word[]): number {
   let index = 0;
-  while (args[index]?.text.startsWith('-')) index += gitArgOptions.has(args[index].text) ? 2 : 1;
+  while (args[index]?.text.startsWith('-')) index += gitArgOptions.has(args[index]!.text) ? 2 : 1;
   return index;
 }
 
@@ -550,7 +550,7 @@ const backpressureFile = (env: NodeJS.ProcessEnv = process.env): string =>
  */
 function slowedDown(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const file = backpressureFile(env);
-  return existsSync(file) ? readFileSync(file, 'utf8').split('\n')[0].trim() || `${file} exists` : undefined;
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n')[0]!.trim() || `${file} exists` : undefined;
 }
 
 // The first word that is not an option, and the words from it on.
@@ -622,7 +622,7 @@ function launch(words: Word[], dir: string, home: string, depth: number): Launch
  * The checkout that holds `dir`, as a real path: its git worktree, or `dir` outside git. In git, `lock` is a file in the
  * worktree's own git folder, which goes when the worktree does.
  */
-function checkoutOf(dir: string): { checkout: string; lock?: string } {
+function checkoutOf(dir: string): { checkout: string; lock: string | undefined } {
   const git = spawnSync('git', ['rev-parse', '--show-toplevel', '--git-path', 'next-dev.lock'], {
     cwd: dir,
     encoding: 'utf8',
@@ -649,7 +649,7 @@ function runningNextDev(checkout: string): { pid: number; command: string } | un
     }).stdout ?? '';
   const servers = ps.split('\n').flatMap((line) => {
     const match = /^\s*(\d+)\s+(.*)$/u.exec(line);
-    return match && nextDevProcess.test(match[2]) ? [{ pid: Number(match[1]), command: match[2] }] : [];
+    return match && nextDevProcess.test(match[2]!) ? [{ pid: Number(match[1]), command: match[2]! }] : [];
   });
   if (!servers.length) return undefined;
   // lsof exits 1 when it cannot read some process, and still prints the rest.
@@ -689,11 +689,11 @@ export function launchGuard(
   const found = launches(parseScript(command, 0).items, cwd, home);
   if (!found.length) return undefined;
   const why = slowedDown(env);
-  if (why) return { reason: slowdownHint(found[0].launch, why, backpressureFile(env)) };
+  if (why) return { reason: slowdownHint(found[0]!.launch, why, backpressureFile(env)) };
   const servers = found.filter((entry) => entry.launch === '`next dev`');
   if (servers.length > 1) return { reason: nextDevTwiceHint };
   if (!servers.length) return undefined;
-  const { checkout, lock } = checkoutOf(servers[0].dir);
+  const { checkout, lock } = checkoutOf(servers[0]!.dir);
   const running = runningNextDev(checkout);
   if (running) return { reason: nextDevHint(running, checkout) };
   if (!lock || !existsSync('/usr/bin/lockf')) return undefined;
@@ -728,14 +728,14 @@ export function searchGuardReason(
       if (item.backgroundsList) return backgroundListHint;
       const words = stripPrefixes(item.words);
       const head = words[0];
-      const guarded = opened || blockOpeners.has(item.words[0].text);
+      const guarded = opened || blockOpeners.has(item.words[0]!.text);
       const runsAfterFailure = earlier && unconditional.has(item.follows) && !guarded;
       if (!pipedIn && item.follows !== '&&' && item.follows !== '||') hidden = false;
       const runsAfterHiddenFailure = hidden && !pipedIn && item.follows === '&&';
       pipedIn = item.pipes;
       hidden ||= item.pipes;
       earlier = true;
-      opened = !head && blockOpeners.has(item.words[item.words.length - 1].text);
+      opened = !head && blockOpeners.has(item.words[item.words.length - 1]!.text);
       if (!head) continue;
       const name = base(head.text);
       const args = words.slice(1);
@@ -828,7 +828,7 @@ function picksTests(words: Word[]): boolean {
   const runner = words.findLastIndex((word) => suiteRunners.has(base(word.text)));
   if (runner === -1) return false;
   const args = words.slice(runner);
-  const jest = base(args[0].text) === 'jest';
+  const jest = base(args[0]!.text) === 'jest';
   const end = args.findIndex((word) => (jest ? word.text.startsWith('-') : word.text === '--'));
   return picks(end === -1 ? args : args.slice(0, end), (text) => !notFilter.test(text));
 }
@@ -836,7 +836,7 @@ function picksTests(words: Word[]): boolean {
 // Whether a command runs tests: vitest or jest however started, the `check` script, or a package script whose name starts
 // with test. A `check:content` or a repo's `.agents/verify` does not count: they run fast static checks.
 function runsTests(words: Word[]): boolean {
-  const [head, ...args] = words;
+  const [head, ...args] = words as [Word, ...Word[]];
   const name = base(head.text);
   if (suiteRunners.has(name)) return true;
   const plain = args
@@ -844,8 +844,9 @@ function runsTests(words: Word[]): boolean {
     .map((arg) => arg.text);
   if (packageRunners.has(name)) return suiteRunners.has(base(plain[0] ?? ''));
   if (!packageManagers.has(name)) return false;
-  if (['exec', 'x', 'dlx'].includes(plain[0])) return suiteRunners.has(base(plain[1] ?? ''));
-  const script = ['run', 'run-script'].includes(plain[0]) ? (plain[1] ?? '') : (plain[0] ?? '');
+  const [first = '', second = ''] = plain;
+  if (['exec', 'x', 'dlx'].includes(first)) return suiteRunners.has(base(second));
+  const script = ['run', 'run-script'].includes(first) ? second : first;
   return script === 't' || script === 'check' || suiteRunners.has(script) || script.startsWith('test');
 }
 
@@ -935,7 +936,7 @@ export function sharedWrites(command: string): SharedWrite[] {
       if (head.text === 'for') {
         const list = words.findIndex((word) => word.text === 'in');
         loops.push({
-          variable: /^[A-Za-z_]\w*$/u.test(words[1]?.text ?? '') ? words[1].text : '',
+          variable: /^[A-Za-z_]\w*$/u.test(words[1]?.text ?? '') ? words[1]!.text : '',
           targets: list === -1 ? [] : words.slice(list + 1).flatMap((word) => targetOf(word) ?? []),
         });
         continue;
@@ -983,7 +984,7 @@ export function sharedWrites(command: string): SharedWrite[] {
 function callingMessageText(ctx: ExtensionContext): string {
   const branch = ctx.sessionManager.getBranch();
   for (let index = branch.length - 1; index >= 0; index--) {
-    const entry = branch[index];
+    const entry = branch[index]!;
     if (entry.type !== 'message' || entry.message.role !== 'assistant') continue;
     return entry.message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n');
   }

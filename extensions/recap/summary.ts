@@ -71,8 +71,9 @@ const isConversation = (entry: Entry) => {
 export function needsRecap(branch: readonly Entry[]): boolean {
   let index = branch.length - 1;
   for (; index >= 0; index--) {
-    if (isConversation(branch[index])) return true;
-    if (branch[index].type === 'custom' && branch[index].customType === recapEntryType) return false;
+    const entry = branch[index]!;
+    if (isConversation(entry)) return true;
+    if (entry.type === 'custom' && entry.customType === recapEntryType) return false;
   }
   return false;
 }

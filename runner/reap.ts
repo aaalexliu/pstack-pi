@@ -46,8 +46,8 @@ export async function processes(): Promise<Proc[]> {
           {
             pid: Number(m[1]),
             ppid: Number(m[2]),
-            tty: !/^\?+$/.test(m[3]),
-            command: m[4],
+            tty: !/^\?+$/.test(m[3]!),
+            command: m[4]!,
             cwd: cwd.get(Number(m[1])) ?? '',
           },
         ]
@@ -204,7 +204,7 @@ const folders = (root: string, procs: Proc[]) => {
   if (!existsSync(root)) return [];
   const roots = [...new Set([root, realpathSync(root)])];
   const used = procs.flatMap((p) =>
-    roots.flatMap((r) => (p.cwd.startsWith(`${r}/`) ? [p.cwd.slice(r.length + 1).split('/')[0]] : [])),
+    roots.flatMap((r) => (p.cwd.startsWith(`${r}/`) ? [p.cwd.slice(r.length + 1).split('/')[0]!] : [])),
   );
   return [
     ...new Set([
@@ -218,7 +218,7 @@ const folders = (root: string, procs: Proc[]) => {
 export const checkouts = (roots: string[], procs: Proc[] = []) =>
   [...new Set(roots)].flatMap((root) =>
     folders(root, procs).flatMap((name) => {
-      const key = /^job-([a-z]+-\d+)(?:-|$)/i.exec(name)?.[1].toUpperCase();
+      const key = /^job-([a-z]+-\d+)(?:-|$)/i.exec(name)?.[1]!.toUpperCase();
       return key ? [{ key, dir: path.join(root, name) }] : [];
     }),
   );

@@ -323,7 +323,7 @@ test('offline relock updates only reviewed adaptations after verifying the exist
   const vendor = await snapshot(path.join(f.outputRoot, 'vendor/cursor-pstack'));
   const transform = f.manifest.files.find((file) => file.kind === 'transform');
   assert.ok(transform);
-  transform.transforms[1].replace = 'Pi runtime';
+  /** @type {{ find: string; replace: string; count: number; }} */ (transform.transforms[1]).replace = 'Pi runtime';
   await writeFile(path.join(f.replacementRoot, 'policy.md'), 'new reviewed replacement\n');
   const updated = await relockUpstream(relockOptions(f));
   assert.notDeepEqual(updated, f.lock);
@@ -431,10 +431,10 @@ test('offline relock rejects invalid adaptations and rolls back lock promotion f
   const before = await snapshot(f.outputRoot);
   const transform = f.manifest.files.find((file) => file.kind === 'transform');
   assert.ok(transform);
-  transform.transforms[0].count = 99;
+  /** @type {{ find: string; replace: string; count: number; }} */ (transform.transforms[0]).count = 99;
   await assert.rejects(relockUpstream(relockOptions(f)), /Wrong transform count/u);
   assert.deepEqual(await snapshot(f.outputRoot), before);
-  transform.transforms[0].count = 2;
+  /** @type {{ find: string; replace: string; count: number; }} */ (transform.transforms[0]).count = 2;
   const originalRename = fs.rename;
   /** @type {typeof fs.rename} */
   const failPromotion = async (source, destination) => {

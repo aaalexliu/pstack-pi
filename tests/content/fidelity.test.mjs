@@ -118,13 +118,13 @@ test('interrogate changes only the panel and adversary agent in Fan out', async 
 });
 
 test('small reference repairs leave every other upstream byte intact', async () => {
-  for (const [destination, before, after] of [
+  for (const [destination, before, after] of /** @type {[string, string, string][]} */ ([
     [
       'skills/create-verification-skill/references/feature-map-example/search.md',
       '- **Proof.** Capture the populated result state.',
       '- **Proof.** Restore the populated result state after the clear-query and CLI checks. Run `control-notes browser fill --role searchbox --name "Search notes" --value "quarterly"` and wait for the `Search results` list to contain `Quarterly plan`. Capture this state.',
     ],
-  ]) {
+  ])) {
     const source = await read(`vendor/cursor-pstack/${destination}`);
     assert.equal(source.split(before).length - 1, 1);
     assert.equal(await read(destination), source.replace(before, after), destination);

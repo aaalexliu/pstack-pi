@@ -131,7 +131,7 @@ test('resume rebuilds the feed, tree navigation replaces it, and shutdown closes
   await session.start();
   const { url, response } = await session.feed();
   assert.equal(response.status, 200);
-  const [published] = await publishedTurns(response);
+  const [published] = /** @type {[{ reply: string; items: MediaItem[]; }]} */ (await publishedTurns(response));
   assert.equal(published.reply, 'Old reply and per the docs\nsecond line\n\nThird line\n\nFourth line\tend');
   assert.equal('excerpt' in published, false);
   assert.match(session.header(), /#turn-old/u);
@@ -151,12 +151,20 @@ test('old session entries recover the cited path for copying after resume', asyn
   const session = await setup(t, undefined, notInCmux);
   await session.add('old', '![a](./a.png)');
   const entries = session.entries();
-  const saved = entries[1];
+  const saved =
+    /** @type {{ type: 'message'; id: string; message: { role: string; content: { type: string; text: string; }[]; }; } | MediaEntry} */ (
+      entries[1]
+    );
   assert.ok('data' in saved);
-  delete saved.data.items[0].path;
+  delete (/** @type {import('../../extensions/media/media.ts').MediaItem} */ (saved.data.items[0]).path);
   await session.tree(entries);
-  const [published] = await publishedTurns((await session.feed()).response);
-  assert.equal(published.items[0].path, join(session.cwd, 'a.png'));
+  const [published] = /** @type {[{ reply: string; items: MediaItem[]; }]} */ (
+    await publishedTurns((await session.feed()).response)
+  );
+  assert.equal(
+    /** @type {import('../../extensions/media/media.ts').MediaItem} */ (published.items[0]).path,
+    join(session.cwd, 'a.png'),
+  );
 });
 
 test('old citations with the same caption and filename do not guess a source path', async (t) => {
@@ -167,11 +175,16 @@ test('old citations with the same caption and filename do not guess a source pat
   }
   await session.add('old', '![same](./one/a.png) ![same](./two/a.png)');
   const entries = session.entries();
-  const saved = entries[1];
+  const saved =
+    /** @type {{ type: 'message'; id: string; message: { role: string; content: { type: string; text: string; }[]; }; } | MediaEntry} */ (
+      entries[1]
+    );
   assert.ok('data' in saved);
   for (const item of saved.data.items) delete item.path;
   await session.tree(entries);
-  const [published] = await publishedTurns((await session.feed()).response);
+  const [published] = /** @type {[{ reply: string; items: MediaItem[]; }]} */ (
+    await publishedTurns((await session.feed()).response)
+  );
   assert.deepEqual(
     published.items.map((item) => item.path),
     [undefined, undefined],
@@ -181,7 +194,9 @@ test('old citations with the same caption and filename do not guess a source pat
 test('a new reply caps the published text at 20,000 characters', async (t) => {
   const session = await setup(t, undefined, notInCmux);
   await session.add('long', `${'x'.repeat(20_050)} ![a](./a.png)`);
-  const [published] = await publishedTurns((await session.feed()).response);
+  const [published] = /** @type {[{ reply: string; items: MediaItem[]; }]} */ (
+    await publishedTurns((await session.feed()).response)
+  );
   assert.equal(published.reply, `${'x'.repeat(19_999)}…`);
   assert.equal(published.reply.length, 20_000);
 });
@@ -202,23 +217,32 @@ test('local pane opens once, reuses its URL, and reopens when the surface is gon
     calls.push([command, args]);
     return Promise.resolve(
       args.includes('get-url')
-        ? { code: available ? 0 : 1, stdout: available ? JSON.stringify({ url: calls[0][1][3] }) : '', stderr: '' }
+        ? {
+            code: available ? 0 : 1,
+            stdout: available ? JSON.stringify({ url: /** @type {[string, string[]]} */ (calls[0])[1][3] }) : '',
+            stderr: '',
+          }
         : { code: 0, stdout: JSON.stringify({ surface_ref: `surface:${calls.length}` }), stderr: '' },
     );
   });
   await session.start();
   await session.add('one');
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0][1].slice(0, 3), ['--json', 'browser', 'open-split']);
-  assert.deepEqual(calls[0][1].slice(-4), ['--workspace', 'workspace:1', '--focus', 'false']);
+  assert.deepEqual(/** @type {[string, string[]]} */ (calls[0])[1].slice(0, 3), ['--json', 'browser', 'open-split']);
+  assert.deepEqual(/** @type {[string, string[]]} */ (calls[0])[1].slice(-4), [
+    '--workspace',
+    'workspace:1',
+    '--focus',
+    'false',
+  ]);
   await session.add('two');
   assert.equal(calls.length, 2);
-  assert.deepEqual(calls[1][1].slice(0, 3), ['--json', 'browser', 'surface:1']);
+  assert.deepEqual(/** @type {[string, string[]]} */ (calls[1])[1].slice(0, 3), ['--json', 'browser', 'surface:1']);
   available = false;
   await session.command();
   assert.equal(calls.length, 4);
-  assert.equal(calls[3][1][2], 'open-split');
-  assert.match(session.notices[0], /^http:\/\/127\.0\.0\.1:/u);
+  assert.equal(/** @type {[string, string[]]} */ (calls[3])[1][2], 'open-split');
+  assert.match(/** @type {string} */ (session.notices[0]), /^http:\/\/127\.0\.0\.1:/u);
 });
 
 test('a failed local open keeps the link and retries on the next media turn', async (t) => {

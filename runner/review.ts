@@ -49,8 +49,8 @@ function parseArgs(argv: string[]) {
   const opts: Record<string, string> = {};
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
-    if (['--round', '--trigger', '--same-head'].includes(argv[i])) opts[argv[i].slice(2)] = argv[++i] ?? '';
-    else rest.push(argv[i]);
+    if (['--round', '--trigger', '--same-head'].includes(argv[i]!)) opts[argv[i]!.slice(2)] = argv[++i] ?? '';
+    else rest.push(argv[i]!);
   }
   const round = Number(opts.round);
   const sameHead = opts['same-head']?.trim();
@@ -58,11 +58,11 @@ function parseArgs(argv: string[]) {
     rest.length !== 1 ||
     !Number.isInteger(round) ||
     round < 1 ||
-    !['first', 'fix', 'rebase', 'cut'].includes(opts.trigger) ||
+    !['first', 'fix', 'rebase', 'cut'].includes(opts.trigger!) ||
     sameHead === ''
   )
     fail(USAGE, 64);
-  return { pr: rest[0], round, trigger: opts.trigger, sameHead };
+  return { pr: rest[0]!, round, trigger: opts.trigger!, sameHead };
 }
 
 /** The record's header lines, up to the first blank line, as fields. */
@@ -164,7 +164,7 @@ function unfenced(body: string) {
 }
 // A PR that fixes a bug names the commit with that bug's failing repro, which the fix must follow; any other PR says none.
 const declared = new Set(
-  [...unfenced(head.body).matchAll(/^Repro: +`?(none|[0-9a-f]{7,40})\b/gim)].map((m) => m[1].toLowerCase()),
+  [...unfenced(head.body).matchAll(/^Repro: +`?(none|[0-9a-f]{7,40})\b/gim)].map((m) => m[1]!.toLowerCase()),
 );
 if (declared.size > 1)
   fail(
@@ -200,7 +200,7 @@ const repro =
     ? 'Repro: none.'
     : baseRepro
       ? `Repro commit: ${baseRepro}, on the base, so the failure predates this PR.`
-      : `Repro commit: ${head.commits[reproAt].oid}.`;
+      : `Repro commit: ${head.commits[reproAt]!.oid}.`;
 
 // The reviewer reruns the proof unchanged at the head in a detached worktree of its own, where a path into the lead's
 // checkout reads the lead's files, not the head's (ALE-849). The lead's path is a prefix of each sub-lead's, so one
@@ -286,7 +286,7 @@ const fullTrigger = trigger === 'rebase' ? `rebase onto ${mergeBase}` : trigger;
 
 // A lead's PR says `Fixes <sub-issue key>`, plain or as a Markdown link, and the last one also `Fixes <ticket key>`.
 const fixed = [...head.body.matchAll(/^Fixes:? +\[?([A-Z][A-Z0-9]*-\d+)\b/gim)]
-  .map((m) => m[1].toUpperCase())
+  .map((m) => m[1]!.toUpperCase())
   .filter((key) => key !== work.key);
 type SubIssue = {
   identifier: string;

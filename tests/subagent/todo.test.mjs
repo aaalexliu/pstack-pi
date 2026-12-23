@@ -118,7 +118,7 @@ test('config and session tools stay read-only, strict, project-scoped, and bound
   );
   const config = registered(tools, 'pstack_config');
   const configured = await config.execute('config', { action: 'get' });
-  assert.equal(configured.content[0].text, 'No pstack model roles configured.');
+  assert.equal(/** @type {{ text: string; }} */ (configured.content[0]).text, 'No pstack model roles configured.');
   assert.deepEqual(configured.details, { version: 1, roles: {} });
   const registry = {
     getAvailable: () => [
@@ -131,7 +131,10 @@ test('config and session tools stay read-only, strict, project-scoped, and bound
     modelRegistry: registry,
   });
   assert.deepEqual(models.details.models, ['fixture/first', 'fixture/second', 'inherit-parent']);
-  assert.equal(models.content[0].text, 'fixture/first\nfixture/second\ninherit-parent');
+  assert.equal(
+    /** @type {{ text: string; }} */ (models.content[0]).text,
+    'fixture/first\nfixture/second\ninherit-parent',
+  );
 
   const empty = await registered(tools, 'pstack_sessions').execute('empty', { action: 'list' }, undefined, undefined, {
     cwd: join(root, 'absent'),
@@ -231,29 +234,41 @@ test('registered tool follows session branches and persists only mutations', asy
   assert.equal(await startRun({ sections, toolGuidelines: {} }), undefined);
   assert.deepEqual(Object.keys(sections), ['pstack_poteto_mode']);
   assert.match(
-    sections.pstack_poteto_mode,
+    /** @type {string} */ (sections.pstack_poteto_mode),
     /^Pstack Poteto Mode is active for this session branch\. .*skills\/poteto-mode\/SKILL\.md before applying the mode\.$/,
   );
 
   await tool.execute('set', { action: 'set', items: ['root'] });
   assert.equal(appended.length, 2);
-  assert.equal((await tool.execute('get', { action: 'get' })).content[0].text, '1. root');
+  assert.equal(
+    /** @type {{ text: string; }} */ ((await tool.execute('get', { action: 'get' })).content[0]).text,
+    '1. root',
+  );
   assert.equal(appended.length, 2);
 
   const rootBranch = [...branch];
   await tool.execute('add', { action: 'add', item: 'child' });
-  assert.equal((await tool.execute('get', { action: 'get' })).content[0].text, '1. root\n2. child');
+  assert.equal(
+    /** @type {{ text: string; }} */ ((await tool.execute('get', { action: 'get' })).content[0]).text,
+    '1. root\n2. child',
+  );
 
   branch = rootBranch;
   await registered(handlers, 'session_tree')({}, ctx);
-  assert.equal((await tool.execute('get', { action: 'get' })).content[0].text, '1. root');
+  assert.equal(
+    /** @type {{ text: string; }} */ ((await tool.execute('get', { action: 'get' })).content[0]).text,
+    '1. root',
+  );
 
   branch = [];
   await registered(handlers, 'session_tree')({}, ctx);
   sections = {};
   assert.equal(await startRun({ sections, toolGuidelines: {} }), undefined);
   assert.deepEqual(sections, {});
-  assert.equal((await tool.execute('get', { action: 'get' })).content[0].text, 'No pstack todo items.');
+  assert.equal(
+    /** @type {{ text: string; }} */ ((await tool.execute('get', { action: 'get' })).content[0]).text,
+    'No pstack todo items.',
+  );
 });
 
 test('codemode rules tell the model to keep each result under the output cap', async () => {
@@ -271,7 +286,7 @@ test('codemode rules tell the model to keep each result under the output cap', a
   const ctx = { sessionManager: { getBranch: () => [] } };
   const piRule =
     'Use codemode to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls.';
-  /** @type {Record<string, string[]>} */
+  /** @type {{ codemode: string[], read: string[] }} */
   const toolGuidelines = { codemode: [piRule], read: ['Use read to examine files instead of cat or sed.'] };
   await registered(handlers, 'session_start')({}, ctx);
   await registered(handlers, 'before_agent_start')(
@@ -282,10 +297,10 @@ test('codemode rules tell the model to keep each result under the output cap', a
   assert.equal(toolGuidelines.codemode.length, 2);
   assert.equal(toolGuidelines.codemode[0], piRule);
   assert.match(
-    toolGuidelines.codemode[1],
+    /** @type {string} */ (toolGuidelines.codemode[1]),
     /^Keep each codemode result under its max_output_tokens cap \(10,000 by default\)/,
   );
-  assert.match(toolGuidelines.codemode[1], /at most one long file or diff in each result/);
-  assert.match(toolGuidelines.codemode[1], /read the temp file it names instead of rereading/);
+  assert.match(/** @type {string} */ (toolGuidelines.codemode[1]), /at most one long file or diff in each result/);
+  assert.match(/** @type {string} */ (toolGuidelines.codemode[1]), /read the temp file it names instead of rereading/);
   assert.deepEqual(toolGuidelines.read, ['Use read to examine files instead of cat or sed.']);
 });

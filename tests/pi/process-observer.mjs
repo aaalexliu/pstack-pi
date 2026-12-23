@@ -13,7 +13,8 @@ const OBSERVATION_LIMITS = Object.freeze({
 });
 
 /** @typedef {{pid: number, ppid: number, pgid: number, state: string, start: string, command: string}} ProcessIdentity */
-/** @typedef {{atMs: number, source: string, processes: (ProcessIdentity & {depth: number | null, pi: boolean})[], chain: number[]}} ProcessSample */
+/** @typedef {ProcessIdentity & {depth: number | null, pi: boolean}} ObservedProcess */
+/** @typedef {{atMs: number, source: string, processes: ObservedProcess[], chain: number[]}} ProcessSample */
 /**
  * @typedef {object} ProcessObservation
  * @property {number | null} rootPid
@@ -30,6 +31,7 @@ const OBSERVATION_LIMITS = Object.freeze({
  * @property {{checked: boolean, remainingIdentities: number[], groupMembers: number[], descendants: number[]} } cleanup
  */
 
+/** @returns {ProcessIdentity[]} */
 export function processTable() {
   assert.ok(['darwin', 'linux'].includes(process.platform), 'Process observation requires macOS or Linux ps');
   const output = execFileSync('ps', ['-ww', '-axo', 'pid=,ppid=,pgid=,stat=,lstart=,args='], {
@@ -48,9 +50,9 @@ export function processTable() {
       pid: Number(match[1]),
       ppid: Number(match[2]),
       pgid: Number(match[3]),
-      state: match[4],
-      start: match[5].replace(/\s+/g, ' '),
-      command: match[6].trimEnd(),
+      state: /** @type {string} */ (match[4]),
+      start: /** @type {string} */ (match[5]).replace(/\s+/g, ' '),
+      command: /** @type {string} */ (match[6]).trimEnd(),
     };
   });
 }
@@ -168,8 +170,17 @@ export class ProcessObserver {
       const chain = livePi.sort((a, b) => (a.depth ?? -1) - (b.depth ?? -1));
       assert.equal(chain[0]?.pid, state.rootPid, `Missing live root Pi ${JSON.stringify(rows)}`);
       for (let index = 0; index < chain.length; index++) {
-        assert.equal(chain[index].depth, index, 'Pi processes are not one live ancestry chain');
-        if (index) assert.equal(chain[index].ppid, chain[index - 1].pid, 'Pi chain has a non-Pi edge');
+        assert.equal(
+          /** @type {ObservedProcess} */ (chain[index]).depth,
+          index,
+          'Pi processes are not one live ancestry chain',
+        );
+        if (index)
+          assert.equal(
+            /** @type {ObservedProcess} */ (chain[index]).ppid,
+            /** @type {ObservedProcess} */ (chain[index - 1]).pid,
+            'Pi chain has a non-Pi edge',
+          );
       }
       for (const previous of state.identities)
         assert.ok(

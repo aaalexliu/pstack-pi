@@ -107,7 +107,7 @@ function capture(t: TestContext, expected: (string | RegExp)[] = []) {
   t.after(() => {
     const got = first(errors)();
     assert.equal(got.length, expected.length, `printed errors: ${JSON.stringify(got)}`);
-    expected.forEach((e, i) => (typeof e === 'string' ? assert.equal(got[i], e) : assert.match(got[i], e)));
+    expected.forEach((e, i) => (typeof e === 'string' ? assert.equal(got[i], e) : assert.match(got[i]!, e)));
   });
   return { logs: first(logs) };
 }
@@ -120,7 +120,7 @@ test('creates one delegated Todo issue for the due run, and no duplicate when it
   await createDueRoutines(config, linear.fetchFn, new Date('2026-03-10T07:00:00'));
   assert.equal(linear.issues.length, 1);
   assert.deepEqual(printed.logs(), ['Routine audit: created the 2026-03-10 run']);
-  assert.deepEqual(linear.issues[0].input, {
+  assert.deepEqual(linear.issues[0]!.input, {
     teamId: 't',
     stateId: 's',
     delegateId: 'u',

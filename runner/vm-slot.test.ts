@@ -575,7 +575,7 @@ test(
         'alex-m5-agent is unreachable over ssh: ssh: connect to host alex-m5-agent port 22: Operation timed out',
       ],
       ['battery', 'alex-m5-agent runs on battery'],
-    ];
+    ] as const;
     for (const [n, [file, why]] of away.entries()) {
       writeFileSync(path.join(t.dir, file), '');
       const run = await t.step(`ALE-${n + 1}`, 'true').done;
@@ -706,8 +706,8 @@ test(
       const run = t.step('ALE-1', 'true');
       await until(() => host.gaveUp.length > 0 && run.stderr().includes('unreachable'));
       assert.ok(
-        host.gaveUp[0] - start < 30_000,
-        `the first check gave up ${host.gaveUp[0] - start} ms after the host went silent`,
+        host.gaveUp[0]! - start < 30_000,
+        `the first check gave up ${host.gaveUp[0]! - start} ms after the host went silent`,
       );
       assert.match(
         run.stderr(),

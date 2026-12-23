@@ -90,7 +90,9 @@ test('a session of 40 full-size screenshots sends a request under 32 MB that end
   assert.ok(requestBytes(sent) < requestLimit, `request is ${requestBytes(sent)} bytes`);
   assert.equal(sent.length, session(shots).length, 'every message and tool result is still sent');
   assert.equal(images(sent).at(-1)?.data, newest, 'the newest screenshot is sent whole');
-  const note = blocks(sent[2]).find((block) => block.type === 'text' && block.text !== 'Read image file [image/png]');
+  const note = blocks(/** @type {Message} */ (sent[2])).find(
+    (block) => block.type === 'text' && block.text !== 'Read image file [image/png]',
+  );
   assert.match(note?.text ?? '', /Read the file again/, 'the oldest screenshot is replaced by a note');
 });
 

@@ -181,7 +181,7 @@ test('two readings in a row over the limit write the backpressure file with the 
   );
   const lines = t.slowed()!.split('\n');
   assert.match(
-    lines[0],
+    lines[0]!,
     /^swap-ins ran 300,000 pages a minute over the last 2 minutes, over the 150,000 limit, since 4:42 PM EST$/,
   );
   assert.deepEqual(
@@ -194,9 +194,9 @@ test('two readings in a row over the limit write the backpressure file with the 
       '- tmux notes:1 editor: 1 MB (vim 1 MB)',
     ],
   );
-  const [snap] = readdirSync(t.logs);
+  const [snap] = readdirSync(t.logs) as [string];
   const text = readFileSync(path.join(t.logs, snap), 'utf8');
-  assert.ok(lines[2].includes(path.join(t.logs, snap)), 'the file names its snapshot');
+  assert.ok(lines[2]!.includes(path.join(t.logs, snap)), 'the file names its snapshot');
   assert.match(text, /Swap in use 13,800 MB, memory pressure normal, 22% memory free, load/);
   assert.match(text, /\| 102 \| Google Chrome Fo \| 800 \| ALE-7 \|/);
   assert.match(
@@ -214,7 +214,7 @@ test('a snapshot says when tmux fails, rather than showing no windows', async ()
   await t.run(0, 0);
   await t.run(1, 300_000);
   await t.run(2, 600_000);
-  const text = readFileSync(path.join(t.logs, readdirSync(t.logs)[0]), 'utf8');
+  const text = readFileSync(path.join(t.logs, readdirSync(t.logs)[0]!), 'utf8');
   assert.match(text, /## tmux windows\n\n```\ntmux failed, so no process has a tmux owner: \S/);
   assert.match(t.slowed() ?? '', /- other: 1 MB \(vim 1 MB\)/, 'the vim in a tmux pane falls back to other');
 });
@@ -258,8 +258,10 @@ test('a slowdown files one fix ticket once it lasts 15 minutes, and none before'
   assert.equal(t.linear.issues.length, 0, '10 minutes in, nothing is filed');
   const said = await swap(t, 13, 19, 13 * 300_000, 300_000);
   assert.equal(t.linear.issues.length, 1);
-  assert.match(said[4], /; filed ALE-900$/, 'at minute 17, 15 minutes after the slowdown began at minute 2');
-  const [issue] = t.linear.issues;
+  assert.match(said[4]!, /; filed ALE-900$/, 'at minute 17, 15 minutes after the slowdown began at minute 2');
+  const [issue] = t.linear.issues as [
+    { id: string; title: string; description: string; input: Record<string, unknown> },
+  ];
   assert.equal(issue.title, `${host} slowdown: 2026-12-17`);
   assert.deepEqual(
     { ...issue.input, description: undefined, title: undefined },
@@ -303,14 +305,14 @@ test('a second slowdown the same day files the ticket, a third comments on it, a
     t.linear.issues.map((i) => i.title),
     [`${host} slowdown: 2026-12-17`],
   );
-  assert.match(t.linear.issues[0].description, /it is slowdown 2 of 2026-12-17/);
+  assert.match(t.linear.issues[0]!.description, /it is slowdown 2 of 2026-12-17/);
   total = await episode(20, total);
   assert.equal(t.linear.issues.length, 1);
   assert.deepEqual(
     t.linear.comments.map((c) => c.issueId),
     ['ALE-900'],
   );
-  assert.match(t.linear.comments[0].body, /it is slowdown 3 of 2026-12-17\.\n\n# Slowdown at/);
+  assert.match(t.linear.comments[0]!.body, /it is slowdown 3 of 2026-12-17\.\n\n# Slowdown at/);
   // 10 hours on, past midnight: the day's count starts again, so the first short slowdown files nothing.
   total = await episode(600, total);
   assert.equal(t.linear.issues.length, 1);
