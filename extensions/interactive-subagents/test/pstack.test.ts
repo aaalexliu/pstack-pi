@@ -521,7 +521,8 @@ setInterval(() => {}, 1000);
   });
 });
 
-describe("a real Pi child that calls subagent_done", { timeout: 120_000 }, () => {
+describe("a real Pi child that calls subagent_done", () => {
+  const perTest = { timeout: 120_000 };
   type Reply = { text?: string; tool?: string; args?: object };
   const piCli = fileURLToPath(new URL("../../../node_modules/@earendil-works/pi-coding-agent/dist/cli.js", import.meta.url));
   const extensionPath = (name: string) => fileURLToPath(new URL(`../pi-extension/subagents/${name}.ts`, import.meta.url));
@@ -605,7 +606,7 @@ describe("a real Pi child that calls subagent_done", { timeout: 120_000 }, () =>
     }
   });
 
-  it("without writing its report is asked for it, and the parent gets that report", async () => {
+  it("without writing its report is asked for it, and the parent gets that report", perTest, async () => {
     let heard = false;
     const root = await setup([working, { tool: "subagent_done" }, { text: report }],
       // The parent reads the session once the child says it is done, so a reply after that comes too late.
@@ -619,7 +620,7 @@ describe("a real Pi child that calls subagent_done", { timeout: 120_000 }, () =>
     assert.equal(await exited, 0);
   });
 
-  it("right after its report returns that report, not a later goodbye", async () => {
+  it("right after its report returns that report, not a later goodbye", perTest, async () => {
     const root = await setup([working, { text: report, tool: "subagent_done" }]);
     process.argv[1] = piCli;
     const tools = new Map<string, any>();
@@ -640,7 +641,7 @@ describe("a real Pi child that calls subagent_done", { timeout: 120_000 }, () =>
     startOpenChild(root, env, ["index", "subagent-done"], "bash,subagent,subagent_done");
 
   for (const [kind, env] of [["an open child", {}], ["an auto-exit child", { PI_SUBAGENT_AUTO_EXIT: "1" }]] as const) {
-    it(`without a report, then starts its own child, stays open until that child's result arrives: ${kind}`, async () => {
+    it(`without a report, then starts its own child, stays open until that child's result arrives: ${kind}`, perTest, async () => {
       let finishNested = (_reply: Reply) => {};
       const root = await setup([
         working, { tool: "subagent_done" }, startNested, { tool: "subagent_done" }, { text: "Waiting for Nested." }, { text: report },
@@ -654,14 +655,14 @@ describe("a real Pi child that calls subagent_done", { timeout: 120_000 }, () =>
     });
   }
 
-  it("without a report but with abandon_children closes after the report, though its own child still runs", async () => {
+  it("without a report but with abandon_children closes after the report, though its own child still runs", perTest, async () => {
     const root = await setup([startNested, { tool: "subagent_done", args: { abandon_children: true } }, { text: report }], undefined, new Promise(() => {}));
     const { sessionFile, exited } = startDelegatingChild(root);
     assert.equal(await exited, 0);
     assert.equal(lastMessage(sessionFile), report);
   });
 
-  it("without a report stays open when the user then types", async () => {
+  it("without a report stays open when the user then types", perTest, async () => {
     const root = await setup([
       working, { tool: "subagent_done" },
       async () => { await child.type("Which region?"); return { text: "Half a report" }; },
@@ -675,7 +676,7 @@ describe("a real Pi child that calls subagent_done", { timeout: 120_000 }, () =>
     assert.equal(lastMessage(child.sessionFile), report);
   });
 
-  it("twice with no report, and with no parent waiting, still exits", async () => {
+  it("twice with no report, and with no parent waiting, still exits", perTest, async () => {
     const root = await setup([working, { tool: "subagent_done" }, { tool: "subagent_done" }]);
     assert.equal(await startOpenChild(root, {}).exited, 0);
   });
