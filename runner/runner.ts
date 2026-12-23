@@ -23,7 +23,7 @@ import { createDueRoutines, parseSchedule, startHold, type Routine } from './rou
 import { agentDir, lastMessage, reviewers, sessionFolder } from './sessions.ts';
 import { exactSession, shQuote } from './shell.ts';
 import { heldByPerson, makeRunnerFolder, runnerFolder, stateFiles } from './state-files.ts';
-import { sleep } from './timers.ts';
+import { sleep, timers } from './timers.ts';
 import {
   excludeRunnerFolder,
   gitAddWorktree,
@@ -296,7 +296,7 @@ async function typeIntoLead(ctx: Ctx, w: Work, ticket: Ticket, events: Event[]) 
   let typed = false;
   for (const e of advanceSeen(ctx, w, ticket, events)) {
     const text = eventText(w, ticket, e);
-    if (Date.now() - (ctx.memory.typedAt.get(text) ?? 0) < 60_000) continue;
+    if (Date.now() - (ctx.memory.typedAt.get(text) ?? 0) < timers.retypeEvent) continue;
     await tmuxSendKeys(target, w.dir, '-l', text);
     await tmuxSendKeys(target, w.dir, 'Enter');
     ctx.memory.typedAt.set(text, Date.now());
@@ -660,14 +660,14 @@ async function checkStall(ctx: Ctx, w: Work) {
   const quiet = Math.floor((Date.now() - beat.lastWrite) / 60000),
     busy = beat.lastBusyWrite > 0;
   if (
-    ago(beat.lastWrite) < ctx.config.stallMinutes * 60000 ||
-    (busy && ago(beat.lastBusyWrite) < ctx.config.toolQuietMinutes * 60000)
+    ago(beat.lastWrite) < timers.quietWhileIdle(ctx.config) ||
+    (busy && ago(beat.lastBusyWrite) < timers.quietWhileBusy(ctx.config))
   )
     return;
   if (!stall) {
     const target = stateFiles.pane.read(w)?.trim() || `${exactSession(w.key)}:`;
     await tmuxSendKeys(target, w.dir, 'Escape');
-    await sleep(500);
+    await sleep(timers.escapeToNudge);
     await tmuxSendKeys(
       target,
       w.dir,
@@ -952,7 +952,7 @@ async function poll(
               held: {
                 lead: running.length,
                 'sub-lead': await subLeads(),
-                reviewer: reviewers(config.toolQuietMinutes * 60_000),
+                reviewer: reviewers(timers.quietWhileBusy(config)),
               },
               maxLeads: config.maxLeads,
               slowed: slowedDown(),
@@ -1057,7 +1057,7 @@ export async function serve(config: Config, fetchFn: Fetch, secret: string, port
       res.writeHead(400).end();
       return;
     }
-    if (!(Math.abs(Date.now() - Number(payload.webhookTimestamp)) <= 60_000)) {
+    if (!(Math.abs(Date.now() - Number(payload.webhookTimestamp)) <= timers.webhookWindow)) {
       res.writeHead(401).end();
       return;
     }
@@ -1110,7 +1110,7 @@ export async function main(argv: string[], config: Config, fetchFn: Fetch = fetc
     if (!secret) throw new Error('webhookSecretCommand printed nothing');
     const runner = await serve(config, fetchFn, secret);
     console.log(`Listening for Linear webhooks on 127.0.0.1:${runner.port}/linear; backup poll every 10m`);
-    const beat = setInterval(() => void runner.heartbeat(), 30_000);
+    const beat = setInterval(() => void runner.heartbeat(), timers.heartbeat);
     const stop = () => {
       clearInterval(beat);
       return runner.close();
@@ -1119,12 +1119,12 @@ export async function main(argv: string[], config: Config, fetchFn: Fetch = fetc
       for (;;) {
         await createDueRoutines(config, fetchFn);
         await redeploy(stop);
-        await sleep(config.pollSeconds * 1000);
+        await sleep(timers.routinesAndUpdate(config));
       }
     })();
     for (;;) {
       await runner.audit();
-      await sleep(600_000);
+      await sleep(timers.backupPoll);
     }
   }
   const ctx = newCtx(config, fetchFn, false);
@@ -1145,7 +1145,7 @@ export async function main(argv: string[], config: Config, fetchFn: Fetch = fetc
     [memory.said, memory.saidThisPass] = [memory.saidThisPass, new Set()];
     if (once) return;
     await redeploy(async () => {});
-    await sleep(config.pollSeconds * 1000);
+    await sleep(timers.poll(config));
   }
 }
 

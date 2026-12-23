@@ -2,7 +2,7 @@ import type { Config, Ticket } from './runner.ts';
 import { commentCreate, commentUpdate, issueUpdate, reactionCreate } from './linear-writes.ts';
 import { marks } from './marks.ts';
 import { newMemory, type Memory } from './memory.ts';
-import { sleep } from './timers.ts';
+import { sleep, timers } from './timers.ts';
 import { routineTokenCommand, tokenCommand } from './writes.ts';
 
 export type Fetch = typeof fetch;
@@ -94,17 +94,17 @@ const transport =
       const answer = await send<T>(fetchFn, await tokenCommand(config.linearTokenCommand), { query, variables });
       const { res, body } = answer;
       if (res.status !== 429 && !body.errors?.some((e) => e.extensions?.code === 'RATELIMITED')) return dataOf(answer);
-      const wait = Number(res.headers.get('Retry-After')) || 60;
-      console.log(`Linear rate limit hit; waiting ${wait} s`);
-      await sleep(wait * 1000);
+      const retryAfter = res.headers.get('Retry-After');
+      console.log(`Linear rate limit hit; waiting ${timers.rateLimitWait(retryAfter) / 1000} s`);
+      await sleep(timers.rateLimitWait(retryAfter));
     }
   };
 
 export const routineTransport =
-  (linearTokenCommand: string, fetchFn: Fetch, timeoutMs: number): Gql =>
+  (linearTokenCommand: string, fetchFn: Fetch): Gql =>
   async <T>(query: string, variables: Record<string, unknown>) => {
-    const token = routineTokenCommand(linearTokenCommand, timeoutMs);
-    return dataOf(await send<T>(fetchFn, token, { query, variables }, AbortSignal.timeout(timeoutMs)));
+    const token = routineTokenCommand(linearTokenCommand);
+    return dataOf(await send<T>(fetchFn, token, { query, variables }, AbortSignal.timeout(timers.routineCall)));
   };
 
 function moveText(h: Change) {
@@ -127,7 +127,7 @@ function eventsOf(config: Config, key: string, id: string, comments: Comment[], 
   const byIntegration = (h: Change) =>
     !!h.botActor ||
     (!!(h.toState || h.toAssignee) &&
-      links.some((at) => Date.parse(h.createdAt) - at >= 0 && Date.parse(h.createdAt) - at < 2000));
+      links.some((at) => Date.parse(h.createdAt) - at >= 0 && Date.parse(h.createdAt) - at < timers.integrationLink));
   return [
     ...comments
       .filter((c) => c.user && !c.botActor && c.user.name !== config.runnerUser)

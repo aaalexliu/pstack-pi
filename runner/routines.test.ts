@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createDueRoutines, lastDue, parseSchedule } from './routines.ts';
 import { loadConfig } from './runner.ts';
+import { timers } from './timers.ts';
 
 process.env.TZ = 'America/New_York';
 const due = (schedule: string, now: string) => lastDue(schedule, new Date(now)).toString().slice(0, 21);
@@ -190,6 +191,12 @@ test('nothing new before the due time', async (t) => {
   assert.deepEqual(printed.logs(), ['Routine audit: created the 2026-03-10 run']);
 });
 
+const limitRoutineCalls = (t: TestContext, ms: number) => {
+  const usual = timers.routineCall;
+  timers.routineCall = ms;
+  t.after(() => (timers.routineCall = usual));
+};
+
 test('a Linear call that hangs times out, or the token command does when a loaded Mac is slow to start it, so the poll goes on to tickets', async (t) => {
   capture(t, [
     /^Routine audit: failed; the next poll tries again (DOMException \[TimeoutError\]: The operation was aborted due to timeout|.*spawnSync \/bin\/sh ETIMEDOUT)$/,
@@ -199,18 +206,19 @@ test('a Linear call that hangs times out, or the token command does when a loade
       init.signal?.addEventListener('abort', () => reject(init.signal.reason as Error));
     })) as unknown as typeof fetch;
   const started = Date.now();
-  await createDueRoutines(config, hang, new Date('2026-03-10T06:00:00'), 50);
+  limitRoutineCalls(t, 50);
+  await createDueRoutines(config, hang, new Date('2026-03-10T06:00:00'));
   assert.ok(Date.now() - started < 2000);
 });
 
 test('a token command that hangs times out too', async (t) => {
   capture(t, [/^Routine audit: failed; the next poll tries again .*spawnSync \/bin\/sh ETIMEDOUT$/]);
+  limitRoutineCalls(t, 100);
   const started = Date.now();
   await createDueRoutines(
     { ...config, linearTokenCommand: 'sleep 5' },
     fakeLinear().fetchFn,
     new Date('2026-03-10T06:00:00'),
-    100,
   );
   assert.ok(Date.now() - started < 2000);
 });

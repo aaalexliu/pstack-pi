@@ -17,6 +17,8 @@ export const notOurs = globalIgnores([
 const inRunner = (/** @type {string[]} */ ...names) => names.map((name) => `runner/${name}.ts`);
 const notCounted = inRunner('*.test', 'ledger', 'proof-media', 'review', 'slowdown', 'ticket');
 
+const waitsOnNoEntry = (/** @type {string} */ callee, /** @type {number} */ ms) =>
+  `CallExpression${callee}:not([arguments.${ms}.object.name='timers'], [arguments.${ms}.callee.object.name='timers'])`;
 const bannedSyntax = [
   {
     home: '',
@@ -36,6 +38,16 @@ const bannedSyntax = [
     selectors: ["CallExpression[callee.name='openSync'][arguments.1.value!='r']"],
   },
   {
+    home: 'timers',
+    message: 'Wait on an entry of timers in runner/timers.ts, so the timers budget counts it.',
+    selectors: [
+      waitsOnNoEntry("[callee.name='sleep']", 0),
+      waitsOnNoEntry("[callee.object.name='AbortSignal'][callee.property.name='timeout']", 0),
+      waitsOnNoEntry('[callee.name=/^set(Timeout|Interval)$/]', 1),
+      waitsOnNoEntry('[callee.property.name=/^set(Timeout|Interval)$/]', 1),
+    ],
+  },
+  {
     home: 'memory',
     message: 'Keep state in the object that newMemory in runner/memory.ts returns, so the facts budget counts it.',
     selectors: ['Program', 'Program > ExportNamedDeclaration'].flatMap((top) => [
@@ -53,10 +65,13 @@ const countProcess = 'Start a process from an exported function of runner/writes
 const countServer = 'Start a server from an exported function of runner/writes.ts, so the writes budget counts it.';
 const countFile =
   'Write a state file through runner/state-files.ts, and any other file through runner/writes.ts, so a budget counts it.';
+const countTimer = 'Wait with sleep or a global timer, on an entry of timers, so the timers budget counts it.';
 const bannedImports = [
   { homes: ['writes'], module: 'child_process', ban: { message: countProcess } },
   { homes: ['writes'], module: 'http', ban: { importNames: ['createServer', 'default'], message: countServer } },
   { homes: ['state-files', 'writes'], module: 'fs', ban: { allowImportNames: readsOfFs, message: countFile } },
+  { homes: ['timers'], module: 'timers', ban: { message: countTimer } },
+  { homes: ['timers'], module: 'timers/promises', ban: { message: countTimer } },
   { homes: ['state-files', 'writes'], module: 'fs/promises', ban: { message: countFile } },
 ];
 

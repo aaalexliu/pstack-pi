@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import type { Fetch } from './linear.ts';
 import { marks } from './marks.ts';
 import { exactSession, shQuote } from './shell.ts';
+import { timers } from './timers.ts';
 
 const exec = promisify(execFile);
 const bin = (name: 'pi' | 'tmux' | 'sysctl') => process.env[`JOB_RUNNER_${name.toUpperCase()}`] ?? name;
@@ -78,8 +79,8 @@ export const investigatorPi = (args: string[], input: string) => piCommand(['-p'
 
 export const tokenCommand = (command: string) => must('/bin/sh', ['-c', command], process.cwd());
 
-export const routineTokenCommand = (command: string, timeout: number) =>
-  execFileSync('/bin/sh', ['-c', command], { encoding: 'utf8', timeout }).trim();
+export const routineTokenCommand = (command: string) =>
+  execFileSync('/bin/sh', ['-c', command], { encoding: 'utf8', timeout: timers.routineCall }).trim();
 
 export const scriptTokenCommand = (env: string, command: string, stderr: string) => [
   `${env}=$(sh -c ${shQuote(command)} 2>${shQuote(stderr)}) || failed ${shQuote(`the ${env} command \`${command.replace(/\s*\n\s*/g, ' ')}\``)}`,
@@ -230,7 +231,7 @@ export const excludeRunnerFolder = (exclude: string) => appendFileSync(exclude, 
 
 export async function ping(pingUrl: string, fetchFn: Fetch) {
   try {
-    const res = await fetchFn(pingUrl, { signal: AbortSignal.timeout(10_000) });
+    const res = await fetchFn(pingUrl, { signal: AbortSignal.timeout(timers.ping) });
     if (!res.ok) console.error(`ping failed: HTTP ${res.status}`);
   } catch (error) {
     const e = error as Error & { cause?: { code?: string } };
