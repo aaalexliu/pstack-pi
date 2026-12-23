@@ -564,6 +564,7 @@ The decision log is in `~/dev/agent-memory/orchestration/README.md`. A PR that a
 ESLint keeps raw calls in one place, so that a new one shows up there. It covers every `.ts` file in `runner/` but the tests, `ledger.ts`, `ticket.ts`, `review.ts`, `slowdown.ts` and `proof-media.ts`:
 
 - a GraphQL `mutation` string belongs in [linear-writes.ts](linear-writes.ts), one exported function per mutation;
-- the global `fetch` belongs in [linear.ts](linear.ts), and in the line of `main` that passes it in.
+- the global `fetch` belongs in [linear.ts](linear.ts), and in the line of `main` that passes it in;
+- `node:child_process` and `createServer` belong in [writes.ts](writes.ts): one named export per command, and per file or folder the runner makes or removes outside `.runner/`. The helpers there that run any command are private, so a new process needs a new export. `tmuxRead` is the one export that does not count: it takes only the tmux commands that change nothing.
 
 What the count check cannot see: [ledger.test.ts](ledger.test.ts) checks the ledger against the code for config fields, state files, Linear mutations and tmux commands. It does not check timers or in-memory facts. Those two counts hold only while review keeps the ledger true.

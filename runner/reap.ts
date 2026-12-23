@@ -1,23 +1,27 @@
-import { execFile } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
-import { rename, rm } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
-
-const exec = promisify(execFile);
+import {
+  findGitFolders,
+  gitFindUnpushed,
+  gitListStash,
+  gitListWorktrees,
+  gitPruneWorktrees,
+  gitRevParse,
+  gitStatus,
+  killLeftover,
+  listProcesses,
+  listWorkingFolders,
+  removeClosedFolder,
+  renameClosedFolder,
+} from './writes.ts';
 
 export type Proc = { pid: number; ppid: number; tty: boolean; command: string; cwd: string };
 
 export const SHARED_PROGRAMS = /^(?:\S*\/)?tmux\b|\/(?:OrbStack|Docker)\.app\//;
 
 export async function processes(): Promise<Proc[]> {
-  const uid = String(os.userInfo().uid);
-  const ps = (await exec('ps', ['-x', '-U', uid, '-o', 'pid=,ppid=,tty=,command='], { maxBuffer: 64 << 20 })).stdout;
-  const lsof = await exec('lsof', ['-a', '-d', 'cwd', '-u', uid, '-Fpn'], { maxBuffer: 64 << 20 }).then(
-    (r) => r.stdout,
-    (e: { stdout?: string }) => e.stdout ?? '',
-  );
+  const ps = await listProcesses();
+  const lsof = await listWorkingFolders();
   const cwd = new Map<number, string>();
   let pid = 0;
   for (const line of lsof.split('\n')) {
@@ -62,14 +66,6 @@ function leftovers(procs: Proc[], dirs: string[], self = process.pid): (Proc & {
   });
 }
 
-function killUnlessEnded(pid: number) {
-  try {
-    process.kill(pid, 'SIGKILL');
-  } catch {
-    return;
-  }
-}
-
 const DELETING_SUFFIX = '.deleting';
 
 export async function reap(
@@ -91,7 +87,7 @@ export async function reap(
     const key = real.find((c) => c.dir === p.dir)!.key;
     const t = await read(key);
     if (!t || (!t.closed && t.delegated)) continue;
-    killUnlessEnded(p.pid);
+    killLeftover(p.pid);
     stopped.add(p.pid);
     say(`Stopped ${p.pid}, left in ${p.dir} after its ticket closed: ${p.command.slice(0, 160)}`);
   }
@@ -119,12 +115,12 @@ export async function reap(
       }
       const common =
         linked(dir) && !dir.endsWith(DELETING_SUFFIX)
-          ? (await exec('git', ['-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'])).stdout.trim()
+          ? await gitRevParse('execFileC', dir, '--path-format=absolute', '--git-common-dir')
           : '';
       const going = dir.endsWith(DELETING_SUFFIX) ? dir : dir + DELETING_SUFFIX;
-      await rename(dir, going);
-      await rm(going, { recursive: true, force: true });
-      if (common) await exec('git', ['-C', common, 'worktree', 'prune']).catch(() => {});
+      await renameClosedFolder(dir, going);
+      await removeClosedFolder(going);
+      if (common) await gitPruneWorktrees('execFileC', common).catch(() => {});
       say(`Deleted ${dir} of closed ${key}`);
     } catch (error) {
       const { stderr, message } = error as { stderr?: string; message: string };
@@ -134,23 +130,12 @@ export async function reap(
 }
 
 async function unsaved(dir: string) {
-  const { stdout } = await exec(
-    'find',
-    [dir, '-maxdepth', '4', '-name', 'node_modules', '-prune', '-o', '-name', '.git', '-prune', '-print'],
-    { maxBuffer: 16 << 20 },
-  );
-  for (const repo of stdout
-    .split('\n')
-    .filter(Boolean)
-    .map((git) => path.dirname(git))) {
-    const git = async (...args: string[]) =>
-      (await exec('git', ['-C', repo, ...args], { maxBuffer: 64 << 20 })).stdout.trim();
-    if (await git('status', '--porcelain')) return `uncommitted changes in ${repo}`;
-    if (await git('stash', 'list')) return `a stash in ${repo}`;
-    if (await git('rev-list', '-1', 'HEAD', '--branches', '--not', '--remotes'))
-      return `commits no remote has in ${repo}`;
+  for (const repo of (await findGitFolders(dir)).map((git) => path.dirname(git))) {
+    if (await gitStatus('execFileCLarge', repo)) return `uncommitted changes in ${repo}`;
+    if (await gitListStash(repo)) return `a stash in ${repo}`;
+    if (await gitFindUnpushed(repo)) return `commits no remote has in ${repo}`;
     if (!lstatSync(path.join(repo, '.git')).isDirectory()) continue;
-    const [, ...linkedWorktrees] = (await git('worktree', 'list', '--porcelain'))
+    const [, ...linkedWorktrees] = (await gitListWorktrees(repo))
       .split('\n')
       .filter((l) => l.startsWith('worktree '))
       .map((l) => l.slice(9));
