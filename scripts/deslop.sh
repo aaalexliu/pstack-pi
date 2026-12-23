@@ -10,6 +10,7 @@ case "$(uname -s)-$(uname -m)" in
 esac
 
 cd "$(dirname "$0")/.."
+list=.deslop-please.allow
 dir=node_modules/.cache/deslop-please-$version
 bin=$dir/deslop-please
 if [ ! -x "$bin" ]; then
@@ -22,6 +23,16 @@ if [ ! -x "$bin" ]; then
   rm -f "$archive"
 fi
 
-"$bin" --lang ts "$@" && exit
-echo 'deslop: fix the structure each finding names; TESTING.md, "Code structure", says how. A finding added to .deslop-please.allow fails CI.' >&2
-exit 1
+if [ "${1:-}" = allow ]; then exec "$bin" --lang ts --update-allow "$list"; fi
+
+if ! "$bin" --lang ts --allow "$list"; then
+  echo "deslop: fix the structure each finding names; TESTING.md, "Code structure", says how. A finding added to $list fails CI." >&2
+  exit 1
+fi
+now=$(mktemp)
+trap 'rm -f "$now"' EXIT
+"$bin" --lang ts --update-allow "$now" >/dev/null 2>&1
+if ! cmp -s "$list" "$now"; then
+  echo "deslop: $list names a finding that is gone. Run npm run deslop:allow and commit the list." >&2
+  exit 1
+fi

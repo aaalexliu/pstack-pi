@@ -32,10 +32,6 @@ jobs:
       - run: scripts/check-python.sh
       - name: Check that no ESLint or deslop-please finding was added to the known ones
         run: node scripts/check-suppressions.mjs
-      - name: Check that .deslop-please.allow lists only findings that remain
-        run: |
-          npm run -s deslop:allow
-          git diff --exit-code -- .deslop-please.allow
       - run: npm install --global --ignore-scripts @earendil-works/pi-coding-agent@1.5.2
       - run: npm run check
       - name: Check clean archive

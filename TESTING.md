@@ -8,7 +8,7 @@
 | `npm run lint` | ESLint with type-aware rules over the files `tsconfig.json` includes; a warning fails it |
 | `npm run knip` | Fails on a file, export, type or dependency nothing uses, tests included |
 | `npm run knip:production` | The same without tests, so an export only a test uses fails it |
-| `npm run deslop` | Fails on a new code structure finding from deslop-please, such as a module cycle or a test that sleeps |
+| `npm run deslop` | Fails on a new code structure finding from deslop-please, such as a module cycle or a test that sleeps; `npm run deslop:allow` drops fixed findings from its list |
 | `npm run format` | Lays out our `.ts` and `.mjs` files with Prettier; `npm run format:check` only reports |
 | `npm run test:fast` | Every suite `npm test` runs but the packed real-Pi tests |
 | `npm test` or `npm run test:full` | Full suite, the same one `npm run check` and CI run |
@@ -61,7 +61,7 @@ First try to drop an export only a test uses. If the test needs it, add it to `.
 - **Long file**: split it where its parts stop sharing state.
 - **Time in test**: wait for the thing the test waits for, such as an event, a process exit or a file, or pass the clock in and let the test set it.
 
-Never add a finding to the list to get past the check. CI runs `scripts/check-suppressions.mjs`, which counts what the list names for each kind of finding, each module of a cycle or tangle counting as one, and fails a count above `main`'s. So a new finding passes only when you fix an old one of its kind in the same pull request. After you fix a listed finding, run `npm run deslop:allow` to drop it: CI fails while the list names a finding that is gone.
+Never add a finding to the list to get past the check. CI runs `scripts/check-suppressions.mjs`, which counts what the list names for each kind of finding, each module of a cycle or tangle counting as one, and fails a count above `main`'s. So a new finding passes only when you fix an old one of its kind in the same pull request. After you fix a listed finding, run `npm run deslop:allow` to drop it: `npm run deslop` fails while the list names a finding that is gone.
 
 Findings in `vendor/`, `skills/`, `agents/` and `extensions/interactive-subagents/` are not counted, because that code takes its shape from upstream. When a sync or a subtree pull brings one, add it with `npm run deslop:allow`.
 
