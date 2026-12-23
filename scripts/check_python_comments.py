@@ -7,8 +7,12 @@ import sys
 import tokenize
 from pathlib import Path
 
-RULES = r"[\w-]+(, ?[\w-]+)*"
-DIRECTIVE = re.compile(rf"# (type: ignore(\[{RULES}\])?|noqa(: {RULES})?|pyright: (ignore(\[{RULES}\])?|\w+(=\w+)?))")
+TYPE_IGNORE = r"type: ignore(\[[\w-]+(, ?[\w-]+)*\])?"
+NOQA = r"noqa(: [A-Z]+\d+(, ?[A-Z]+\d+)*)?"
+PYRIGHT_IGNORE = r"pyright: ignore(\[\w+(, ?\w+)*\])?"
+PYRIGHT_SETTING = r"(basic|standard|strict|\w+=\w+)"
+PYRIGHT_SETTINGS = rf"pyright: {PYRIGHT_SETTING}(, ?{PYRIGHT_SETTING})*"
+DIRECTIVE = re.compile(rf"# ({TYPE_IGNORE}|{NOQA}|{PYRIGHT_IGNORE}|{PYRIGHT_SETTINGS})")
 
 
 def comments(path: Path) -> list[str]:
