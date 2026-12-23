@@ -437,9 +437,7 @@ test("a runner lead's test suites run in the heavy slot, waiting half the call's
     'npm t',
     'npm run test:fast',
     'npm run testAll',
-    'npm run checkAll',
     'npm run check',
-    'npm run-script check-types',
     'npm --prefix wp-poc run check',
     'npx vitest run',
     'npx --yes vitest run',
@@ -451,6 +449,18 @@ test("a runner lead's test suites run in the heavy slot, waiting half the call's
     'npm test -- --exclude src/a.test.ts',
     'npx jest -c jest.test.js',
     'npx vitest run --coverage.exclude a.test.ts',
+    'npx vitest run -t older-year',
+    'npx vitest run -u older-year',
+    'npx vitest run -- older-year',
+    'npx vitest --watch false',
+    'npx vitest run .',
+    'npx vitest run $FILES',
+    'npx vitest run > /tmp/t.log 2>&1',
+    'npx -p vitest vitest run',
+    'npx jest -w 4',
+    'npx jest --testPathIgnorePatterns node_modules dist',
+    'npx jest --testPathIgnorePatterns=node_modules dist',
+    'npm test -- older-year',
     'npm exec vitest',
     'pnpm test',
     'pnpm exec vitest',
@@ -479,7 +489,7 @@ test("a runner lead's test suites run in the heavy slot, waiting half the call's
   assert.equal(heavySlotCommand('npm test', 1, lead)?.endsWith(` ${heavySlot} --wait 1 -- bash -c 'npm test'`), true);
 });
 
-test('leaves a call alone outside a runner lead, inside the slot, with its suite already under heavy-slot, naming its test files, or running no suite', () => {
+test('leaves a call alone outside a runner lead, inside the slot, with its suite already under heavy-slot, naming its test files or a filter, or running no suite', () => {
   assert.equal(heavySlotCommand('npm test', 600, {}), undefined, 'not a runner lead');
   assert.equal(heavySlotCommand('npm test', 600, { ...lead, HEAVY_SLOT: 'ALE-7' }), undefined, 'already in the slot');
   for (const command of [
@@ -493,12 +503,23 @@ test('leaves a call alone outside a runner lead, inside the slot, with its suite
     'npm test -- --run src/a.test.ts',
     'npx vitest run --no-isolate src/a.test.ts',
     'npx vitest run --reporter dot src/a.test.ts',
+    'npx vitest run src/app/admin',
+    'npx vitest run older-year',
+    'npx vitest older-year --run',
+    'npx vitest run -w src/a.test.ts',
+    'npx vitest run --reporter dot older-year 2>&1 | tail -20',
+    'npm exec -- vitest run older-year',
+    'pnpm exec vitest run older-year',
+    'npx jest older-year',
+    'npx jest older-year --ci',
     'cd wp-poc && npx vitest run src/a.test.ts src/b.spec.tsx 2>&1 | tail -20',
     '.agents/verify',
     'sh .agents/verify',
     'npm ci',
     'npm run build',
     'npm run lint',
+    'npm run check:content',
+    'npm run check:static',
     'npm install vitest',
     'node --test runner/budget.test.ts',
     'echo "npm test"',
@@ -962,6 +983,7 @@ test('ignores staging and prod as a search pattern, a file a local tool reads, o
     'for k in staging; do cat keys/$k; done; ./deploy',
     `T=triage.py; for g in 'pre-commit|lefthook' production; do $T collect --grep "$g"; done`,
     'VERCEL_ENV=production npm test',
+    'VERCEL_ENV=production npx vitest run older-year',
   ])
     assert.deepEqual(sharedWrites(command), [], command);
 });
