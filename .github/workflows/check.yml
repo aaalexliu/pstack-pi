@@ -28,6 +28,8 @@ jobs:
           node-version: "22.19.0"
           cache: npm
       - run: npm ci
+      - run: pipx install uv==0.14.0
+      - run: scripts/check-python.sh
       - run: npm install --global --ignore-scripts @earendil-works/pi-coding-agent@1.5.2
       - run: npm run check
       - name: Check clean archive

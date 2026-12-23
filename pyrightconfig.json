@@ -1,0 +1,6 @@
+{
+  "exclude": ["**/node_modules", "vendor", "skills", "agents", "extensions/interactive-subagents"],
+  "typeCheckingMode": "strict",
+  "pythonVersion": "3.9",
+  "extraPaths": ["additions/skills/proof-video/scripts"]
+}
