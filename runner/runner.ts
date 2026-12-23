@@ -1,23 +1,10 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import {
-  closeSync,
-  existsSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeSync,
-} from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { copiesOff, copyCheckout, copyOff, refreshSeed } from './checkout.ts';
+import { copiesOff, copyCheckout, refreshSeed } from './checkout.ts';
 import {
   ASK_LEAD,
   linearClient,
@@ -34,6 +21,7 @@ import { checkouts, processes, reap, scratch } from './reap.ts';
 import { createDueRoutines, parseSchedule, ROUTINE_MARK, startHold, type Routine } from './routines.ts';
 import { agentDir, lastMessage, reviewers, sessionFolder } from './sessions.ts';
 import { exactSession, shQuote } from './shell.ts';
+import { heldByPerson, makeRunnerFolder, runnerFolder, stateFiles } from './state-files.ts';
 import { sleep } from './timers.ts';
 import {
   excludeRunnerFolder,
@@ -193,29 +181,11 @@ export function loadConfig(file: string): Config {
 
 const tail = (text: string, lines: number) => text.trimEnd().split('\n').slice(-lines).join('\n');
 
-export function put(file: string, content: string) {
-  const temp = `${file}.${process.pid}.tmp`;
-  const fd = openSync(temp, 'w');
-  try {
-    writeSync(fd, content);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-  renameSync(temp, file);
-}
-const readOr = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8') : null);
-
 export function commands(w: Pick<Work, 'key' | 'dir'>, host: string) {
   const ssh = (...remote: string[]) => `ssh -t ${shQuote(host)} ${shQuote(remote.join(' '))}`;
   return {
     watch: ssh('tmux attach -t', shQuote(exactSession(w.key))),
-    takeOver: ssh(
-      'touch',
-      shQuote(path.join(w.dir, '.runner', 'takeover')),
-      '&& tmux attach -t',
-      shQuote(exactSession(w.key)),
-    ),
+    takeOver: ssh('touch', shQuote(stateFiles.takeover.path(w)), '&& tmux attach -t', shQuote(exactSession(w.key))),
     stop: ssh('tmux kill-session -t', shQuote(exactSession(w.key))),
   };
 }
@@ -267,26 +237,22 @@ const runningEntry = (w: Work) => ({
   sessionId: sessionId(w),
   needsScreen: needsScreen(w.description),
 });
-const runningFile = (config: Config) => path.join(config.worktreeRoot, 'running.json');
-
 function writeRunning(config: Config, running: Work[]) {
-  mkdirSync(config.worktreeRoot, { recursive: true });
-  put(runningFile(config), `${JSON.stringify(running.map(runningEntry), null, 2)}\n`);
+  stateFiles['running.json'].write(`${JSON.stringify(running.map(runningEntry), null, 2)}\n`, config);
 }
 
-const rf = (w: Pick<Work, 'dir'>, name: string) => path.join(w.dir, '.runner', name);
-const sessionId = (w: Work) => readOr(rf(w, 'session-id'))?.trim() ?? '';
+const sessionId = (w: Work) => stateFiles['session-id'].read(w)?.trim() ?? '';
 type State = { seen: string; dir?: string; stall?: { nudgedAt: number; investigatedAt?: number } };
-const stateFile = (config: Config, key: string) => path.join(config.worktreeRoot, '.state', `${key}.json`);
 export function readState(config: Config, w: Pick<Work, 'dir' | 'key'>): State | null {
-  const file = stateFile(config, w.key);
-  if (!existsSync(file)) {
-    if (existsSync(rf(w, 'session-id'))) throw new Error(`${file} is missing`);
+  const saved = stateFiles['.state/KEY.json'].read(config, w.key);
+  const file = stateFiles['.state/KEY.json'].path(config, w.key);
+  if (saved === null) {
+    if (stateFiles['session-id'].exists(w)) throw new Error(`${file} is missing`);
     return null;
   }
   let s: State | undefined;
   try {
-    s = JSON.parse(readFileSync(file, 'utf8')) as State;
+    s = JSON.parse(saved) as State;
   } catch {
     s = undefined;
   }
@@ -298,10 +264,8 @@ export function readState(config: Config, w: Pick<Work, 'dir' | 'key'>): State |
     throw new Error(`${file} is corrupt`);
   return s!.dir && s!.dir !== w.dir ? null : s!;
 }
-const writeState = (config: Config, key: string, state: State) => {
-  mkdirSync(path.dirname(stateFile(config, key)), { recursive: true });
-  put(stateFile(config, key), JSON.stringify(state));
-};
+const writeState = (config: Config, key: string, state: State) =>
+  stateFiles['.state/KEY.json'].write(JSON.stringify(state), config, key);
 
 function inLog(w: Work, text: string) {
   const id = sessionId(w);
@@ -336,14 +300,8 @@ function advanceSeen(ctx: Ctx, w: Work, ticket: Ticket, events: Event[]) {
 }
 
 async function typeIntoLead(ctx: Ctx, w: Work, ticket: Ticket, events: Event[]) {
-  if (
-    !existsSync(rf(w, 'pane')) ||
-    existsSync(rf(w, 'held')) ||
-    existsSync(rf(w, 'takeover')) ||
-    !(await leadSessions()).some((s) => s.key === w.key)
-  )
-    return;
-  const target = readOr(rf(w, 'pane'))!.trim();
+  if (!stateFiles.pane.exists(w) || heldByPerson(w) || !(await leadSessions()).some((s) => s.key === w.key)) return;
+  const target = stateFiles.pane.read(w)!.trim();
   let typed = false;
   for (const e of advanceSeen(ctx, w, ticket, events)) {
     const text = eventText(w, ticket, e);
@@ -478,7 +436,7 @@ async function makeCheckout({ config, linear }: Ctx, repo: Repo, w: Work): Promi
     makeGitInfoFolder(exclude);
     excludeRunnerFolder(exclude);
   }
-  mkdirSync(path.join(w.dir, '.runner'), { recursive: true });
+  makeRunnerFolder(w);
   return fellBack;
 }
 
@@ -540,14 +498,14 @@ function startMessage(ctx: Ctx, w: Work, events: Event[], running: Work[], fellB
           '',
           `The runner could not make your checkout a copy-on-write copy, so it is a linked worktree of ${ctx.config.repos[w.repo]!.path} and shares its stash and branches. The error:`,
           tail(fellBack, 20),
-          `File a Linear ticket on team ${ctx.config.team} with this error, write its link into ${copyOff(ctx.config)} so later starts make worktrees until it is fixed, then go on with your ticket.`,
+          `File a Linear ticket on team ${ctx.config.team} with this error, write its link into ${stateFiles['copy-on-write-off'].path(ctx.config)} so later starts make worktrees until it is fixed, then go on with your ticket.`,
         ]
       : []),
     '',
     'Events since your last start:',
     ...events.map((e) => `- ${e.at} ${e.what}`),
     '',
-    `Other leads running now (the runner keeps the live list in ${runningFile(ctx.config)}):`,
+    `Other leads running now (the runner keeps the live list in ${stateFiles['running.json'].path(ctx.config)}):`,
     ...(running.length
       ? running.map(
           (r) =>
@@ -590,10 +548,10 @@ async function launch(ctx: Ctx, w: Work, events: Event[], running: Work[], seen:
   let fellBack: string | undefined;
   if (w.repo) fellBack = await checkout(ctx, ctx.config.repos[w.repo]!, w);
   else makeNoRepoFolder(w.dir);
-  if (!sessionId(w)) put(rf(w, 'session-id'), randomUUID());
-  put(rf(w, 'input.md'), startMessage(ctx, w, events, running, fellBack));
-  put(rf(w, 'work.json'), JSON.stringify(w));
-  for (const file of ['takeover', 'held', 'passed', 'stall.json', START_FAILED]) rmSync(rf(w, file), { force: true });
+  if (!sessionId(w)) stateFiles['session-id'].write(randomUUID(), w);
+  stateFiles['input.md'].write(startMessage(ctx, w, events, running, fellBack), w);
+  stateFiles['work.json'].write(JSON.stringify(w), w);
+  for (const file of ['takeover', 'held', 'passed', 'stall.json', 'start-failed'] as const) stateFiles[file].remove(w);
   const pi = [
     '--session-id',
     sessionId(w),
@@ -606,26 +564,26 @@ async function launch(ctx: Ctx, w: Work, events: Event[], running: Work[], seen:
     '--append-system-prompt',
     path.join(PROMPTS, 'lead.md'),
   ];
-  put(
-    rf(w, 'lead.sh'),
+  stateFiles['lead.sh'].write(
     [
-      ...envScript(ctx, w, w.key, rf(w, START_FAILED)),
-      `PI_SUBAGENT_ID=${shQuote(w.key)} ${leadPi(pi, rf(w, 'input.md'))}`,
+      ...envScript(ctx, w, w.key, stateFiles['start-failed'].path(w)),
+      `PI_SUBAGENT_ID=${shQuote(w.key)} ${leadPi(pi, stateFiles['input.md'].path(w))}`,
       '# A person who touched .runner/takeover keeps the session, with no stall nudges, until they quit Pi.',
       `if [ -f .runner/takeover ]; then mv .runner/takeover .runner/held; ${heldPi(pi)}; rm -f .runner/held; fi`,
       '',
     ].join('\n'),
+    w,
   );
   writeState(ctx.config, w.key, { seen, dir: w.dir });
   await tmuxKillSession(w.key, w.dir);
   const pane = await tmuxNewSession({
     name: w.key,
     folder: w.dir,
-    script: rf(w, 'lead.sh'),
+    script: stateFiles['lead.sh'].path(w),
     cwd: w.dir,
     flags: ['-P', '-F', '#{pane_id}'],
   });
-  put(rf(w, 'pane'), pane);
+  stateFiles.pane.write(pane, w);
   const tagged = await tmuxTagSession(w.key, w.dir);
   if (tagged.code !== 0) {
     const stopped = (await tmuxKillSession(w.key, w.dir)).code === 0;
@@ -663,7 +621,7 @@ function heartbeat(w: Pick<Work, 'dir'>, since: string) {
     lastBusyWrite = 0;
   const sessions = path.join(agentDir(), 'sessions');
   const dirs = [...new Set([w.dir, existsSync(w.dir) ? realpathSync(w.dir) : w.dir])];
-  const notLead = dirs.map((dir) => path.basename(sessionFolder(path.join(dir, '.runner'))));
+  const notLead = dirs.map((dir) => path.basename(sessionFolder(runnerFolder({ dir }))));
   const folders = existsSync(sessions)
     ? readdirSync(sessions).filter(
         (f) => dirs.some((d) => f.startsWith(path.basename(sessionFolder(d)).slice(0, -1))) && !notLead.includes(f),
@@ -694,7 +652,7 @@ function heartbeat(w: Pick<Work, 'dir'>, since: string) {
 const NUDGE = 'No progress from you or your subagents for';
 
 async function checkStall(ctx: Ctx, w: Work) {
-  if (existsSync(rf(w, 'held')) || existsSync(rf(w, 'takeover'))) return;
+  if (heldByPerson(w)) return;
   const state = (() => {
     try {
       return readState(ctx.config, w);
@@ -714,7 +672,7 @@ async function checkStall(ctx: Ctx, w: Work) {
   )
     return;
   if (!stall) {
-    const target = readOr(rf(w, 'pane'))?.trim() || `${exactSession(w.key)}:`;
+    const target = stateFiles.pane.read(w)?.trim() || `${exactSession(w.key)}:`;
     await tmuxSendKeys(target, w.dir, 'Escape');
     await sleep(500);
     await tmuxSendKeys(
@@ -742,8 +700,7 @@ async function checkStall(ctx: Ctx, w: Work) {
 }
 
 async function investigate(ctx: Ctx, w: Work, quiet: number) {
-  put(
-    rf(w, 'stall-input.md'),
+  stateFiles['stall-input.md'].write(
     [
       `Issue ${w.key}: ${w.title}`,
       w.url,
@@ -753,15 +710,14 @@ async function investigate(ctx: Ctx, w: Work, quiet: number) {
       `Lead tmux session: ${w.key}. Lead Pi session id: ${sessionId(w)}. Worktree: ${w.dir} on ${w.branch}.`,
       `Session logs of the lead and its subagents: ${sessionFolder(w.dir)}. Runner tools: ${RUNNER}. Prompts: ${PROMPTS}.`,
     ].join('\n'),
+    w,
   );
-  const script = rf(w, 'stall.sh');
-  rmSync(rf(w, 'stall-start-failed'), { force: true });
-  put(
-    script,
+  stateFiles['stall-start-failed'].remove(w);
+  stateFiles['stall.sh'].write(
     [
-      ...envScript(ctx, w, `${w.key}-stall`, rf(w, 'stall-start-failed')),
+      ...envScript(ctx, w, `${w.key}-stall`, stateFiles['stall-start-failed'].path(w)),
       "# Run from .runner so this session logs to its own folder, never the lead's heartbeat.",
-      `cd ${shQuote(rf(w, ''))} || exit 1`,
+      `cd ${shQuote(runnerFolder(w))} || exit 1`,
       investigatorPi(
         [
           '--model',
@@ -771,23 +727,27 @@ async function investigate(ctx: Ctx, w: Work, quiet: number) {
           '--append-system-prompt',
           path.join(PROMPTS, 'stall.md'),
         ],
-        rf(w, 'stall-input.md'),
+        stateFiles['stall-input.md'].path(w),
       ),
       '',
     ].join('\n'),
+    w,
   );
   await tmuxKillSession(`${w.key}-stall`, w.dir);
-  await tmuxNewSession({ name: `${w.key}-stall`, folder: rf(w, ''), script, cwd: w.dir });
+  await tmuxNewSession({
+    name: `${w.key}-stall`,
+    folder: runnerFolder(w),
+    script: stateFiles['stall.sh'].path(w),
+    cwd: w.dir,
+  });
 }
 
-const START_FAILED = 'start-failed';
-
 function startFailure(w: Work): { why: string; stderr: string } | null {
-  const text = readOr(rf(w, START_FAILED));
+  const text = stateFiles['start-failed'].read(w);
   if (text === null) return null;
   const [step, ...stderr] = text.split('\n');
   return {
-    why: `lead.sh stopped before Pi started: ${step}. Its stderr is in ${rf(w, START_FAILED)}`,
+    why: `lead.sh stopped before Pi started: ${step}. Its stderr is in ${stateFiles['start-failed'].path(w)}`,
     stderr: tail(stderr.join('\n'), 20).trim(),
   };
 }
@@ -849,7 +809,7 @@ async function swapUsedMB(): Promise<number> {
 async function reapClosed(ctx: Ctx, open: Issue[], say: (line: string) => void) {
   const keys = new Set(open.map((i) => i.identifier));
   for (const { key: name, dir } of await leadSessions()) {
-    if (keys.has(name) || ['takeover', 'held'].some((m) => existsSync(path.join(dir, '.runner', m)))) continue;
+    if (keys.has(name) || heldByPerson({ dir })) continue;
     try {
       const ticket = await ctx.linear.ticket(name);
       if (ticket.closed || !ticket.delegated) await tmuxKillSession(name, process.cwd());
@@ -868,10 +828,7 @@ async function reapClosed(ctx: Ctx, open: Issue[], say: (line: string) => void) 
       procs,
     ),
     ...scratch(ctx.config.team, procs),
-  ].filter(
-    ({ key, dir }) =>
-      !keys.has(key) && !live.has(key) && !['takeover', 'held'].some((m) => existsSync(path.join(dir, '.runner', m))),
-  );
+  ].filter(({ key, dir }) => !keys.has(key) && !live.has(key) && !heldByPerson({ dir }));
   const ticket = (key: string) =>
     ctx.linear.ticket(key).catch((error) => {
       console.error(`${key}: could not confirm the ticket is closed, so what its lead left stays`, error);
@@ -979,7 +936,7 @@ async function poll(
         continue;
       }
       if (!ticket) continue;
-      if (!dryRun && existsSync(rf(w, 'pane')))
+      if (!dryRun && stateFiles.pane.exists(w))
         advanceSeen(ctx, w, ticket, newEvents(ticket, readState(config, w)?.seen ?? null));
       const move = nextMove(ticket, readState(config, w)?.seen ?? null);
       if (dryRun) {
@@ -1138,7 +1095,7 @@ export async function serve(config: Config, fetchFn: Fetch, secret: string, port
       enqueue('heartbeat', async () => {
         const leads: Work[] = [];
         for (const { dir } of await leadSessions()) {
-          const saved = readOr(rf({ dir }, 'work.json'));
+          const saved = stateFiles['work.json'].read({ dir });
           if (saved) leads.push(JSON.parse(saved) as Work);
         }
         for (const w of leads) {
@@ -1148,7 +1105,7 @@ export async function serve(config: Config, fetchFn: Fetch, secret: string, port
             console.error(`${w.key}: stall check failed`, error);
           }
         }
-        const gone = (JSON.parse(readOr(runningFile(config)) ?? '[]') as { key: string }[]).some(
+        const gone = (JSON.parse(stateFiles['running.json'].read(config) ?? '[]') as { key: string }[]).some(
           (r) => !leads.some((l) => l.key === r.key),
         );
         writeRunning(config, leads);
