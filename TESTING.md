@@ -4,7 +4,8 @@
 
 | Script | Use |
 | --- | --- |
-| `npm run static` | `typecheck`, `sync:check` and `check:content`, with no tests |
+| `npm run static` | `typecheck`, `lint`, `format:check`, `sync:check` and `check:content`, with no tests |
+| `npm run lint` | ESLint with type-aware rules over the files `tsconfig.json` includes; a warning fails it |
 | `npm run format` | Lays out our `.ts` and `.mjs` files with Prettier; `npm run format:check` only reports |
 | `npm run test:fast` | Every suite `npm test` runs but the packed real-Pi tests |
 | `npm test` or `npm run test:full` | Full suite, the same one `npm run check` and CI run |
@@ -21,6 +22,12 @@
 The `check` job first runs `gitleaks git` over every commit up to the one it tests, so a secret that a later commit deletes still fails it. `.gitleaks.toml` allows the one made-up secret in the tests. `npm run check` leaves this scan out, because it also runs where there is no `.git`.
 
 CI runs once for each push to a pull request, and once for each push to `main`. A push to a branch with no pull request runs nothing. The `macos` job takes about 16 minutes, the others under 5.
+
+## Lint
+
+`eslint-suppressions.json` counts the known findings per file and rule. A file fails `npm run lint` when it has more findings of a rule than its count, and when it has fewer. After you fix some, run `npm run lint -- --prune-suppressions` to lower the counts. Never raise one.
+
+In files that are not tests, a function may have a complexity of 10, 50 lines and 3 levels of nesting. `no-undef` is off because `tsc` checks names in `.mjs` files too.
 
 ## Before you push
 
