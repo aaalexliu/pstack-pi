@@ -14,6 +14,8 @@ import path from 'node:path';
 type Lead = { dir: string };
 type Root = { worktreeRoot: string };
 
+export const openToRead = (file: string) => openSync(file, 'r');
+
 function writeWhole(file: string, content: string) {
   const temp = `${file}.${process.pid}.tmp`;
   const fd = openSync(temp, 'w');

@@ -30,15 +30,10 @@ const bannedSyntax = [
       (node) => `${node}[${node === 'Literal' ? 'value' : 'value.raw'}=/(^|\\n)\\s*mutation(\\s+\\w+)?\\s*[({]/]`,
     ),
   },
-  {
-    home: 'state-files',
-    message: 'Open a file only to read it here; write it through runner/state-files.ts, so the facts budget counts it.',
-    selectors: ["CallExpression[callee.name='openSync'][arguments.1.value!='r']"],
-  },
 ];
 
 const readsOfFs = [
-  ...['closeSync', 'existsSync', 'fstatSync', 'lstatSync', 'openSync', 'readdirSync', 'readFileSync'],
+  ...['closeSync', 'existsSync', 'fstatSync', 'lstatSync', 'readdirSync', 'readFileSync'],
   ...['readSync', 'realpathSync', 'statSync'],
 ];
 const countProcess = 'Start a process from an exported function of runner/writes.ts, so the writes budget counts it.';
