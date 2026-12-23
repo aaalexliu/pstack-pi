@@ -47,12 +47,13 @@ test('loadConfig refuses a bad routine schedule, so the runner and --dry-run bot
 });
 
 type Fake = { description: string; state: string; archived?: boolean; input?: Record<string, unknown> };
+type GraphQL = { query: string; variables: { mark: string; input: { description: string } } };
 function fakeLinear(o: { failSearchFor?: string; refuse?: boolean } = {}) {
   const issues: Fake[] = [];
   let calls = 0;
   const fetchFn = (async (_url: string, init: { body: string }) => {
     calls++;
-    const { query, variables } = JSON.parse(init.body);
+    const { query, variables } = (await new Response(init.body).json()) as GraphQL;
     let data: unknown;
     if (query.includes('Marked')) {
       if (o.failSearchFor && variables.mark.includes(o.failSearchFor))
@@ -200,7 +201,7 @@ test('a Linear call that hangs times out, so the poll goes on to tickets', async
   ]);
   const hang = ((_url: string, init: { signal: AbortSignal }) =>
     new Promise((_resolve, reject) => {
-      init.signal?.addEventListener('abort', () => reject(init.signal.reason));
+      init.signal?.addEventListener('abort', () => reject(init.signal.reason as Error));
     })) as unknown as typeof fetch;
   const started = Date.now();
   await createDueRoutines(config, hang, new Date('2026-03-10T06:00:00'), 50);

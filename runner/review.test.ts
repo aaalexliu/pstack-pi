@@ -74,8 +74,10 @@ function setup(
   const fill = (text: string) => text.replaceAll('{dir}', dir);
   for (const folder of ['bin', 'job-ale-9-thing/.runner', 'job-ale-9-thing-ALE-10/src'])
     mkdirSync(file(folder), { recursive: true });
-  for (const [name, text] of Object.entries(o.files ?? {}))
-    (mkdirSync(path.dirname(file(name)), { recursive: true }), writeFileSync(file(name), fill(text)));
+  for (const [name, text] of Object.entries(o.files ?? {})) {
+    mkdirSync(path.dirname(file(name)), { recursive: true });
+    writeFileSync(file(name), fill(text));
+  }
   let pr = { ...PR, body: fill(o.body ?? PR.body), headRefName: 'job/ale-9-thing' };
   let tips: string[] = [];
   let mergeBase = MERGE_BASE;
@@ -230,7 +232,7 @@ console.log(record.split('\\n').slice(0, 4).join('\\n'));
       return readFileSync(file('linear.log'), 'utf8')
         .trim()
         .split('\n')
-        .map((line) => JSON.parse(line));
+        .map((line) => JSON.parse(line) as { variables: Record<string, unknown> });
     } catch {
       return [];
     }
@@ -268,17 +270,19 @@ test("a bash timeout that kills review.ts's process group mid-round does not end
   const waiting = says(rerun, /waiting on it/);
   let out = '';
   let err = '';
-  rerun.stdout!.on('data', (d) => {
+  rerun.stdout.on('data', (d) => {
     out += d;
   });
-  rerun.stderr!.on('data', (d) => {
+  rerun.stderr.on('data', (d) => {
     err += d;
   });
   const code = new Promise((r) => rerun.once('exit', r));
   ctx.after(() => {
     try {
-      process.kill(-rerun.pid!, 'SIGKILL');
-    } catch {}
+      return process.kill(-rerun.pid!, 'SIGKILL');
+    } catch {
+      return false;
+    }
   });
   await waiting;
   assert.deepEqual(t.records(), [], 'the round has not posted yet');
@@ -645,7 +649,7 @@ test("a proof that names the lead's checkout, in the PR body, a file committed a
       {},
       'job-ale-9-thing-ALE-10/src',
     ],
-  ] as const) {
+  ] as [o: Parameters<typeof setup>[1], where: string, extra?: Record<string, string>, cwd?: string][]) {
     const t = setup('clean', o);
     const r = t.review(
       ['7', '--round', '1', '--trigger', 'first'],

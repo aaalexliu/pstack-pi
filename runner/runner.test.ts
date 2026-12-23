@@ -83,6 +83,55 @@ type FakeIssue = {
   prs?: { url: string; kind: string }[];
 };
 
+type Lead = {
+  input: string;
+  session: string;
+  cwd: string;
+  extension: string;
+  autoExit?: string;
+  token: string;
+  ghToken?: string;
+  noMerge?: string;
+  heavySlot: string;
+  piVars: string[];
+};
+type State = NonNullable<ReturnType<typeof readState>>;
+type GraphQL = {
+  query: string;
+  variables: {
+    id: string;
+    ids: string[];
+    issueId: string;
+    key: string;
+    kind: string;
+    label: string;
+    name: string;
+    team: string;
+    title: string;
+    url: string;
+    user: string;
+    after?: string;
+    input: {
+      assigneeId: string | null;
+      body: string;
+      commentId: string;
+      delegateId: string | null;
+      description: string;
+      emoji: string;
+      issueId: string;
+      labelIds: string[];
+      parentId?: string;
+      priority: number;
+      projectId?: string;
+      relatedIssueId: string;
+      stateId: string;
+      teamId: string;
+      title: string;
+      type: string;
+    };
+  };
+};
+
 const RUNNER = 'runner test';
 const TYPES: Record<string, string> = {
   Todo: 'unstarted',
@@ -155,9 +204,16 @@ const alive = (pid: number) => {
     return false;
   }
 };
+const kill = (pid: number) => {
+  try {
+    return process.kill(pid, 'SIGKILL');
+  } catch {
+    return false;
+  }
+};
 /** The ticket's state file, and a change to it, as the runner writes it. */
 const stateOf = (config: Config, n: number) => path.join(config.worktreeRoot, '.state', `ALE-${n}.json`);
-const readStateOf = (config: Config, n: number) => JSON.parse(readFileSync(stateOf(config, n), 'utf8'));
+const readStateOf = (config: Config, n: number) => JSON.parse(readFileSync(stateOf(config, n), 'utf8')) as State;
 const patchState = (config: Config, n: number, patch: Record<string, unknown>) =>
   put(stateOf(config, n), JSON.stringify({ ...readStateOf(config, n), ...patch }));
 const IDLE = { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Waiting on the reviewer.' }] };
@@ -231,7 +287,7 @@ const panesFile = ${JSON.stringify(file('panes.json'))};
 const paths = fs.existsSync(pathsFile) ? JSON.parse(fs.readFileSync(pathsFile, 'utf8')) : {};
 const live = fs.existsSync(liveFile) ? JSON.parse(fs.readFileSync(liveFile, 'utf8')) : [];
 const target = args[args.indexOf('-t') + 1]?.replace(/^=|:$/g, '');
-if (args[0] === 'new-session') { fs.writeFileSync(pathsFile, JSON.stringify({ ...paths, [args[args.indexOf('-s') + 1]]: args[args.indexOf('-c') + 1] })); if (fs.existsSync(liveFile.replace(/live\.json$/, 'live-on-start'))) fs.writeFileSync(liveFile, JSON.stringify([...live, args[args.indexOf('-s') + 1]])); try { execFileSync('sh', ['-c', args.at(-1)], { cwd: args[args.indexOf('-c') + 1], stdio: 'ignore' }); } catch {} }
+if (args[0] === 'new-session') { fs.writeFileSync(pathsFile, JSON.stringify({ ...paths, [args[args.indexOf('-s') + 1]]: args[args.indexOf('-c') + 1] })); if (fs.existsSync(liveFile.replace(/live.json$/, 'live-on-start'))) fs.writeFileSync(liveFile, JSON.stringify([...live, args[args.indexOf('-s') + 1]])); try { execFileSync('sh', ['-c', args.at(-1)], { cwd: args[args.indexOf('-c') + 1], stdio: 'ignore' }); } catch {} }
 else if (args[0] === 'has-session') process.exit(live.includes(target) ? 0 : 1);
 else if (args[0] === 'kill-session') { if (!live.includes(target)) process.exit(1); fs.writeFileSync(liveFile, JSON.stringify(live.filter((k) => k !== target))); }
 else if (args[0] === 'set-option') { if (!/^=.+:$/.test(args[args.indexOf('-t') + 1] ?? '') || fs.existsSync(tagsFile + '.fail')) { console.error('no such session'); process.exit(1); } const tags = fs.existsSync(tagsFile) ? JSON.parse(fs.readFileSync(tagsFile, 'utf8')) : {}; fs.writeFileSync(tagsFile, JSON.stringify({ ...tags, [target]: args.at(-1) })); }
@@ -323,7 +379,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     asked: newestBy(x, (c) => c.user?.name === RUNNER && isAsk(c.body)),
     answered: newestBy(x, (c) => c.user?.name === ALEX),
   });
-  const fakeFetch = async (url: string | URL | Request, init?: RequestInit) => {
+  const fakeFetch = (async (url: string | URL, init?: Omit<RequestInit, 'body'> & { body?: string }) => {
     if (String(url) !== 'https://api.linear.app/graphql') {
       pings.push(String(url));
       // Like Node's fetch, a refused connection names the URL in its message, and a request with no answer ends only when its signal aborts.
@@ -333,12 +389,12 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
         });
       if (pingCheck.fail === 'hang')
         return new Promise<Response>((_, reject) =>
-          init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)),
+          init?.signal?.addEventListener('abort', () => reject(init.signal!.reason as Error)),
         );
       return new Response('OK', { status: pingCheck.status });
     }
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-token');
-    const { query, variables: v } = JSON.parse(String(init?.body));
+    const { query, variables: v } = JSON.parse(String(init?.body)) as GraphQL;
     const op = /^(?:query|mutation) (\w+)/.exec(query)?.[1] ?? '';
     ops.push(op);
     if (faults.includes(op)) {
@@ -527,7 +583,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
         issue(n, {
           team: teamId.slice(5),
           project: projectId ?? null,
-          parent: parentId,
+          parent: parentId!,
           title,
           description,
           state: 'Backlog',
@@ -575,7 +631,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
           project: projectId ?? null,
           state: stateId.slice(6),
           delegate: delegateId === 'user-runner' ? RUNNER : null,
-          labels: labelIds.map((l: string) => l.slice(6)),
+          labels: labelIds.map((l) => l.slice(6)),
           priority,
           title,
           description,
@@ -688,7 +744,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       return data({ commentUpdate: { success: true } });
     }
     throw new Error(`unexpected Linear operation ${op}`);
-  };
+  }) as typeof fetch;
   const dirOf = (n: number) => path.join(config.worktreeRoot, `job-ale-${n}-job-number-${n}`);
   /** What the runner printed. A test that expects errors sets `expectErrors` and asserts on `errors`; otherwise any error fails the run. */
   const printed = { logs: [] as string[], errors: [] as string[], expectErrors: false };
@@ -717,7 +773,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
         printed.errors.push(format(...args));
       };
       try {
-        await main(argv, config, fakeFetch as typeof fetch);
+        await main(argv, config, fakeFetch);
       } finally {
         Object.assign(console, { log, error });
       }
@@ -736,7 +792,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       console.error = (...args: unknown[]) => {
         printed.errors.push(format(...args));
       };
-      const runner = await serve(config, fakeFetch as typeof fetch, 'test-secret', 0);
+      const runner = await serve(config, fakeFetch, 'test-secret', 0);
       const post = async (
         payload: Record<string, unknown>,
         o: { secret?: string; delivery?: string; at?: number } = {},
@@ -773,10 +829,10 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       ticketCommand(argv, {
         ...(typeof where === 'string' ? { cwd: where } : where),
         config,
-        fetchFn: fakeFetch as typeof fetch,
+        fetchFn: fakeFetch,
         stdin: () => 'From standard input.\n',
       }),
-    leads: () => lines(file('pi.log')).map((line) => JSON.parse(line)),
+    leads: () => lines(file('pi.log')).map((line) => JSON.parse(line) as Lead),
     tmux: () => lines(file('tmux.log')).map((line) => JSON.parse(line) as string[]),
     /** The asks on a ticket. */
     asks: (id = 'id-1') => issues.find((i) => i.id === id)!.comments.filter((c) => isAsk(c.body)),
@@ -911,7 +967,7 @@ exit 4; # the token helper`;
     'the runner log has it too',
   );
   for (const text of [ask.body, ...t.printed.errors, readFileSync(failed, 'utf8')]) {
-    for (const secret of ['gh-secret', process.env.FAKE_GH_SECRET!.slice(4), process.env.FAKE_CLIENT_SECRET!])
+    for (const secret of ['gh-secret', process.env.FAKE_GH_SECRET.slice(4), process.env.FAKE_CLIENT_SECRET])
       assert.ok(!text.includes(secret), 'no token shows');
   }
   assert.deepEqual(
@@ -1653,7 +1709,7 @@ test('ticket edit replaces only a description the agent read with show, refuses 
   assert.deepEqual(first, { status: 'fulfilled', value: 'Replaced the description of ALE-1.' });
   assert.equal(second.status, 'rejected');
   assert.match(
-    String((second as PromiseRejectedResult).reason),
+    String(second.reason),
     /ALE-1's description changed since you last read it, so edit wrote nothing; run ticket\.ts show ALE-1 and edit again/,
   );
   assert.equal(job.description, '- [x] row A\n- [ ] row B\n', 'the second edit did not overwrite the first');
@@ -2001,7 +2057,7 @@ test('a label or title change by Alex starts the lead; the GitHub integration mo
     await t.run('--once');
     assert.equal(t.leads().length, before + 1, JSON.stringify(change));
   }
-  assert.match(t.leads().at(-1).input, /ALE-1: Alex Example retitled it "Better name"/);
+  assert.match(t.leads().at(-1)!.input, /ALE-1: Alex Example retitled it "Better name"/);
 });
 
 test('Alex stays assigned while his ask is open; once he answers, the runner unassigns him while a lead runs, a GitHub-link assign too, and that is no event; with no live lead it changes no assignee', async () => {
@@ -2202,7 +2258,7 @@ test('a quiet live lead gets Escape and one nudge, then one investigator and no 
     );
     assert.match(job.comments.find((c) => c.body.startsWith('**Runner:**'))!.body, /nudged it/);
     assert.equal(investigators(), 0, 'the investigator waits another stallMinutes');
-    assert.equal(typeof readStateOf(t.config, 1).stall.nudgedAt, 'number', 'the nudge is kept in the state file');
+    assert.equal(typeof readStateOf(t.config, 1).stall!.nudgedAt, 'number', 'the nudge is kept in the state file');
     patchState(t.config, 1, { stall: { nudgedAt: Date.now() - 12 * 60000 } });
     sessionLog(agent, dir, 'lead', 3, IDLE);
     await t.run('--once');
@@ -2330,7 +2386,7 @@ test('the runner kills only a session it tagged whose ticket Linear confirms is 
   t.tag('ALE-1', 'ALE-2', 'ALE-3', 'ALE-4', 'ALE-6', 'ALE-8', 'ALE-9', 'ALE-101', 'ALE-200');
   mkdirSync(t.dirOf(101), { recursive: true });
   t.printed.expectErrors = true;
-  const live = () => JSON.parse(readFileSync(path.join(t.root, 'live.json'), 'utf8')).sort();
+  const live = () => (JSON.parse(readFileSync(path.join(t.root, 'live.json'), 'utf8')) as string[]).sort();
   await t.run('--once');
   assert.deepEqual(t.errorLines(), [
     'ALE-1: could not confirm the ticket is closed, so its session stays Error: injected IssueByKey failure',
@@ -2367,10 +2423,7 @@ test(
     writeFileSync(path.join(done, 'server.log'), '');
     const pids: number[] = [];
     ctx.after(() => {
-      for (const pid of pids)
-        try {
-          process.kill(pid, 'SIGKILL');
-        } catch {}
+      for (const pid of pids) kill(pid);
     });
     const stopped = [
       await orphan(pids, done, 'sleep 300'),
@@ -2459,10 +2512,7 @@ test(
     t.tag('ALE-1', 'ALE-8');
     const pids: number[] = [];
     ctx.after(() => {
-      for (const pid of pids)
-        try {
-          process.kill(pid, 'SIGKILL');
-        } catch {}
+      for (const pid of pids) kill(pid);
     });
     const stopped = [
       await orphan(pids, at('ale-9-rr2'), 'sleep 310'),
@@ -2521,10 +2571,7 @@ test(
     for (const dir of dirs) mkdirSync(dir, { recursive: true });
     const pids: number[] = [];
     ctx.after(() => {
-      for (const pid of pids)
-        try {
-          process.kill(pid, 'SIGKILL');
-        } catch {}
+      for (const pid of pids) kill(pid);
     });
     const stopped = [await orphan(pids, checkout, 'sleep 320'), await orphan(pids, at('ale9-wt'), 'sleep 321')],
       kept = [await orphan(pids, at('ale-1-dev'), 'sleep 322')];
@@ -2622,10 +2669,7 @@ test(
     writeFileSync(path.join(untouched[1], '.runner', 'takeover'), '');
     const pids: number[] = [];
     ctx.after(() => {
-      for (const pid of pids)
-        try {
-          process.kill(pid, 'SIGKILL');
-        } catch {}
+      for (const pid of pids) kill(pid);
     });
     const stopped = await orphan(pids, deleted[0], 'sleep 330'),
       user = await orphan(pids, wt('job-ale-15-busy'), `bash -c 'exec -a tmux sleep 331'`);
@@ -2679,7 +2723,8 @@ test(
 test('a lead the runner starts carries its tag, so it can be reaped later', async () => {
   const t = setup([issue(1)]);
   await t.run('--once');
-  assert.equal(JSON.parse(readFileSync(path.join(t.root, 'tags.json'), 'utf8'))['ALE-1'], 'ALE-1');
+  const tags = JSON.parse(readFileSync(path.join(t.root, 'tags.json'), 'utf8')) as Record<string, string>;
+  assert.equal(tags['ALE-1'], 'ALE-1');
 });
 
 test('a session the runner cannot tag is stopped, not left running outside the kill rule', async () => {
@@ -2846,7 +2891,7 @@ test('lead slots: a live sub-lead or reviewer holds a slot its lead alone leaves
     };
     round('live', { pid: process.pid, cwd: sub });
     // Not reviewers: a dead pid, a log quiet past toolQuietMinutes, and a file from before review.ts saved its folder.
-    round('dead', { pid: spawnSync('true').pid!, cwd: sub });
+    round('dead', { pid: spawnSync('true').pid, cwd: sub });
     round('quiet', { pid: process.pid, cwd: sub, minutes: 61 });
     round('old', { pid: process.pid });
     await t.run('--once');
@@ -3513,7 +3558,7 @@ test("a seed copy is not raced by git maintenance that the seed's fetch started"
   // whenever a lock file sits in the source's .git, the window in which that can happen.
   writeFileSync(
     path.join(t.root, 'bin', 'cp'),
-    `#!/bin/sh\nsrc="\$3"; lock=$(find "\$src/.git" -name '*.lock' 2>/dev/null | head -1)\nif [ -n "\$lock" ]; then echo "cp: \$lock: No such file or directory" >&2; exit 1; fi\nexec /bin/cp "$@"\n`,
+    `#!/bin/sh\nsrc="$3"; lock=$(find "$src/.git" -name '*.lock' 2>/dev/null | head -1)\nif [ -n "$lock" ]; then echo "cp: $lock: No such file or directory" >&2; exit 1; fi\nexec /bin/cp "$@"\n`,
     { mode: 0o755 },
   );
   // Auto maintenance runs gc once the seed has two packs, and holds maintenance.lock for 2 s in gc's pre-auto-gc hook.
@@ -3590,9 +3635,9 @@ test('copiesOff keeps a reason a lead writes while Linear answers about the old 
   const off = path.join(worktreeRoot, 'copy-on-write-off');
   writeFileSync(off, 'https://linear.app/x/issue/ALE-8\n');
   // ALE-8 is Done, and while Linear answers that, a lead writes in its own open ALE-9.
-  const closed = async (key: string) => {
+  const closed = (key: string) => {
     if (key === 'ALE-8') writeFileSync(off, 'https://linear.app/x/issue/ALE-9\n');
-    return key === 'ALE-8';
+    return Promise.resolve(key === 'ALE-8');
   };
   assert.equal(await copiesOff({ worktreeRoot }, closed), true, 'copies stay off');
   assert.equal(readFileSync(off, 'utf8'), 'https://linear.app/x/issue/ALE-9\n', 'the new reason stays');
@@ -3662,7 +3707,7 @@ test('a merge: false repo tells its lead that Alex merges and sets JOB_RUNNER_NO
   } finally {
     delete process.env.JOB_RUNNER_NO_MERGE;
   }
-  const lead = (n: number) => t.leads().find((l) => l.input.startsWith(`Issue ALE-${n}:`));
+  const lead = (n: number) => t.leads().find((l) => l.input.startsWith(`Issue ALE-${n}:`))!;
   const rule = 'Alex merges in this repo, never you; `gh pr merge` is blocked.';
   assert.equal(lead(2).noMerge, '1');
   assert.ok(lead(2).input.includes(rule), 'the start message carries the rule');
@@ -3967,7 +4012,7 @@ test("once the no-repo lead adds the repo label and exits, the next poll starts 
     [`${import.meta.dirname}/`, `${import.meta.dirname}/prompts/`],
     'the start message names the runner folder and its prompts folder as absolute paths (ALE-1008)',
   );
-  assert.ok(existsSync(path.join(tools![1], 'ticket.ts')) && existsSync(path.join(tools![2], 'lead.md')));
+  assert.ok(existsSync(path.join(tools[1], 'ticket.ts')) && existsSync(path.join(tools[2], 'lead.md')));
   assert.match(
     lead.input,
     /Events since your last start:\n- 2026-01-01T00:00:00Z The ticket was filed\.\n- 2026-01-01T00:00:01Z ALE-1: Alex Example delegated it to runner test\n\n/,
@@ -4052,7 +4097,9 @@ test('the heartbeat finds a no-repo lead in its folder', async () => {
   const srv = await t.serve();
   try {
     await srv.heartbeat();
-    const [entry] = JSON.parse(readFileSync(path.join(t.config.worktreeRoot, 'running.json'), 'utf8'));
+    const [entry] = JSON.parse(readFileSync(path.join(t.config.worktreeRoot, 'running.json'), 'utf8')) as {
+      worktree: string;
+    }[];
     assert.equal(entry.worktree, path.join(t.config.worktreeRoot, 'job-ale-1'));
   } finally {
     await srv.close();
@@ -4392,7 +4439,7 @@ test('a comment webhook on a sub-issue starts the parent lead with one 👀; a r
     await srv.post(delivery, { delivery: 'd2' });
     await srv.audit();
     assert.equal(t.leads().length, 2);
-    assert.equal(sub.comments[0].reactions!.length, 1);
+    assert.equal(sub.comments[0].reactions.length, 1);
     assert.ok(!t.printed.logs.some((l) => l.startsWith('missed:')));
   } finally {
     await srv.close();

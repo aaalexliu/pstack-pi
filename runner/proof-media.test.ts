@@ -17,6 +17,11 @@ const config = {
   worktreeRoot: '/tmp',
 } as unknown as Config;
 
+type GraphQL = {
+  query: string;
+  variables: { id: string; size: number; input: { issueId: string; title: string; url: string } };
+};
+
 /** A fake Linear: ALE-1 is issue-1, each upload gets its own storage and asset URL, and storage keeps what it is sent. */
 function fakeLinear(o: { putStatus?: number } = {}) {
   const stored = new Map<string, { bytes: Buffer; headers: Record<string, string> }>();
@@ -29,10 +34,10 @@ function fakeLinear(o: { putStatus?: number } = {}) {
       stored.set(url, { bytes: Buffer.from(init.body as Uint8Array), headers: init.headers as Record<string, string> });
       return new Response('');
     }
-    const { query, variables } = JSON.parse(init.body as string);
+    const { query, variables } = (await new Response(init.body).json()) as GraphQL;
     calls.push(query.split('(')[0]);
     if (query.startsWith('query Issue'))
-      return Response.json({ data: { issue: { id: { 'ALE-1': 'issue-1' }[variables.id as string] } } });
+      return Response.json({ data: { issue: { id: { 'ALE-1': 'issue-1' }[variables.id] } } });
     if (query.startsWith('mutation Upload')) {
       const n = calls.filter((c) => c === 'mutation Upload').length;
       return Response.json({

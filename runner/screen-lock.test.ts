@@ -8,11 +8,15 @@ import { after, test } from 'node:test';
 const SCREEN_LOCK = path.join(import.meta.dirname, 'screen-lock');
 /** Every process group a test starts, killed at the end so a failed test leaves no orphans. */
 const groups = new Set<number>();
+const killGroup = (pid: number) => {
+  try {
+    return process.kill(-pid, 'SIGKILL');
+  } catch {
+    return false;
+  }
+};
 after(() => {
-  for (const pid of groups)
-    try {
-      process.kill(-pid, 'SIGKILL');
-    } catch {}
+  for (const pid of groups) killGroup(pid);
 });
 const skip = !existsSync('/usr/bin/lockf') && 'screen-lock needs the macOS lockf';
 
@@ -56,9 +60,7 @@ function setup() {
     groups.add(child.pid!);
     const done = new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
       const timer = setTimeout(() => {
-        try {
-          process.kill(-child.pid!, 'SIGKILL');
-        } catch {}
+        killGroup(child.pid!);
         reject(new Error(`screen-lock ${args.join(' ')} did not finish in 15 s`));
       }, 15_000);
       child.on('close', (code) => {
