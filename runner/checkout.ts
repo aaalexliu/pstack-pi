@@ -93,6 +93,7 @@ export async function copyCheckout(src: string, dir: string, branch: string, bas
     path.dirname(dir),
   );
   rmSync(path.join(dir, '.runner'), { recursive: true, force: true });
+  rmSync(path.join(dir, '.git', 'worktrees'), { recursive: true, force: true });
   const from = await must('git', ['rev-parse', 'HEAD'], dir);
   await must('git', ['fetch', '-q', 'origin', base], dir);
   const pushed = await succeeds(
@@ -103,6 +104,9 @@ export async function copyCheckout(src: string, dir: string, branch: string, bas
   await must('git', ['checkout', '-q', '-f', '-B', branch, `origin/${pushed ? branch : base}`], dir);
   await must('git', ['clean', '-q', '-f', '-d'], dir);
   await must('git', ['stash', 'clear'], dir);
+  const branches = await must('git', ['for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads'], dir);
+  const others = branches.split('\n').filter((name) => name !== branch);
+  if (others.length) await must('git', ['branch', '-q', '-D', '--', ...others], dir);
   if (existsSync(path.join(dir, 'node_modules')) && (await locksChanged(dir, from, 'HEAD')))
     await must('npm', ['ci', '--no-audit', '--no-fund'], dir);
 }

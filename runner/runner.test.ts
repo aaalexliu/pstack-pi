@@ -1856,6 +1856,11 @@ test("ticket checkout gives a sub-lead its own copy of the lead's repo, or a lin
   const lead = t.dirOf(1);
   writeFileSync(path.join(lead, 'work.txt'), 'lead edit\n');
   git(lead, 'stash', '-q');
+  const identity = ['-c', 'user.name=t', '-c', 'user.email=t@e'];
+  const unpushed = git(lead, ...identity, 'commit-tree', '-p', 'HEAD', '-m', 'unpushed', 'HEAD^{tree}');
+  git(lead, 'branch', 'side', unpushed);
+  git(lead, 'worktree', 'add', '-q', '-b', 'in-worktree', path.join(t.root, 'lead-worktree'), 'side');
+  const leadBranches = git(lead, 'branch', '--format=%(refname)');
   writeFileSync(path.join(lead, 'work.txt'), 'lead edit in progress\n');
   const sub = `${lead}-ALE-50`;
   assert.equal(
@@ -1867,6 +1872,14 @@ test("ticket checkout gives a sub-lead its own copy of the lead's repo, or a lin
   assert.equal(git(sub, 'rev-parse', 'HEAD'), git(t.repo, 'rev-parse', 'origin/main'));
   assert.equal(git(sub, 'status', '--porcelain'), '', "none of the lead's edits came along");
   assert.equal(git(sub, 'stash', 'list'), '', 'nor its stash');
+  assert.equal(
+    git(sub, 'branch', '--format=%(refname)'),
+    'refs/heads/job/ale-1-job-number-1-ale-50',
+    'nor its other branches',
+  );
+  assert.equal(git(sub, 'worktree', 'list').split('\n').length, 1, 'nor its linked worktrees');
+  assert.equal(git(lead, 'branch', '--format=%(refname)'), leadBranches, 'the lead keeps its branches');
+  assert.match(leadBranches, /^refs\/heads\/side$/m);
   assert.ok(!existsSync(path.join(sub, '.runner')), 'nor its runner files');
   assert.equal(
     readFileSync(path.join(lead, 'work.txt'), 'utf8'),
