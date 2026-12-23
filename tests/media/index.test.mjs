@@ -117,7 +117,7 @@ test('one settled reply keeps the before/after pair, video and PDF in citation o
   });
   await pi.settle();
   assert.equal(pi.turns().length, 1);
-  const turn = pi.turns()[0];
+  const turn = /** @type {Turn} */ (pi.turns()[0]);
   assert.equal(turn.replyId, 'reply-1');
   assert.deepEqual(
     turn.items.map((item) => item.path),
@@ -159,7 +159,7 @@ test('citations include inline code and bare paths but not fenced code, URLs, or
   const pi = harness(store, cwd, { branch: [reply(text)] });
   await pi.settle();
   assert.deepEqual(
-    pi.turns()[0].items.map((item) => [item.name, item.caption]),
+    /** @type {Turn} */ (pi.turns()[0]).items.map((item) => [item.name, item.caption]),
     [
       ['one.webp', 'one.webp'],
       ['two.gif', 'two.gif'],
@@ -183,7 +183,7 @@ test('tilde paths resolve from HOME, relative paths resolve from cwd, and first 
   });
   await pi.settle();
   assert.deepEqual(
-    pi.turns()[0].items.map((item) => [item.name, item.caption]),
+    /** @type {Turn} */ (pi.turns()[0]).items.map((item) => [item.name, item.caption]),
     [
       ['home.png', 'Home'],
       ['child.png', 'child.png'],
@@ -211,7 +211,7 @@ test('the supported formats get their expected MIME types and other extensions a
   });
   await pi.settle();
   assert.deepEqual(
-    pi.turns()[0].items.map((item) => [item.kind, item.mime]),
+    /** @type {Turn} */ (pi.turns()[0]).items.map((item) => [item.kind, item.mime]),
     formats.map(([, kind, mime]) => [kind, mime]),
   );
 });
@@ -222,7 +222,7 @@ test('snapshot objects retain old bytes after overwrite and share identical cont
   await writeFile(join(cwd, 'two.png'), png);
   const pi = harness(store, cwd, { branch: [reply('![one](./one.png) ![two](./two.png)')] });
   await pi.settle();
-  const [one, two] = pi.turns()[0].items;
+  const [one, two] = /** @type {[MediaItem, MediaItem]} */ (/** @type {Turn} */ (pi.turns()[0]).items);
   assert.equal(one.object, two.object);
   assert.equal((await readdir(store)).length, 1);
   await writeFile(join(cwd, 'one.png'), Buffer.from('changed'));
@@ -230,7 +230,7 @@ test('snapshot objects retain old bytes after overwrite and share identical cont
   pi.branch.push(reply('![new](./one.png)', 'reply-2'));
   await pi.settle();
   assert.equal(pi.turns().length, 2);
-  assert.notEqual(pi.turns()[1].items[0].object, one.object);
+  assert.notEqual(/** @type {MediaItem} */ (/** @type {Turn} */ (pi.turns()[1]).items[0]).object, one.object);
   assert.deepEqual(await readFile(join(store, one.object)), png);
 });
 
@@ -244,17 +244,20 @@ test('size limit and non-regular files are skipped and named', async (t) => {
     branch: [reply('![small](./small.png) ./large.png ./directory.pdf')],
   });
   await pi.settle();
-  assert.deepEqual(pi.turns()[0].skipped, ['large.png', 'directory.pdf']);
+  assert.deepEqual(/** @type {Turn} */ (pi.turns()[0]).skipped, ['large.png', 'directory.pdf']);
   const render = pi.renderers.get(mediaEntryType);
   assert.ok(render);
-  assert.match(render(pi.branch.at(-1), {}, plain).render(120)[0], /skipped: large.png, directory.pdf/u);
+  assert.match(
+    /** @type {string} */ (render(pi.branch.at(-1), {}, plain).render(120)[0]),
+    /skipped: large.png, directory.pdf/u,
+  );
   assert.deepEqual(
-    pi.turns()[0].items.map((item) => item.name),
+    /** @type {Turn} */ (pi.turns()[0]).items.map((item) => item.name),
     ['small.png'],
   );
   pi.branch.push(reply('./large.png', 'reply-2'));
   await pi.settle();
-  assert.deepEqual(pi.turns()[1].skipped, ['large.png']);
+  assert.deepEqual(/** @type {Turn} */ (pi.turns()[1]).skipped, ['large.png']);
 });
 
 test('aborted, non-TUI and repeat settles do not append another entry', async (t) => {
@@ -277,7 +280,7 @@ test('guideline is added once and old Pi without a renderer still records media'
   pi.start();
   pi.start();
   assert.equal(pi.rules.length, 1);
-  assert.match(pi.rules[0], /!\[before\]\(\/tmp\/before\.png\)/u);
+  assert.match(/** @type {string} */ (pi.rules[0]), /!\[before\]\(\/tmp\/before\.png\)/u);
   await writeFile(join(cwd, 'a.png'), png);
   pi.branch.push(reply('./a.png'));
   await pi.settle();
@@ -298,7 +301,7 @@ test('renderer shows only the header without images and bounded thumbnails with 
   const off = render(entry, { expanded: false }, plain);
   assert.equal(off.children.filter((child) => child instanceof Image).length, 0);
   assert.match(off.render(160).join('\n'), /↗ http:\/\/127\.0\.0\.1:\d+\/[\w-]+\/#turn-reply-1/u);
-  assert.match(off.render(160)[0], /▣ .*5 files: A, b.png, c.png, d.png, e.png/u);
+  assert.match(/** @type {string} */ (off.render(160)[0]), /▣ .*5 files: A, b.png, c.png, d.png, e.png/u);
   setCapabilities({ images: 'kitty', trueColor: true, hyperlinks: true });
   const on = render(entry, { expanded: false }, plain);
   assert.equal(on.children.filter((child) => child instanceof Image).length, 4);
@@ -308,14 +311,17 @@ test('renderer shows only the header without images and bounded thumbnails with 
   assert.doesNotMatch(all.render(80).join('\n'), /more/u);
   setCapabilities({ images: null, trueColor: false, hyperlinks: false });
   const narrow = render(entry, { expanded: false }, plain).render(30);
-  assert.doesNotMatch(narrow[0], /e\.png/u);
-  assert.match(narrow[1], /^ ↗ /u);
+  assert.doesNotMatch(/** @type {string} */ (narrow[0]), /e\.png/u);
+  assert.match(/** @type {string} */ (narrow[1]), /^ ↗ /u);
   assert.match(render(entry, { expanded: true }, plain).render(30).join(' '), /e\.png/u);
   assert.ok(on.children.filter((child) => child instanceof Image).every((image) => image.render(80).length <= 14));
-  await rm(join(store, pi.turns()[0].items[0].object));
+  await rm(join(store, /** @type {MediaItem} */ (/** @type {Turn} */ (pi.turns()[0]).items[0]).object));
   const missing = render(entry, { expanded: false }, plain);
-  assert.match(missing.render(200)[0], /A \(missing\)/u);
-  assert.doesNotMatch(missing.render(80)[0], new RegExp(cwd.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u'));
+  assert.match(/** @type {string} */ (missing.render(200)[0]), /A \(missing\)/u);
+  assert.doesNotMatch(
+    /** @type {string} */ (missing.render(80)[0]),
+    new RegExp(cwd.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u'),
+  );
   assert.equal(render({ data: {} }, {}, plain), undefined);
   assert.equal(
     render(
@@ -335,7 +341,7 @@ test('a symlinked file is saved and an unreadable file is skipped without droppi
   await chmod(join(cwd, 'locked.png'), 0o000);
   const pi = harness(store, cwd, { branch: [reply('![link](./link.png) ![locked](./locked.png)')] });
   await pi.settle();
-  const [turn] = pi.turns();
+  const [turn] = /** @type {[Turn]} */ (pi.turns());
   assert.deepEqual(
     turn.items.map((item) => item.name),
     ['link.png'],
@@ -358,7 +364,7 @@ test('Markdown destinations keep parentheses and a longer extension is not cut t
   });
   await pi.settle();
   assert.deepEqual(
-    pi.turns()[0].items.map((item) => [item.caption, item.name]),
+    /** @type {Turn} */ (pi.turns()[0]).items.map((item) => [item.caption, item.name]),
     [
       ['plot', 'plot(1).png'],
       ['nested', 'plot(outer(1)).png'],
@@ -367,7 +373,7 @@ test('Markdown destinations keep parentheses and a longer extension is not cut t
   pi.branch.push(reply(`then ${join(cwd, 'a.png')}.`, 'reply-2'));
   await pi.settle();
   assert.deepEqual(
-    pi.turns()[1].items.map((item) => item.name),
+    /** @type {Turn} */ (pi.turns()[1]).items.map((item) => item.name),
     ['a.png'],
   );
 });
@@ -377,10 +383,12 @@ test('a reply whose only file is skipped still says so under the reply', async (
   await writeFile(join(cwd, 'huge.mov'), Buffer.alloc(64));
   const pi = harness(store, cwd, { branch: [reply('[clip](./huge.mov)')], limit: 8 });
   await pi.settle();
-  assert.deepEqual(pi.turns(), [{ replyId: 'reply-1', at: pi.turns()[0].at, items: [], skipped: ['huge.mov'] }]);
+  assert.deepEqual(pi.turns(), [
+    { replyId: 'reply-1', at: /** @type {Turn} */ (pi.turns()[0]).at, items: [], skipped: ['huge.mov'] },
+  ]);
   const render = pi.renderers.get(mediaEntryType);
   assert.ok(render);
-  assert.match(render(pi.branch.at(-1), {}, plain).render(160)[0], /▣ .*skipped: huge\.mov/u);
+  assert.match(/** @type {string} */ (render(pi.branch.at(-1), {}, plain).render(160)[0]), /▣ .*skipped: huge\.mov/u);
 });
 
 test('media is not attached when the user moves to another branch while files copy', async (t) => {

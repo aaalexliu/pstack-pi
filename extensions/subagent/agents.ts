@@ -5,10 +5,10 @@ import { parseFrontmatter } from '@earendil-works/pi-coding-agent';
 export type AgentDefinition = {
   name: string;
   description: string;
-  tools?: string[];
-  model?: string;
+  tools?: string[] | undefined;
+  model?: string | undefined;
   /** A role from pstack-pi/models.json, tried before `model`. */
-  role?: string;
+  role?: string | undefined;
   systemPrompt: string;
 };
 

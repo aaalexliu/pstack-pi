@@ -61,7 +61,7 @@ function markdownLinks(text: string): Array<{ index: number; end: number; captio
       at = close + 1;
     } else {
       const start = at;
-      for (let depth = 0; at < text.length && !/\s/u.test(text[at]) && !(text[at] === ')' && depth === 0); at++) {
+      for (let depth = 0; at < text.length && !/\s/u.test(text[at]!) && !(text[at] === ')' && depth === 0); at++) {
         if (text[at] === '(') depth++;
         else if (text[at] === ')') depth--;
       }
@@ -70,7 +70,7 @@ function markdownLinks(text: string): Array<{ index: number; end: number; captio
     at += linkTitle.exec(text.slice(at))?.[0].length ?? 0;
     while (text[at] === ' ' || text[at] === '\t') at++;
     if (!destination || text[at] !== ')') continue;
-    links.push({ index: match.index, end: at + 1, caption: match[1], destination });
+    links.push({ index: match.index, end: at + 1, caption: match[1]!, destination });
   }
   return links;
 }
@@ -82,12 +82,9 @@ function withoutFences(text: string): string {
     .map((line) => {
       const start = /^ {0,3}(`{3,}|~{3,})/u.exec(line);
       if (start) {
-        if (!fence) fence = { mark: start[1][0], size: start[1].length };
-        else if (
-          start[1][0] === fence.mark &&
-          start[1].length >= fence.size &&
-          /^\s*$/u.test(line.slice(start[0].length))
-        )
+        const run = start[1]!;
+        if (!fence) fence = { mark: run.charAt(0), size: run.length };
+        else if (run.startsWith(fence.mark) && run.length >= fence.size && /^\s*$/u.test(line.slice(start[0].length)))
           fence = undefined;
         return line.replace(/[^\n]/gu, ' ');
       }
@@ -120,7 +117,7 @@ export function citations(text: string, cwd: string): Citation[] {
     for (let i = link.index; i < link.end; i++) masked[i] = ' ';
   }
   for (const match of masked.join('').matchAll(barePath)) {
-    const path = resolveCitation(match[1], cwd);
+    const path = resolveCitation(match[1]!, cwd);
     if (path) matches.push({ path, caption: basename(path), offset: match.index });
   }
   const seen = new Set<string>();

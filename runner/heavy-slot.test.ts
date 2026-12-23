@@ -64,7 +64,7 @@ function setup() {
 }
 
 /** Kills a run's process group and waits for it to end. */
-async function stop(run: { child: { pid?: number }; done: Promise<unknown> }) {
+async function stop(run: { child: { pid?: number | undefined }; done: Promise<unknown> }) {
   process.kill(-run.child.pid!, 'SIGKILL');
   await run.done;
 }

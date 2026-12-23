@@ -46,7 +46,7 @@ for (const [key, { one, many, count }] of Object.entries(counts)) {
       count > 0,
       `Found no ${many}, so this test no longer measures anything. Fix the count in runner/budget.test.ts.`,
     );
-    const max = budget.counts[key];
+    const max = budget.counts[key]!;
     assert.ok(
       count <= max,
       `${count} ${many}, and the budget is ${max} (counts.${key} in runner/budget.json). This change adds a ${one}. Remove ${count - max} of the same kind, or ${wayOut}.`,
@@ -60,7 +60,7 @@ for (const [key, { what, size }] of Object.entries(sizes)) {
       size > 0,
       `Found no ${what}, so this test no longer measures anything. Fix the size in runner/budget.test.ts.`,
     );
-    const max = budget.ceilings[key];
+    const max = budget.ceilings[key]!;
     assert.ok(
       size <= max,
       `${size} ${what}, and the ceiling is ${max} (ceilings.${key} in runner/budget.json). Cut ${size - max}, or ${wayOut}.`,

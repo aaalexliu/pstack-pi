@@ -13,6 +13,8 @@ import {
 } from '../../extensions/pstack/export-session.ts';
 import { registered } from './registered.mjs';
 
+/** @typedef {ReturnType<typeof branchUsagePoints>[number]} Point */
+/** @typedef {ReturnType<typeof bucketUsagePoints>[number]} Bucket */
 /** @typedef {{ handler(args: string, ctx: object): Promise<void> }} Command */
 
 test('tokensFromUsage sums provider usage fields', () => {
@@ -86,10 +88,10 @@ test('branchUsagePoints keeps message order and assistant tokens only', () => {
   ]);
   const points = branchUsagePoints(branch);
   assert.equal(points.length, 3);
-  assert.equal(points[0].entryId, 'u1');
-  assert.equal(points[0].tokens.total, 0);
-  assert.equal(points[1].tokens.total, 55);
-  assert.equal(points[2].tokens.cacheRead, 9);
+  assert.equal(/** @type {Point} */ (points[0]).entryId, 'u1');
+  assert.equal(/** @type {Point} */ (points[0]).tokens.total, 0);
+  assert.equal(/** @type {Point} */ (points[1]).tokens.total, 55);
+  assert.equal(/** @type {Point} */ (points[2]).tokens.cacheRead, 9);
 });
 
 test('bucketUsagePoints groups by local minute and keeps first entry id', () => {
@@ -115,13 +117,13 @@ test('bucketUsagePoints groups by local minute and keeps first entry id', () => 
   ];
   const buckets = bucketUsagePoints(points, 'UTC');
   assert.equal(buckets.length, 2);
-  assert.equal(buckets[0].key, '2026-03-27T12:05');
-  assert.equal(buckets[0].firstEntryId, 'u1');
-  assert.deepEqual(buckets[0].entryIds, ['u1', 'a1']);
-  assert.equal(buckets[0].turnCount, 2);
-  assert.equal(buckets[0].tokens.total, 20);
-  assert.equal(buckets[1].firstEntryId, 'a2');
-  assert.equal(buckets[1].tokens.total, 7);
+  assert.equal(/** @type {Bucket} */ (buckets[0]).key, '2026-03-27T12:05');
+  assert.equal(/** @type {Bucket} */ (buckets[0]).firstEntryId, 'u1');
+  assert.deepEqual(/** @type {Bucket} */ (buckets[0]).entryIds, ['u1', 'a1']);
+  assert.equal(/** @type {Bucket} */ (buckets[0]).turnCount, 2);
+  assert.equal(/** @type {Bucket} */ (buckets[0]).tokens.total, 20);
+  assert.equal(/** @type {Bucket} */ (buckets[1]).firstEntryId, 'a2');
+  assert.equal(/** @type {Bucket} */ (buckets[1]).tokens.total, 7);
 });
 
 test('bucketUsagePoints jumps to first export-rendered role, not toolResult/system', () => {
@@ -145,7 +147,7 @@ test('bucketUsagePoints jumps to first export-rendered role, not toolResult/syst
       tokens: { total: 9, input: 4, output: 5, cacheRead: 0, cacheWrite: 0 },
     },
   ];
-  const [bucket] = bucketUsagePoints(points, 'UTC');
+  const [bucket] = /** @type {[Bucket]} */ (bucketUsagePoints(points, 'UTC'));
   assert.equal(bucket.firstEntryId, 'a1');
   assert.deepEqual(bucket.entryIds, ['sys', 'tr', 'a1']);
 });

@@ -89,7 +89,7 @@ test('packed real parent waits for a headless child of a bundled agent, then kee
                   /(?:\bpi$|pi-coding-agent\/dist\/)/.test(line.trimEnd()),
               );
             assert.equal(childProcesses.length, 1, `Expected one real child Pi under ${parentPid}`);
-            const [pid, , pgid] = childProcesses[0].trim().split(/\s+/).map(Number);
+            const [pid, , pgid] = /** @type {string} */ (childProcesses[0]).trim().split(/\s+/).map(Number);
             assert.equal(pid, pgid, 'The child leads its own process group');
           },
         },
@@ -126,10 +126,10 @@ test('packed real parent waits for a headless child of a bundled agent, then kee
       const [end] = subagentEnds(run);
       assert.ok(end && end.isError === false);
       const result = /** @type {{ content: { text: string }[], details: { status: string } }} */ (end.result);
-      const text = result.content[0].text;
+      const text = /** @type {{ text: string; }} */ (result.content[0]).text;
       assert.match(text, /^resolved-model: pi-fixture\/pi-smoke-model\nsession-id: \S+\nsession-path: \S+\.jsonl\n/);
       assert.equal(result.details.status, 'finished');
-      const pid = Number(childProcesses[0].trim().split(/\s+/)[0]);
+      const pid = Number(/** @type {string} */ (childProcesses[0]).trim().split(/\s+/)[0]);
       assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
     },
   });
@@ -284,9 +284,11 @@ test('packed poteto-agent can edit through its explicit tool set', async () => {
           check: async (request) => {
             assertChild(request, ['read', 'grep', 'find', 'ls', 'bash', 'edit', 'write']);
             const skillPath = path.join(packageRoot, 'skills/poteto-mode/SKILL.md');
-            const [artifacts] = await readdir(path.join(sessions, 'artifacts'));
-            const [prompt] = (await readdir(path.join(sessions, 'artifacts', artifacts, 'context'))).filter((name) =>
-              name.startsWith('poteto-sysprompt-'),
+            const [artifacts] = /** @type {[string]} */ (await readdir(path.join(sessions, 'artifacts')));
+            const [prompt] = /** @type {[string]} */ (
+              (await readdir(path.join(sessions, 'artifacts', artifacts, 'context'))).filter((name) =>
+                name.startsWith('poteto-sysprompt-'),
+              )
             );
             const text = await readFile(path.join(sessions, 'artifacts', artifacts, 'context', prompt), 'utf8');
             assert.equal(text.includes(skillPath), true);

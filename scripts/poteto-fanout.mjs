@@ -180,18 +180,18 @@ function peak(runs) {
   // instant, or has no recorded end, ends after the starts, so it still counts.
   const events = runs
     .flatMap((run) => [
-      [run.start, 1, 1],
-      [run.end, -1, run.open || run.end === run.start ? 2 : 0],
+      { at: run.start, step: 1, turn: 1 },
+      { at: run.end, step: -1, turn: run.open || run.end === run.start ? 2 : 0 },
     ])
-    .sort((a, b) => a[0] - b[0] || a[2] - b[2]);
+    .sort((a, b) => a.at - b.at || a.turn - b.turn);
   let running = 0;
   let most = 0;
   let at = NaN;
-  for (const [when, step] of events) {
-    running += step;
+  for (const event of events) {
+    running += event.step;
     if (running > most) {
       most = running;
-      at = when;
+      at = event.at;
     }
   }
   return { most, at };
@@ -225,11 +225,14 @@ function print(report) {
     parts.push(`${report.inProcess} ran in the old in-process subagent tool, which kept no times or child sessions`);
   out.push(`  subagents: ${total} (${parts.join(', ')})`);
   if (total) {
-    const rows = [...report.byKind].map(([key, count]) => [String(count), ...key.split('\t')]);
-    const width = Math.max(5, ...rows.map((row) => row[1].length));
+    const rows = [...report.byKind].map(([key, count]) => {
+      const [agent, role] = /** @type {[string, string]} */ (key.split('\t'));
+      return { count, agent, role };
+    });
+    const width = Math.max(5, ...rows.map((row) => row.agent.length));
     out.push(`    count  ${'agent'.padEnd(width)}  role`);
-    for (const [count, agent, role] of rows.sort((a, b) => Number(b[0]) - Number(a[0])))
-      out.push(`    ${count.padStart(5)}  ${agent.padEnd(width)}  ${role}`);
+    for (const { count, agent, role } of rows.sort((a, b) => b.count - a.count))
+      out.push(`    ${String(count).padStart(5)}  ${agent.padEnd(width)}  ${role}`);
   }
   const openRuns = report.runs.filter((run) => run.open).length;
   out.push(
@@ -274,7 +277,7 @@ function main() {
   let since = 0;
   const paths = [];
   for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
+    const arg = /** @type {string} */ (args[index]);
     if (arg === '-h' || arg === '--help') {
       console.log(usage);
       return;

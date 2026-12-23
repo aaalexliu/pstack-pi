@@ -331,7 +331,7 @@ async function inventory(source, identity) {
     );
     for (const row of listing.split('\0').filter(Boolean)) {
       const tab = row.indexOf('\t');
-      const [mode, type, blob] = row.slice(0, tab).split(' ');
+      const [mode, type, blob] = /** @type {[string, string, string]} */ (row.slice(0, tab).split(' '));
       requireValue(type === 'blob', 'Only source blobs are supported');
       fileMode(mode);
       const file = sourceFile(git(repositoryPath, ['cat-file', 'blob', blob]), mode, algorithm);
@@ -590,7 +590,7 @@ export async function syncUpstream(options) {
 }
 
 /**
- * @param {{source: Source, outputRoot: string, replacementRoot?: string, manifest: unknown, lock: unknown, mode: 'sync' | 'check', signal?: AbortSignal}} options
+ * @param {{source: Source, outputRoot: string, replacementRoot?: string | undefined, manifest: unknown, lock: unknown, mode: 'sync' | 'check', signal?: AbortSignal}} options
  */
 async function syncProject(options) {
   requireValue(options.mode === 'sync' || options.mode === 'check', 'Expected sync or check mode');
@@ -717,7 +717,7 @@ export async function importUpstream(options) {
   return withProjectLock(options.projectRoot, () => importProject(options));
 }
 
-/** @param {{source: {kind: 'git', repositoryPath: string}, commit: string, manifest: unknown, projectRoot: string, replacementRoot?: string, signal?: AbortSignal}} options */
+/** @param {{source: {kind: 'git', repositoryPath: string}, commit: string, manifest: unknown, projectRoot: string, replacementRoot?: string | undefined, signal?: AbortSignal}} options */
 async function importProject(options) {
   requireValue(options.source.kind === 'git', 'Import requires a Git source');
   objectId(options.commit);
@@ -761,7 +761,7 @@ export async function relockUpstream(options) {
   return withProjectLock(options.projectRoot, () => relockProject(options));
 }
 
-/** @param {{projectRoot: string, manifest: unknown, replacementRoot?: string, signal?: AbortSignal}} options */
+/** @param {{projectRoot: string, manifest: unknown, replacementRoot?: string | undefined, signal?: AbortSignal}} options */
 async function relockProject(options) {
   const projectRoot = path.resolve(options.projectRoot);
   const manifest = parseManifest(options.manifest);
@@ -790,7 +790,8 @@ async function relockProject(options) {
 async function main(args) {
   const [mode, ...rest] = args;
   if (mode === 'import') {
-    const [repositoryPath, commit, projectRoot, manifestPath, replacementRoot] = rest;
+    const [repositoryPath, commit, projectRoot, manifestPath, replacementRoot] =
+      /** @type {[string, string, string, string, string?]} */ (rest);
     requireValue(
       rest.length === 4 || rest.length === 5,
       'Usage: node scripts/sync-upstream.mjs import <repository> <full-commit> <project-root> <manifest.json> [replacement-root]',
@@ -807,7 +808,7 @@ async function main(args) {
     return;
   }
   if (mode === 'relock') {
-    const [projectRoot, manifestPath, replacementRoot] = rest;
+    const [projectRoot, manifestPath, replacementRoot] = /** @type {[string, string, string?]} */ (rest);
     requireValue(
       rest.length === 2 || rest.length === 3,
       'Usage: node scripts/sync-upstream.mjs relock <project-root> <manifest.json> [replacement-root]',
@@ -817,7 +818,8 @@ async function main(args) {
     );
     return;
   }
-  const [kind, sourcePath, outputRoot, manifestPath, lockPath, replacementRoot] = rest;
+  const [kind, sourcePath, outputRoot, manifestPath, lockPath, replacementRoot] =
+    /** @type {[string, string, string, string, string, string?]} */ (rest);
   requireValue(
     (rest.length === 5 || rest.length === 6) &&
       (mode === 'sync' || mode === 'check') &&

@@ -42,7 +42,7 @@ type FakeComment = {
   createdAt: string;
   user: { name: string } | null;
   botActor?: { name: string } | null;
-  parentId?: string;
+  parentId?: string | undefined;
   reactions?: { emoji: string; user: { name: string } }[];
 };
 /** A history entry: who changed what. Linear returns every field the query names, null when unset. */
@@ -83,6 +83,7 @@ type FakeIssue = {
   prs?: { url: string; kind: string }[];
 };
 
+type Caller = { cwd: string; session: string };
 type Lead = {
   input: string;
   session: string;
@@ -412,7 +413,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     const data = (value: unknown) => Response.json({ data: value });
     if (op === 'Issues') {
       const open = issues.filter(
-        (i) => i.team === v.team && ['unstarted', 'started'].includes(TYPES[i.state]) && i.delegate === v.user,
+        (i) => i.team === v.team && ['unstarted', 'started'].includes(TYPES[i.state]!) && i.delegate === v.user,
       );
       const from = Number(v.after ?? 0);
       const page = open.slice(from, from + 100);
@@ -598,7 +599,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     if (op === 'FollowUpIds') {
       const i = find(v.id);
       const same = issues.filter(
-        (x) => x.team === v.team && x.title === v.title && !['completed', 'canceled'].includes(TYPES[x.state]),
+        (x) => x.team === v.team && x.title === v.title && !['completed', 'canceled'].includes(TYPES[x.state]!),
       );
       const related = (x: FakeIssue) =>
         issues
@@ -684,7 +685,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
         },
       });
     if (op === 'UnlinkPR') {
-      const [id, url] = v.id.split(' ');
+      const [id, url] = v.id.split(' ') as [string, string];
       find(id).prs = find(id).prs!.filter((p) => p.url !== url);
       return data({ attachmentDelete: { success: true } });
     }
@@ -858,7 +859,7 @@ test('a delegated ticket starts one lead in tmux with the session, the subagent_
   const job = issue(1);
   const t = setup([job]);
   await t.run('--once');
-  const [lead] = t.leads();
+  const [lead] = t.leads() as [Lead];
   const dir = t.dirOf(1);
   assert.equal(job.state, 'In Progress');
   assert.equal(lead.session, readFileSync(path.join(dir, '.runner', 'session-id'), 'utf8'));
@@ -888,7 +889,7 @@ test('a delegated ticket starts one lead in tmux with the session, the subagent_
   );
   const status = job.comments.filter((c) => c.body.startsWith('**Runner:**'));
   assert.equal(status.length, 1);
-  assert.match(status[0].body, /^\*\*Runner:\*\* Lead running/);
+  assert.match(status[0]!.body, /^\*\*Runner:\*\* Lead running/);
   assert.ok(
     Date.parse(readStateOf(t.config, 1).seen) > Date.parse('2026-01-02'),
     'the one state file records the start',
@@ -900,7 +901,7 @@ test('a ticket filed already delegated starts its lead: Linear history has no de
   await t.run('--once');
   await t.run('--once');
   assert.equal(t.leads().length, 1, 'its creation is the one event, so it starts once');
-  assert.match(t.leads()[0].input, /Events since your last start:\n- 2026-01-01T00:00:00Z The ticket was filed\.\n\n/);
+  assert.match(t.leads()[0]!.input, /Events since your last start:\n- 2026-01-01T00:00:00Z The ticket was filed\.\n\n/);
   assert.match(
     t.asks()[0]?.body ?? '',
     /the lead stopped with nothing handed in/,
@@ -917,7 +918,7 @@ test('NoSpin: a lead that exits with nothing new is not started again; the runne
   assert.equal(t.leads().length, 1);
   assert.equal(t.asks().length, 1, 'one wait, one ask');
   assert.match(
-    t.asks()[0].body,
+    t.asks()[0]!.body,
     /^\*\*Needs @alex:\*\* the lead stopped with nothing handed in\. /,
     'the ask opens with a mention of Alex',
   );
@@ -946,7 +947,7 @@ exit 4; # the token helper`;
   await t.run('--once');
   assert.equal(t.leads().length, 0, 'Pi never started');
   const failed = path.join(t.dirOf(1), '.runner', 'start-failed');
-  const [ask] = t.asks();
+  const [ask] = t.asks() as [FakeComment];
   assert.equal(t.asks().length, 1);
   assert.equal(
     ask.body.split('\n\n')[0],
@@ -979,7 +980,7 @@ exit 4; # the token helper`;
   job.comments.push({ id: 'h1', body: 'Fixed gh, try again.', createdAt: later(), user: { name: ALEX } });
   await t.run('--once');
   assert.equal(t.leads().length, 1);
-  assert.equal(t.leads()[0].ghToken, 'gh-secret');
+  assert.equal(t.leads()[0]!.ghToken, 'gh-secret');
   assert.ok(!existsSync(failed), 'a start clears the old failure');
   await t.run('--once');
   assert.match(
@@ -1029,7 +1030,7 @@ test("ticket ask assigns Alex and posts one comment that mentions him; the runne
   await t.run('--once');
   assert.equal(t.leads().length, 1, "the lead's own ask is no event");
   assert.equal(t.asks().length, 1, 'the runner adds no ask of its own');
-  job.comments.push({ id: 'h1', body: 'A.', createdAt: later(), user: { name: ALEX }, parentId: t.asks()[0].id });
+  job.comments.push({ id: 'h1', body: 'A.', createdAt: later(), user: { name: ALEX }, parentId: t.asks()[0]!.id });
   await t.run('--once');
   assert.equal(t.leads().length, 2, 'his reply starts the lead');
   await t.run('--once');
@@ -1037,10 +1038,10 @@ test("ticket ask assigns Alex and posts one comment that mentions him; the runne
   assert.match(await t.ticket(t.dirOf(1), 'show'), /\(comment h1\):\nA\./);
   assert.equal(
     await t.ticket(t.dirOf(1), 'comment', '-', 'h1'),
-    `Commented on ALE-1 in the thread of ${t.asks()[0].id}.`,
+    `Commented on ALE-1 in the thread of ${t.asks()[0]!.id}.`,
     "his reply is in the ask's thread",
   );
-  assert.equal(job.comments.at(-1)!.parentId, t.asks()[0].id);
+  assert.equal(job.comments.at(-1)!.parentId, t.asks()[0]!.id);
 });
 
 test('ticket ask whose post fails or is refused assigns no one, and one whose assign fails says the ask is posted', async () => {
@@ -1097,7 +1098,7 @@ test('ticket comment KEY posts as the runner on the ticket, a sub-issue, a follo
   ]);
   await t.run('--once');
   t.addIssue(issue(50, { parent: 'id-1', delegate: null, labels: [] }));
-  const followUp = (await t.ticket(t.dirOf(1), 'follow-up', 'Pack test times out', '-')).split(' ')[0];
+  const followUp = (await t.ticket(t.dirOf(1), 'follow-up', 'Pack test times out', '-')).split(' ')[0]!;
   for (const key of ['ALE-50', followUp, 'ALE-4', 'ALE-5', 'ALE-71']) {
     assert.equal(await t.ticket(t.dirOf(1), 'comment', '-', key), `Commented on ${key}.`);
     assert.deepEqual(
@@ -1488,7 +1489,7 @@ test("ticket follow-up files a Todo ticket delegated to the runner, in the ticke
   const note = path.join(t.root, 'note.md');
   writeFileSync(note, '## Goal\n\nMake the pack test hold under load.\n');
   const printed = await t.ticket(t.dirOf(1), 'follow-up', 'Pack test times out under load', note);
-  const key = printed.split(' ')[0];
+  const key = printed.split(' ')[0]!;
   const filed = t.issue(key)!;
   assert.equal(printed, `${key} https://linear.app/x/issue/${key}`, 'it prints the key and the link');
   assert.deepEqual(
@@ -1532,11 +1533,11 @@ test("ticket follow-up files a Todo ticket delegated to the runner, in the ticke
     [{ type: 'related', from: filed.id }],
     'a rerun after a crash between the two writes makes the missing link',
   );
-  const high = t.issue((await t.ticket(t.dirOf(1), 'follow-up', 'CI is red on main', note, 'high')).split(' ')[0])!;
+  const high = t.issue((await t.ticket(t.dirOf(1), 'follow-up', 'CI is red on main', note, 'high')).split(' ')[0]!)!;
   assert.equal(high.priority, 2);
   t.config.repos.Bao = { path: path.join(t.root, 'bao-browser'), base: 'main' };
   const elsewhere = t.issue(
-    (await t.ticket(t.dirOf(1), 'follow-up', 'The Bao build warns', note, 'low', 'Bao')).split(' ')[0],
+    (await t.ticket(t.dirOf(1), 'follow-up', 'The Bao build warns', note, 'low', 'Bao')).split(' ')[0]!,
   )!;
   assert.deepEqual(
     [elsewhere.labels, elsewhere.project],
@@ -1544,7 +1545,7 @@ test("ticket follow-up files a Todo ticket delegated to the runner, in the ticke
     "another repo's follow-up gets that label and no project",
   );
   const byFolder = t.issue(
-    (await t.ticket(t.dirOf(1), 'follow-up', 'The Bao lint fails', note, 'low', 'bao-browser')).split(' ')[0],
+    (await t.ticket(t.dirOf(1), 'follow-up', 'The Bao lint fails', note, 'low', 'bao-browser')).split(' ')[0]!,
   )!;
   assert.deepEqual(
     [byFolder.labels, byFolder.project],
@@ -1570,8 +1571,8 @@ test('the runner starts a follow-up in its turn: a High one first, a Low one onc
   await t.run('--once');
   const note = path.join(t.root, 'note.md');
   writeFileSync(note, 'Fix it.\n');
-  const low = t.issue((await t.ticket(t.dirOf(1), 'follow-up', 'Can wait', note)).split(' ')[0])!;
-  const high = t.issue((await t.ticket(t.dirOf(1), 'follow-up', 'Cannot wait', note, 'high')).split(' ')[0])!;
+  const low = t.issue((await t.ticket(t.dirOf(1), 'follow-up', 'Can wait', note)).split(' ')[0]!)!;
+  const high = t.issue((await t.ticket(t.dirOf(1), 'follow-up', 'Cannot wait', note, 'high')).split(' ')[0]!)!;
   t.setLive('ALE-1');
   await t.run('--once');
   assert.deepEqual([high.state, low.state], ['In Progress', 'Todo']);
@@ -1662,12 +1663,12 @@ test('ticket edit KEY replaces the description of a follow-up the lead filed or 
     other(71, { description: '- [ ] ALE-1\n- [ ] ALE-3\n' }),
   ]);
   await t.run('--once');
-  const followUp = (await t.ticket(t.dirOf(1), 'follow-up', 'Pack test times out', '-')).split(' ')[0];
+  const followUp = (await t.ticket(t.dirOf(1), 'follow-up', 'Pack test times out', '-')).split(' ')[0]!;
   const text = path.join(t.root, 'text.md');
   for (const [key, fixed] of [
     [followUp, 'Pack test times out in 2 of 40 runs.\n'],
     ['ALE-71', '- [x] ALE-1\n- [ ] ALE-3\n'],
-  ]) {
+  ] as const) {
     await t.ticket(t.dirOf(1), 'show', key);
     writeFileSync(text, fixed);
     assert.equal(await t.ticket(t.dirOf(1), 'edit', text, key), `Replaced the description of ${key}.`);
@@ -1690,7 +1691,10 @@ test('ticket edit replaces only a description the agent read with show, refuses 
   const job = issue(1, { description: '- [ ] row A\n- [ ] row B\n' });
   const t = setup([job]);
   await t.run('--once');
-  const [a, b] = ['lead-a', 'lead-b'].map((name) => ({ cwd: t.dirOf(1), session: path.join(t.root, `${name}.jsonl`) }));
+  const [a, b] = ['lead-a', 'lead-b'].map((name) => ({
+    cwd: t.dirOf(1),
+    session: path.join(t.root, `${name}.jsonl`),
+  })) as [Caller, Caller];
   const file = (name: string, text: string) => {
     writeFileSync(path.join(t.root, name), text);
     return path.join(t.root, name);
@@ -1735,7 +1739,10 @@ test('ticket edit waits while another process holds the edit lock, and goes on o
   const job = issue(1, { description: '- [ ] row A\n- [ ] row B\n' });
   const t = setup([job]);
   await t.run('--once');
-  const [a, b] = ['lead-a', 'lead-b'].map((name) => ({ cwd: t.dirOf(1), session: path.join(t.root, `${name}.jsonl`) }));
+  const [a, b] = ['lead-a', 'lead-b'].map((name) => ({
+    cwd: t.dirOf(1),
+    session: path.join(t.root, `${name}.jsonl`),
+  })) as [Caller, Caller];
   for (const who of [a, b]) await t.ticket(who, 'show');
   // A ticket.ts edit between its read and its write, as README.md's "The ticket command" names its lock.
   const holder = spawn(
@@ -1875,7 +1882,7 @@ test("ticket show KEY prints the ticket, one of its sub-issues or a ticket tied 
   );
   assert.match(await t.ticket(subLead, 'show', 'ALE-1'), /^ALE-1: Job number 1 /);
   assert.match(await t.ticket(t.dirOf(1), 'show', 'ALE-3'), /^ALE-3: The blocker \(Todo, unassigned\)\n/);
-  const followUp = (await t.ticket(t.dirOf(1), 'follow-up', 'Pack test times out', '-')).split(' ')[0];
+  const followUp = (await t.ticket(t.dirOf(1), 'follow-up', 'Pack test times out', '-')).split(' ')[0]!;
   assert.match(
     await t.ticket(t.dirOf(1), 'show', followUp),
     new RegExp(`^${followUp}: Pack test times out \\(Todo, unassigned\\)\n`),
@@ -1991,8 +1998,8 @@ test('a comment by Alex wakes the same lead session once', async () => {
   await t.run('--once');
   const leads = t.leads();
   assert.equal(leads.length, 2, 'one wake, no spin after it');
-  assert.equal(leads[1].session, leads[0].session);
-  assert.match(leads[1].input, /- \S+ ALE-1: Alex Example commented: Go with A\./);
+  assert.equal(leads[1]!.session, leads[0]!.session);
+  assert.match(leads[1]!.input, /- \S+ ALE-1: Alex Example commented: Go with A\./);
   assert.equal(t.asks().length, 2, 'after the woken lead stops, a new ask');
 });
 
@@ -2010,7 +2017,7 @@ test("an open ask waits; the runner's own comments and assignee changes are no e
   job.comments.push({ id: 'h1', body: 'Go with A.', createdAt: later(), user: { name: ALEX } });
   await t.run('--once');
   assert.equal(t.leads().length, 2);
-  assert.match(t.leads()[1].input, /- \S+ ALE-1: Alex Example commented: Go with A\./);
+  assert.match(t.leads()[1]!.input, /- \S+ ALE-1: Alex Example commented: Go with A\./);
 });
 
 test('a busy ticket pages back to the last start: an event under 60 newer changes, over two pages of 25, still starts the lead', async () => {
@@ -2032,7 +2039,7 @@ test('a busy ticket pages back to the last start: an event under 60 newer change
   );
   await t.run('--once');
   assert.equal(t.leads().length, 2);
-  assert.match(t.leads()[1].input, /Alex Example commented: One more thing\./);
+  assert.match(t.leads()[1]!.input, /Alex Example commented: One more thing\./);
   assert.ok(t.ops.includes('More'));
 });
 
@@ -2050,7 +2057,7 @@ test('a label or title change by Alex starts the lead; the GitHub integration mo
   job.state = 'In Review';
   job.comments.push({ id: 'h1', body: 'Go on.', createdAt: new Date(link + 100).toISOString(), user: { name: ALEX } });
   await t.run('--once');
-  assert.doesNotMatch(t.leads()[1].input, /In Review/, "Linear credits the integration's move to the PR author");
+  assert.doesNotMatch(t.leads()[1]!.input, /In Review/, "Linear credits the integration's move to the PR author");
   for (const change of [{ addedLabelIds: ['l1'] }, { toTitle: 'Better name' }]) {
     const before = t.leads().length;
     job.history.push({ createdAt: later(), actor: { name: ALEX }, ...change });
@@ -2103,7 +2110,7 @@ test('an Alex label edit 1 s after an integration entry still counts', async () 
   );
   await t.run('--once');
   assert.equal(t.leads().length, 2);
-  assert.match(t.leads()[1].input, /ALE-1: Alex Example changed its labels/);
+  assert.match(t.leads()[1]!.input, /ALE-1: Alex Example changed its labels/);
 });
 
 test("a live lead costs one per-ticket read for the runner's own touch, then none until something changes", async () => {
@@ -2360,13 +2367,13 @@ test('the runner kills only a session it tagged whose ticket Linear confirms is 
     [6, 'Done'],
     [7, 'Done'],
   ] as const)
-    many[k].state = state;
-  many[2].delegate = null;
+    many[k]!.state = state;
+  many[2]!.delegate = null;
   mkdirSync(path.join(t.dirOf(8), '.runner'), { recursive: true });
   put(path.join(t.dirOf(8), '.runner', 'held'), '');
   mkdirSync(path.join(t.dirOf(9), '.runner'), { recursive: true });
   put(path.join(t.dirOf(9), '.runner', 'takeover'), '');
-  many[8].state = 'Done';
+  many[8]!.state = 'Done';
   t.faults.push('IssueByKey');
   t.setLive(
     'ALE-1',
@@ -2629,12 +2636,12 @@ test(
       clone(wt('job-ale-9-cut-short.deleting')),
     ];
     // A delete the runner did not finish: tracked files are gone, which git reads as uncommitted changes.
-    rmSync(path.join(deleted[4], 'work.txt'));
+    rmSync(path.join(deleted[4]!, 'work.txt'));
     // With copies off, a sub-lead's checkout is a linked worktree of the repo; a reviewer's is one of the lead's checkout.
-    git(t.repo, 'worktree', 'add', '-q', '--detach', deleted[1], 'origin/main');
-    git(deleted[0], 'worktree', 'add', '-q', '--detach', deleted[2], 'origin/main');
-    mkdirSync(deleted[3]);
-    writeFileSync(path.join(deleted[3], 'proof.log'), 'ok\n');
+    git(t.repo, 'worktree', 'add', '-q', '--detach', deleted[1]!, 'origin/main');
+    git(deleted[0]!, 'worktree', 'add', '-q', '--detach', deleted[2]!, 'origin/main');
+    mkdirSync(deleted[3]!);
+    writeFileSync(path.join(deleted[3]!, 'proof.log'), 'ok\n');
     const kept: Record<string, string> = {
       [clone(wt('job-ale-11-dirty'))]: 'uncommitted changes in',
       [clone(wt('job-ale-12-unpushed'))]: 'commits no remote has in',
@@ -2665,13 +2672,13 @@ test(
       clone(at('ale-90-unknown')),
       clone(at('ale-20-mine')),
     ];
-    mkdirSync(path.join(untouched[1], '.runner'));
-    writeFileSync(path.join(untouched[1], '.runner', 'takeover'), '');
+    mkdirSync(path.join(untouched[1]!, '.runner'));
+    writeFileSync(path.join(untouched[1]!, '.runner', 'takeover'), '');
     const pids: number[] = [];
     ctx.after(() => {
       for (const pid of pids) kill(pid);
     });
-    const stopped = await orphan(pids, deleted[0], 'sleep 330'),
+    const stopped = await orphan(pids, deleted[0]!, 'sleep 330'),
       user = await orphan(pids, wt('job-ale-15-busy'), `bash -c 'exec -a tmux sleep 331'`);
     t.printed.expectErrors = true;
     await t.run('--once');
@@ -2957,7 +2964,7 @@ test('a Todo ticket blocked by an open issue gets one ack naming it and no lead;
   assert.equal(t.leads().length, 1);
   assert.equal(job.state, 'In Progress');
   assert.match(
-    t.leads()[0].input,
+    t.leads()[0]!.input,
     /Events since your last start:\n- 2026-01-01T00:00:00Z The ticket was filed\.\n- 2026-01-01T00:00:01Z ALE-1: Alex Example delegated it to runner test\n/,
     'the lead hears the events it waited on',
   );
@@ -2991,12 +2998,12 @@ test('a ticket with a Start at line starts no lead before its time and gets one 
     assert.equal(t.leads().length, 0, 'one minute before its time');
     assert.equal(job.state, 'Todo');
     assert.equal(job.comments.length, 1);
-    assert.match(job.comments[0].body, /^Seen\. Waiting to start: scheduled to start at Jan 1, 2999, 9:00 AM \S+\.$/);
+    assert.match(job.comments[0]!.body, /^Seen\. Waiting to start: scheduled to start at Jan 1, 2999, 9:00 AM \S+\.$/);
     c.mock.timers.setTime(new Date(2999, 0, 1, 9, 0).getTime());
     await srv.audit();
     assert.equal(t.leads().length, 1, 'at its time');
     assert.equal(job.state, 'In Progress');
-    assert.match(t.leads()[0].input, /Events since your last start:\n- 2026-01-01T00:00:00Z The ticket was filed\.\n/);
+    assert.match(t.leads()[0]!.input, /Events since your last start:\n- 2026-01-01T00:00:00Z The ticket was filed\.\n/);
   } finally {
     await srv.close();
   }
@@ -3064,7 +3071,7 @@ test("a Canceled blocker gets one ask naming it and no lead; Alex's answer start
   assert.equal(t.leads().length, 0);
   assert.equal(t.asks().length, 1);
   assert.match(
-    t.asks()[0].body,
+    t.asks()[0]!.body,
     /^\*\*Needs @alex:\*\* blocker \[ALE-2\]\(https:\/\/linear\.app\/x\/issue\/ALE-2\) was canceled, so this work may no longer make sense\./,
   );
   assert.equal(job.assignee, ALEX, 'the ask assigns him');
@@ -3072,7 +3079,7 @@ test("a Canceled blocker gets one ask naming it and no lead; Alex's answer start
   job.comments.push({ id: 'a1', body: 'Still do it.', createdAt: later(), user: { name: ALEX } });
   await t.run('--once');
   assert.equal(t.leads().length, 1);
-  assert.match(t.leads()[0].input, /Alex Example commented: Still do it\./);
+  assert.match(t.leads()[0]!.input, /Alex Example commented: Still do it\./);
   assert.equal(t.asks().length, 1);
 });
 
@@ -3095,8 +3102,8 @@ test('a ticket moved back to Todo behind an open blocker waits after its lead sa
       .tmux()
       .filter((a) => a[0] === 'send-keys')
       .map((a) => a.at(-1)!);
-    assert.match(typed[0], /Todo/, 'the live lead got the move');
-    leadLog(agent, t.dirOf(1), [typed[0]]);
+    assert.match(typed[0]!, /Todo/, 'the live lead got the move');
+    leadLog(agent, t.dirOf(1), [typed[0]!]);
     t.setLive();
     for (let pass = 0; pass < 3; pass++) await srv.audit();
     assert.equal(t.asks().length, 0, 'no ask while the blocker is open');
@@ -3111,7 +3118,7 @@ test('a ticket moved back to Todo behind an open blocker waits after its lead sa
     assert.equal(t.leads().length, 2, 'the blocker reaching Done starts the lead');
     assert.equal(job.state, 'In Progress');
     assert.match(
-      t.leads()[1].input,
+      t.leads()[1]!.input,
       /Events since your last start:\n- \S+ The ticket is back in Todo, and nothing holds it now\.\n\n/,
     );
     for (let pass = 0; pass < 2; pass++) await srv.audit();
@@ -3149,12 +3156,12 @@ test('two screen tickets start together, and running.json lists the running lead
       ['ALE-3', false],
     ],
   );
-  assert.equal(list()[0].worktree, t.dirOf(1));
-  const third = t.leads()[2].input;
+  assert.equal(list()[0]!.worktree, t.dirOf(1));
+  const third = t.leads()[2]!.input;
   assert.match(third, /running\.json/);
   assert.match(third, /- ALE-1: .*Needs: screen\)/);
   assert.match(third, /- ALE-2: /);
-  assert.match(t.leads()[0].input, /Other leads running now.*\n- none/);
+  assert.match(t.leads()[0]!.input, /Other leads running now.*\n- none/);
   t.setLive('ALE-2', 'ALE-3');
   await t.run('--once');
   assert.deepEqual(
@@ -3315,10 +3322,10 @@ test('with over 8 GB of swap in use no lead starts, and three start in one pass 
   t.setSwapMB(11500);
   await t.run('--once');
   assert.deepEqual(started(t), []);
-  assert.equal(jobs[0].state, 'Todo');
+  assert.equal(jobs[0]!.state, 'Todo');
   assert.ok(t.printed.logs.includes('Not starting ALE-1 yet: the Mac uses 11,500 MB of swap, over the 8,192 MB limit'));
   assert.deepEqual(
-    jobs[0].comments.map((c) => c.body),
+    jobs[0]!.comments.map((c) => c.body),
     ['Seen. Waiting to start: the Mac uses 11,500 MB of swap, over the 8,192 MB limit.'],
   );
   t.setSwapMB(1000);
@@ -3544,7 +3551,7 @@ test('when the copy fails, the ticket gets a linked worktree and the lead hears 
   const dir = t.dirOf(1);
   assert.notEqual(git(dir, 'rev-parse', '--git-common-dir'), '.git', 'a linked worktree of the repo');
   assert.equal(git(dir, 'branch', '--show-current'), 'job/ale-1-job-number-1');
-  const [lead] = t.leads();
+  const [lead] = t.leads() as [Lead];
   assert.match(lead.input, /could not make your checkout a copy-on-write copy, so it is a linked worktree/);
   assert.match(lead.input, /clonefile failed: Operation not supported/);
   assert.ok(lead.input.includes(`write its link into ${path.join(t.config.worktreeRoot, 'copy-on-write-off')}`));
@@ -3590,7 +3597,7 @@ test("a seed copy is not raced by git maintenance that the seed's fetch started"
   const dir = t.dirOf(1);
   assert.equal(git(dir, 'rev-parse', '--git-common-dir'), '.git', 'a copy with its own .git, not a linked worktree');
   assert.equal(git(dir, 'rev-parse', 'HEAD'), git(ahead, 'rev-parse', 'HEAD'));
-  assert.ok(!t.leads()[0].input.includes('copy-on-write'), 'the lead hears of no fallback');
+  assert.ok(!t.leads()[0]!.input.includes('copy-on-write'), 'the lead hears of no fallback');
 });
 
 test('copy-on-write-off keeps copies off until every ticket it names is Done or Canceled, then the next start deletes it and makes a copy', async (c) => {
@@ -3615,7 +3622,7 @@ test('copy-on-write-off keeps copies off until every ticket it names is Done or 
   assert.ok(!isCopy(1), 'ALE-9 is open, so ALE-1 gets a linked worktree');
   assert.ok(existsSync(off));
   assert.ok(!existsSync(path.join(t.config.worktreeRoot, '.seeds')), 'and no seed');
-  assert.ok(!t.leads()[0].input.includes('copy-on-write'), 'the lead hears of no fallback');
+  assert.ok(!t.leads()[0]!.input.includes('copy-on-write'), 'the lead hears of no fallback');
   why9.state = 'Canceled';
   t.addIssue(issue(2));
   await t.run('--once');
@@ -3727,7 +3734,7 @@ test('a merge: false repo tells its lead that Alex merges and sets JOB_RUNNER_NO
 test('a lead, and its tmux session, get the command that runs a step in the heavy slot under its key', async () => {
   const t = setup([issue(1)]);
   await t.run('--once');
-  const slot = t.leads()[0].heavySlot;
+  const slot = t.leads()[0]!.heavySlot;
   assert.ok(
     t.tmux().some((a) => a.join(' ') === `set-environment -t =ALE-1 JOB_RUNNER_HEAVY_SLOT ${slot}`),
     'subagent windows and sub-leads get it too',
@@ -3777,7 +3784,7 @@ test('a lead that cannot start becomes an ask, not a retry every poll', async ()
   await t.run('--once');
   assert.equal(t.leads().length, 0);
   assert.equal(t.asks().length, 1);
-  assert.match(t.asks()[0].body, /could not start the lead: .* is not a worktree/);
+  assert.match(t.asks()[0]!.body, /could not start the lead: .* is not a worktree/);
 });
 
 test('a failed start asks once across polls with no new event, and a new comment retries once', async () => {
@@ -3808,7 +3815,7 @@ for (const bad of ['{"seen": "2026-', '{"seen":"1"}', '{"seen":1}'])
     assert.equal(t.leads().length, 1, 'no start while the runner cannot tell which events the lead saw');
     assert.equal(t.asks().length, 1);
     assert.match(
-      t.asks()[0].body,
+      t.asks()[0]!.body,
       /^\*\*Needs @alex:\*\* the runner lost its state \(\S+ALE-1\.json is corrupt\), so it counts only events from now\./,
     );
     assert.match(job.comments.find((c) => c.body.startsWith('**Runner:**'))!.body, /^\*\*Runner:\*\* Waiting on Alex/);
@@ -3817,7 +3824,10 @@ for (const bad of ['{"seen": "2026-', '{"seen":"1"}', '{"seen":1}'])
     await t.run('--once');
     await t.run('--once');
     assert.equal(t.leads().length, 2, 'his reply is a new event, so the lead starts once');
-    assert.match(t.leads()[1].input, /Events since your last start:\n- \S+ ALE-1: Alex Example commented: Go on\.\n\n/);
+    assert.match(
+      t.leads()[1]!.input,
+      /Events since your last start:\n- \S+ ALE-1: Alex Example commented: Go on\.\n\n/,
+    );
   });
 
 test('a missing state file where a lead ran asks once and starts no lead on its own', async () => {
@@ -3831,7 +3841,7 @@ test('a missing state file where a lead ran asks once and starts no lead on its 
   assert.equal(t.leads().length, 1);
   assert.equal(t.asks().length, 1);
   assert.match(
-    t.asks()[0].body,
+    t.asks()[0]!.body,
     /the runner lost its state \(\S+ALE-1\.json is missing\), so it counts only events from now\./,
   );
 });
@@ -3976,14 +3986,14 @@ test('a ticket with no repo label starts a lead in a folder with no repo, keeps 
   );
   assert.equal(job.state, 'In Progress');
   const neutral = path.join(t.config.worktreeRoot, 'job-ale-1');
-  const [lead] = t.leads();
+  const [lead] = t.leads() as [Lead];
   assert.equal(lead.cwd, realpathSync(neutral));
   assert.ok(!existsSync(path.join(neutral, '.git')), 'the folder is no worktree of any repo');
   assert.match(
     lead.input,
     /\nNo repo label yet, so you run in a folder with no repo\. Repo labels, each with its folder: pstack-pi \(repo\), Bao \(bao-browser\)\. Review model: review-model\./,
   );
-  assert.match(job.comments[0].body, /- Folder: `[^`]*job-ale-1`, with no repo until the lead adds a repo label\n/);
+  assert.match(job.comments[0]!.body, /- Folder: `[^`]*job-ale-1`, with no repo until the lead adds a repo label\n/);
 });
 
 test("once the no-repo lead adds the repo label and exits, the next poll starts a lead in that repo's worktree with no new delegation", async () => {
@@ -4012,12 +4022,12 @@ test("once the no-repo lead adds the repo label and exits, the next poll starts 
     [`${import.meta.dirname}/`, `${import.meta.dirname}/prompts/`],
     'the start message names the runner folder and its prompts folder as absolute paths (ALE-1008)',
   );
-  assert.ok(existsSync(path.join(tools[1], 'ticket.ts')) && existsSync(path.join(tools[2], 'lead.md')));
+  assert.ok(existsSync(path.join(tools[1]!, 'ticket.ts')) && existsSync(path.join(tools[2]!, 'lead.md')));
   assert.match(
     lead.input,
     /Events since your last start:\n- 2026-01-01T00:00:00Z The ticket was filed\.\n- 2026-01-01T00:00:01Z ALE-1: Alex Example delegated it to runner test\n\n/,
   );
-  assert.notEqual(lead.session, t.leads()[0].session, 'a fresh session in the worktree');
+  assert.notEqual(lead.session, t.leads()[0]!.session, 'a fresh session in the worktree');
   assert.equal(t.asks().length, 0);
   assert.match(
     job.comments.find((c) => c.body.startsWith('**Runner:**'))!.body,
@@ -4037,7 +4047,11 @@ test('a comment posted while the runner makes the repo checkout after a no-repo 
     'Labeled ALE-1 pstack-pi.',
   );
   // The copy waits for the test, as a slow checkout does, so Alex comments after the runner read Linear and before the lead starts.
-  const [bin, copying, go] = ['bin', 'copying', 'go'].map((name) => path.join(t.root, name));
+  const [bin, copying, go] = ['bin', 'copying', 'go'].map((name) => path.join(t.root, name)) as [
+    string,
+    string,
+    string,
+  ];
   mkdirSync(bin);
   writeFileSync(
     path.join(bin, 'cp'),
@@ -4085,7 +4099,7 @@ test('a no-repo lead follows the same ask rules: its stop gets one ask, mentioni
   await t.run('--once');
   await t.run('--once');
   assert.equal(t.asks().length, 1);
-  assert.match(t.asks()[0].body, /^\*\*Needs @alex:\*\* /, 'it mentions Alex');
+  assert.match(t.asks()[0]!.body, /^\*\*Needs @alex:\*\* /, 'it mentions Alex');
   assert.equal(job.assignee, ALEX, 'and assigns him');
 });
 
@@ -4099,7 +4113,7 @@ test('the heartbeat finds a no-repo lead in its folder', async () => {
     await srv.heartbeat();
     const [entry] = JSON.parse(readFileSync(path.join(t.config.worktreeRoot, 'running.json'), 'utf8')) as {
       worktree: string;
-    }[];
+    }[] as [{ worktree: string }];
     assert.equal(entry.worktree, path.join(t.config.worktreeRoot, 'job-ale-1'));
   } finally {
     await srv.close();
@@ -4370,7 +4384,7 @@ test(
 test('GH_TOKEN from ghTokenCommand reaches the lead, and the lead environment is mirrored into its tmux session', async () => {
   const t = setup([issue(1)], { ghTokenCommand: 'echo gh-secret | tr a-z A-Z' });
   await t.run('--once');
-  const [lead] = t.leads();
+  const [lead] = t.leads() as [Lead];
   assert.equal(lead.ghToken, 'GH-SECRET');
   assert.ok(
     !readFileSync(path.join(t.dirOf(1), '.runner', 'lead.sh'), 'utf8').includes('GH-SECRET'),
@@ -4429,8 +4443,8 @@ test('a comment webhook on a sub-issue starts the parent lead with one 👀; a r
     const delivery = { type: 'Comment', action: 'create', data: { id: 'c1', issueId: 'id-50' } };
     assert.equal(await srv.post(delivery, { delivery: 'd1' }), 200);
     assert.equal(t.leads().length, 2);
-    assert.match(t.leads()[1].input, /ALE-50: Alex Example commented: Go with plan B\./);
-    assert.deepEqual(sub.comments[0].reactions, [{ emoji: 'eyes', user: { name: RUNNER } }]);
+    assert.match(t.leads()[1]!.input, /ALE-50: Alex Example commented: Go with plan B\./);
+    assert.deepEqual(sub.comments[0]!.reactions, [{ emoji: 'eyes', user: { name: RUNNER } }]);
     assert.equal(
       await srv.post(delivery, { delivery: 'd1' }),
       200,
@@ -4439,7 +4453,7 @@ test('a comment webhook on a sub-issue starts the parent lead with one 👀; a r
     await srv.post(delivery, { delivery: 'd2' });
     await srv.audit();
     assert.equal(t.leads().length, 2);
-    assert.equal(sub.comments[0].reactions.length, 1);
+    assert.equal(sub.comments[0]!.reactions.length, 1);
     assert.ok(!t.printed.logs.some((l) => l.startsWith('missed:')));
   } finally {
     await srv.close();
@@ -4454,7 +4468,7 @@ test('with a webhook, the heartbeat sees a lead exit without finishing or asking
   try {
     await srv.heartbeat();
     assert.equal(t.asks().length, 1, 'within one heartbeat, not the backup poll');
-    assert.match(t.asks()[0].body, /the lead stopped with nothing handed in[\s\S]*your comment starts the lead again/);
+    assert.match(t.asks()[0]!.body, /the lead stopped with nothing handed in[\s\S]*your comment starts the lead again/);
     await srv.heartbeat();
     await srv.audit();
     assert.equal(t.asks().length, 1, 'no second comment on the next pass');
@@ -4569,7 +4583,7 @@ test('a comment while the lead runs is typed into its pane with no Escape, at mo
       [TYPED, 'Enter'],
       'typed once, then Enter; no Escape; not retyped within a minute',
     );
-    assert.equal(sub.comments[0].reactions!.length, 1, 'the 👀 stays the ack');
+    assert.equal(sub.comments[0]!.reactions!.length, 1, 'the 👀 stays the ack');
     assert.match(job.comments.find((c) => c.body.startsWith('**Runner:**'))!.body, /Passed to the running lead/);
     assert.equal(job.comments.filter((c) => c.user?.name === RUNNER).length, 1, 'no new comment, only the status');
     log(TYPED);
@@ -4593,7 +4607,7 @@ test('an event swallowed by a dialog, or still queued when the lead exits, stays
     t.setLive();
     await t.run('--once');
     assert.equal(t.leads().length, 2);
-    assert.match(t.leads()[1].input, /ALE-50: Alex Example commented: Go with\nplan B\./);
+    assert.match(t.leads()[1]!.input, /ALE-50: Alex Example commented: Go with\nplan B\./);
   } finally {
     delete process.env.PI_CODING_AGENT_DIR;
   }
@@ -4639,7 +4653,7 @@ test('takeover skips typing; an event with no lead running still starts one', as
   t.setLive();
   await t.run('--once');
   assert.equal(t.leads().length, 2);
-  assert.match(t.leads()[1].input, /Alex Example commented: Ship it\./);
+  assert.match(t.leads()[1]!.input, /Alex Example commented: Ship it\./);
 });
 
 test('with a webhook, the 30 s heartbeat keeps running.json fresh between backup polls', async () => {
@@ -4682,7 +4696,11 @@ test('the heartbeat finds live leads from tagged tmux sessions, after a restart 
 
 test('deploy moves a detached runner checkout to origin/main, says whether the runner code changed, and leaves a branch alone', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'job-runner-deploy-'));
-  const [origin, dev, checkout] = ['origin.git', 'dev', 'checkout'].map((name) => path.join(root, name));
+  const [origin, dev, checkout] = ['origin.git', 'dev', 'checkout'].map((name) => path.join(root, name)) as [
+    string,
+    string,
+    string,
+  ];
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
   execFileSync('git', ['clone', '-q', origin, dev], { stdio: 'ignore' });
   const commit = (file: string) => {

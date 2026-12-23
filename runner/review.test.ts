@@ -66,7 +66,7 @@ function setup(
     body?: string;
     linear?: 'down';
     reviews?: string[];
-    edited?: string;
+    edited?: string | undefined;
     slowPs?: boolean;
     files?: Record<string, string>;
     git?: { origin: string; lag: number; base?: Record<string, string>; files?: Record<string, string> };
@@ -100,8 +100,8 @@ function setup(
       git('commit', '-q', '--allow-empty', '-m', message);
       return git('rev-parse', 'HEAD');
     });
-    [mergeBase, ...tips] = commits;
-    pr = { ...pr, headRefOid: tips[1], commits: tips.map((oid) => ({ oid })) };
+    [mergeBase, ...tips] = commits as [string, ...string[]];
+    pr = { ...pr, headRefOid: tips[1]!, commits: tips.map((oid) => ({ oid })) };
   }
   writeFileSync(file('pr.json'), JSON.stringify(pr));
   writeFileSync(file('lag.json'), JSON.stringify({ left: o.git?.lag ?? 0, head: tips[0] }));
@@ -296,7 +296,7 @@ test("a bash timeout that kills review.ts's process group mid-round does not end
   t.go();
   assert.equal(await code, 0, err);
   assert.equal(t.starts().length, 1, 'the rerun started no reviewer');
-  const [record] = t.records();
+  const [record] = t.records() as [string];
   assert.equal(field(record, 'session_id'), t.starts()[0]);
   assert.equal(out.trim(), record);
 
@@ -341,7 +341,7 @@ test("a fix round on the head the last round reviewed, asked for with --same-hea
   assert.equal(t.starts().length, 2, 'round 2 started its own reviewer');
   assert.ok(t.pi().at(-1)!.includes(why));
   assert.notEqual(t.starts()[0], t.starts()[1]);
-  const [, record] = t.records();
+  const [, record] = t.records() as [string, string];
   assert.equal(field(record, 'round'), '2');
   assert.equal(field(record, 'session_id'), t.starts()[1]);
   assert.equal(r.out.trim(), record);
@@ -484,11 +484,11 @@ test('the record names the PR head the command read, the new session and the ask
   const t = setup();
   const r = t.review([PR.url, '--round', '1', '--trigger', 'first']);
   assert.equal(r.code, 0, r.err);
-  const [record] = t.records();
+  const [record] = t.records() as [string];
   assert.equal(field(record, 'head'), PR.headRefOid);
   assert.equal(field(record, 'asked_by'), LEAD);
   const args = t.pi();
-  const sessionId = args[args.indexOf('--session-id') + 1];
+  const sessionId = args[args.indexOf('--session-id') + 1]!;
   assert.match(sessionId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   assert.notEqual(sessionId, LEAD, 'the reviewer gets a session of its own');
   assert.equal(field(record, 'session_id'), sessionId);
@@ -619,7 +619,7 @@ test('a PR that fixes a failure already on its base names the base tip or an ear
   for (const [body, sha] of [
     [`Repro: ${BASE_TIP.slice(0, 7)}`, BASE_TIP],
     [`Fixes the test main broke.\n\nRepro: ${ON_BASE}`, ON_BASE],
-  ]) {
+  ] as const) {
     const t = setup('clean', { body });
     const r = t.review(['7', '--round', '1', '--trigger', 'first']);
     assert.equal(r.code, 0, r.err);
@@ -765,7 +765,7 @@ test("a round asked for right after a push, while GitHub still shows the PR's ol
     assert.equal(r.code, 0, r.err);
     assert.equal(t.starts().length, 1, origin);
     assert.match(t.pi().at(-1)!, new RegExp(`Head commit: ${t.tips[1]}\\.`), origin);
-    assert.equal(field(t.records()[0], 'head'), t.tips[1], origin);
+    assert.equal(field(t.records()[0]!, 'head'), t.tips[1], origin);
   }
 });
 
@@ -785,14 +785,14 @@ test('a round whose branch tip GitHub never shows is refused, naming both commit
   const other = setup('clean', { git: { origin: 'https://github.com/owner/other-repo.git', lag: 1000 } });
   const o = other.review(['7', '--round', '1', '--trigger', 'first'], { JOB_RUNNER_HEAD_WAIT_MS: '1500' });
   assert.equal(o.code, 0, o.err);
-  assert.equal(field(other.records()[0], 'head'), other.tips[0]);
+  assert.equal(field(other.records()[0]!, 'head'), other.tips[0]);
 });
 
 test('a rebase round names the merge base it sits on', () => {
   const t = setup();
   const r = t.review(['7', '--round', '3', '--trigger', 'rebase']);
   assert.equal(r.code, 0, r.err);
-  assert.equal(field(t.records()[0], 'trigger'), `rebase onto ${MERGE_BASE}`);
+  assert.equal(field(t.records()[0]!, 'trigger'), `rebase onto ${MERGE_BASE}`);
 });
 
 test('a later round names the head the last runner-review record reviewed, so the reviewer can read what changed since', () => {

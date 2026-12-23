@@ -267,16 +267,20 @@ test('manifest and lock must agree on every source, output, and adaptation', asy
       lock.repository = 'https://example.invalid/other';
     },
     /** @param {import('../../scripts/sync-upstream.mjs').Lock} lock */ (lock) => {
-      lock.files[0].output = null;
+      /** @type {import('../../scripts/sync-upstream.mjs').LockedFile} */ (lock.files[0]).output = null;
     },
     /** @param {import('../../scripts/sync-upstream.mjs').Lock} lock */ (lock) => {
-      lock.files[0].adaptationSha256 = 'a'.repeat(64);
+      /** @type {import('../../scripts/sync-upstream.mjs').LockedFile} */ (lock.files[0]).adaptationSha256 = 'a'.repeat(
+        64,
+      );
     },
     /** @param {import('../../scripts/sync-upstream.mjs').Lock} lock */ (lock) => {
-      lock.files[2].blob = 'b'.repeat(40);
+      /** @type {import('../../scripts/sync-upstream.mjs').LockedFile} */ (lock.files[2]).blob = 'b'.repeat(40);
     },
     /** @param {import('../../scripts/sync-upstream.mjs').Lock} lock */ (lock) => {
-      lock.files[2].adaptationSha256 = 'c'.repeat(64);
+      /** @type {import('../../scripts/sync-upstream.mjs').LockedFile} */ (lock.files[2]).adaptationSha256 = 'c'.repeat(
+        64,
+      );
     },
   ]) {
     const lock = structuredClone(f.lock);
@@ -303,7 +307,7 @@ test('package has no implicit resources, agents, runtime dependencies, or approv
   ])
     assert.throws(() => assertPackageExposure(pkg, inventory));
   const agentManifest = structuredClone(f.manifest);
-  const first = agentManifest.files[0];
+  const first = /** @type {import('../../scripts/sync-upstream.mjs').Disposition} */ (agentManifest.files[0]);
   assert.ok(first.kind === 'copy');
   first.destination = 'agents/agent.md';
   assert.throws(() => contentInventory(agentManifest, f.lock), /Unsupported content destination/);

@@ -113,7 +113,7 @@ after(async () => {
 });
 
 /**
- * @param {{ sourceRoot: string, files: string[], content?: import('../../scripts/check-content.mjs').ContentInventory, hold?: string }} options
+ * @param {{ sourceRoot: string, files: string[], content?: import('../../scripts/check-content.mjs').ContentInventory | undefined, hold?: string }} options
  * @returns {Promise<PreparedPackage>}
  */
 async function packOnce({ sourceRoot, files, content, hold }) {
@@ -166,7 +166,7 @@ async function packOnce({ sourceRoot, files, content, hold }) {
 }
 
 /**
- * @param {{ sourceRoot: string, files: string[], content?: import('../../scripts/check-content.mjs').ContentInventory }} options
+ * @param {{ sourceRoot: string, files: string[], content?: import('../../scripts/check-content.mjs').ContentInventory | undefined }} options
  * @returns {Promise<PreparedPackage>}
  */
 export async function preparePackedPackage({ sourceRoot, files, content }) {
@@ -620,7 +620,7 @@ export async function runPiSmoke({
           run.cleanup.remainingPids = command('ps', ['-axo', 'pid=,pgid='])
             .trim()
             .split('\n')
-            .map((line) => line.trim().split(/\s+/).map(Number))
+            .map((line) => /** @type {[number, number]} */ (line.trim().split(/\s+/).map(Number)))
             .filter(([, group]) => group === pgid)
             .map(([pid]) => pid);
           failures.push(new Error('Pi process group survived cleanup'));

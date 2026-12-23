@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseJson } from '../../scripts/json.mjs';
 
-const [args, gateKind, gatePath] = process.argv.slice(2);
+const [args, gateKind, gatePath] = /** @type {[string, string, string]} */ (process.argv.slice(2));
 const readFile = fs.readFile;
 const rename = fs.rename;
 const rm = fs.rm;

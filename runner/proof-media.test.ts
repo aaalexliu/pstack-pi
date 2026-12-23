@@ -35,7 +35,7 @@ function fakeLinear(o: { putStatus?: number } = {}) {
       return new Response('');
     }
     const { query, variables } = (await new Response(init.body).json()) as GraphQL;
-    calls.push(query.split('(')[0]);
+    calls.push(query.split('(')[0]!);
     if (query.startsWith('query Issue'))
       return Response.json({ data: { issue: { id: { 'ALE-1': 'issue-1' }[variables.id] } } });
     if (query.startsWith('mutation Upload')) {
@@ -184,16 +184,16 @@ test('fetch downloads each Linear upload a PR body links once, an image and an M
 
   assert.equal(status, 0, stderr);
   assert.deepEqual(
-    lines.map(([code, file]) => [code, path.basename(file)]),
+    lines.map(([code, file]) => [code, path.basename(file!)]),
     [
       ['200', '1-after.png'],
       ['200', '2-demo.mp4'],
     ],
   );
-  assert.match(lines[0][2], /^PNG image data/);
-  assert.match(lines[1][2], /MP4/);
-  assert.deepEqual(readFileSync(lines[0][1]), PNG);
-  assert.deepEqual(readFileSync(lines[1][1]), MP4);
+  assert.match(lines[0]![2]!, /^PNG image data/);
+  assert.match(lines[1]![2]!, /MP4/);
+  assert.deepEqual(readFileSync(lines[0]![1]!), PNG);
+  assert.deepEqual(readFileSync(lines[1]![1]!), MP4);
 });
 
 test('fetch exits nonzero and names the link that did not download, and still downloads the rest', () => {
@@ -203,7 +203,7 @@ test('fetch exits nonzero and names the link that did not download, and still do
 
   assert.equal(status, 1);
   assert.deepEqual(lines[0], ['FAILED', 'https://uploads.linear.app/org/gone/9', 'HTTP 404']);
-  assert.deepEqual(readFileSync(lines[1][1]), MP4);
+  assert.deepEqual(readFileSync(lines[1]![1]!), MP4);
 });
 
 test('fetch says so when a PR body links no Linear upload', () => {

@@ -87,7 +87,7 @@ test('packed real Pi masks credentials in bash and codemode results, for the mod
       const names = await readdir(run.paths.sessions, { recursive: true });
       const logs = names.filter((name) => name.endsWith('.jsonl'));
       assert.equal(logs.length, 1);
-      const log = await readFile(join(run.paths.sessions, logs[0]), 'utf8');
+      const log = await readFile(join(run.paths.sessions, /** @type {string} */ (logs[0])), 'utf8');
       for (const value of Object.values(fake)) assert.ok(!log.includes(value), `the session log holds no ${value}`);
       assert.ok(log.includes(ordinary.sha256), 'the session log keeps the tool results');
     },

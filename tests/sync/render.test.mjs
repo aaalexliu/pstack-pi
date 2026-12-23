@@ -50,7 +50,10 @@ test('source tree, source blob, and source mode drift fail before writes', async
   await writeFile(path.join(f.repositoryPath, 'plugin/copy.bin'), 'changed');
   f.advance('blob drift');
   await rejectsWithoutWrites(f, /Source blob drift/u);
-  f.lock.files[0].blob = git(f.repositoryPath, ['rev-parse', `${f.lock.commit}:plugin/copy.bin`]);
+  /** @type {import('../../scripts/sync-upstream.mjs').LockedFile} */ (f.lock.files[0]).blob = git(f.repositoryPath, [
+    'rev-parse',
+    `${f.lock.commit}:plugin/copy.bin`,
+  ]);
   await chmod(path.join(f.repositoryPath, 'plugin/copy.bin'), 0o755);
   f.advance('mode drift');
   await rejectsWithoutWrites(f, /Source mode drift/u);
@@ -60,9 +63,9 @@ test('changed transform preimages and wrong ordered counts fail', async (t) => {
   const f = await fixture(t);
   const transform = f.manifest.files.find((file) => file.kind === 'transform');
   assert.ok(transform);
-  transform.transforms[0].count = 1;
+  /** @type {{ find: string; replace: string; count: number; }} */ (transform.transforms[0]).count = 1;
   await rejectsWithoutWrites(f, /Wrong transform count/u);
-  transform.transforms[0].count = 2;
+  /** @type {{ find: string; replace: string; count: number; }} */ (transform.transforms[0]).count = 2;
   transform.transforms.reverse();
   await rejectsWithoutWrites(f, /Wrong transform count/u);
   transform.transforms.reverse();
@@ -91,10 +94,10 @@ test('lock binds transform digests, output hashes, output modes, and destination
   const f = await fixture(t);
   const transform = f.manifest.files.find((file) => file.kind === 'transform');
   assert.ok(transform);
-  transform.transforms[1].replace = 'Pi runtime';
+  /** @type {{ find: string; replace: string; count: number; }} */ (transform.transforms[1]).replace = 'Pi runtime';
   await rejectsWithoutWrites(f, /Adaptation digest drift/u);
-  transform.transforms[1].replace = 'Pi host';
-  const output = f.lock.files[0].output;
+  /** @type {{ find: string; replace: string; count: number; }} */ (transform.transforms[1]).replace = 'Pi host';
+  const output = /** @type {import('../../scripts/sync-upstream.mjs').LockedFile} */ (f.lock.files[0]).output;
   assert.ok(output);
   const hash = output.sha256;
   output.sha256 = 'a'.repeat(64);

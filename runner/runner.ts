@@ -197,7 +197,7 @@ export const configFile = () =>
 const bin = (name: 'pi' | 'tmux' | 'sysctl') => process.env[`JOB_RUNNER_${name.toUpperCase()}`] ?? name;
 /** Why the Mac is slowed down, the first line of the file `runner/slowdown.ts` keeps while it is, or null. */
 const slowedDown = (f = process.env.JOB_RUNNER_BACKPRESSURE ?? '/tmp/runner-backpressure') =>
-  existsSync(f) ? readFileSync(f, 'utf8').split('\n')[0].trim() || `${f} exists` : null;
+  existsSync(f) ? readFileSync(f, 'utf8').split('\n')[0]!.trim() || `${f} exists` : null;
 /**
  * Quotes one shell word. Plain words stay bare and simple ones get double quotes, so the status commands stay
  * readable. A word that starts with `=` is always quoted: zsh expands `=word` to a command path.
@@ -341,8 +341,8 @@ export function linearClient(config: Config, fetchFn: typeof fetch) {
         `query More($id: String!, $after: String) { issue(id: $id) { ${page(conn, fields, ', after: $after')} } }`,
         { id, after: info.endCursor },
       );
-      nodes.push(...issue[conn].nodes);
-      info = issue[conn].pageInfo;
+      nodes.push(...issue[conn]!.nodes);
+      info = issue[conn]!.pageInfo;
     }
     return nodes;
   }
@@ -712,7 +712,7 @@ async function pass(ctx: Ctx, w: Work, ticket: Ticket, events: Event[]) {
     await status(
       ctx,
       w,
-      `Lead running. Passed to the running lead: ${events.at(-1)!.what.split('\n')[0].slice(0, 120)}`,
+      `Lead running. Passed to the running lead: ${events.at(-1)!.what.split('\n')[0]!.slice(0, 120)}`,
     );
 }
 
@@ -916,7 +916,7 @@ async function status(ctx: Ctx, w: Work, state: string) {
 }
 
 /** Whether Alex merges the ticket's PRs, not its lead: its repo says `merge: false`. */
-const alexMerges = (config: Config, w: Pick<Work, 'repo'>) => !!w.repo && config.repos[w.repo].merge === false;
+const alexMerges = (config: Config, w: Pick<Work, 'repo'>) => !!w.repo && config.repos[w.repo]!.merge === false;
 
 /** The first message of each lead start: the ticket, the facts it needs to reach Linear, the events since its last start, and the other running leads. */
 function startMessage(ctx: Ctx, w: Work, events: Event[], running: Work[], fellBack?: string) {
@@ -927,7 +927,7 @@ function startMessage(ctx: Ctx, w: Work, events: Event[], running: Work[], fellB
     w.description,
     '',
     `Linear issue id: ${w.id}. Team: ${ctx.config.team}. Alex in Linear: ${ctx.config.askAssignee}.`,
-    `${w.repo ? `Branch: ${w.branch}. Base: ${ctx.config.repos[w.repo].base}.` : `No repo label yet, so you run in a folder with no repo. Repo labels, each with its folder: ${repoLabels(ctx.config)}.`} Review model: ${w.models.review}. Runner tools: ${RUNNER}. Prompts: ${PROMPTS}.`,
+    `${w.repo ? `Branch: ${w.branch}. Base: ${ctx.config.repos[w.repo]!.base}.` : `No repo label yet, so you run in a folder with no repo. Repo labels, each with its folder: ${repoLabels(ctx.config)}.`} Review model: ${w.models.review}. Runner tools: ${RUNNER}. Prompts: ${PROMPTS}.`,
     ...(alexMerges(ctx.config, w)
       ? [
           'Alex merges in this repo, never you; `gh pr merge` is blocked. Once every check on the head passed and the latest review names it with `verdict: clean`, ' +
@@ -937,7 +937,7 @@ function startMessage(ctx: Ctx, w: Work, events: Event[], running: Work[], fellB
     ...(fellBack
       ? [
           '',
-          `The runner could not make your checkout a copy-on-write copy, so it is a linked worktree of ${ctx.config.repos[w.repo].path} and shares its stash and branches. The error:`,
+          `The runner could not make your checkout a copy-on-write copy, so it is a linked worktree of ${ctx.config.repos[w.repo]!.path} and shares its stash and branches. The error:`,
           tail(fellBack, 20),
           `File a Linear ticket on team ${ctx.config.team} with this error, write its link into ${copyOff(ctx.config)} so later starts make worktrees until it is fixed, then go on with your ticket.`,
         ]
@@ -970,9 +970,9 @@ const REDACT =
 function envScript(ctx: Ctx, w: Work, name: string, failed: string) {
   const keep = KEEP_ENV.filter((env) => process.env[env]);
   const tmuxEnv = `${sh(bin('tmux'))} set-environment -t ${sh(session(name))}`;
-  const tokens = [
+  const tokens: [env: string, command: string][] = [
     ['LINEAR_TOKEN', ctx.config.linearTokenCommand],
-    ...(ctx.config.ghTokenCommand ? [['GH_TOKEN', ctx.config.ghTokenCommand]] : []),
+    ...(ctx.config.ghTokenCommand ? [['GH_TOKEN', ctx.config.ghTokenCommand] satisfies [string, string]] : []),
   ];
   const stderr = `${failed}.stderr`;
   return [
@@ -1002,7 +1002,7 @@ function envScript(ctx: Ctx, w: Work, name: string, failed: string) {
 
 async function launch(ctx: Ctx, w: Work, events: Event[], running: Work[], seen: string) {
   let fellBack: string | undefined;
-  if (w.repo) fellBack = await checkout(ctx, ctx.config.repos[w.repo], w);
+  if (w.repo) fellBack = await checkout(ctx, ctx.config.repos[w.repo]!, w);
   else mkdirSync(rf(w, ''), { recursive: true });
   if (!sessionId(w)) put(rf(w, 'session-id'), randomUUID());
   put(rf(w, 'input.md'), startMessage(ctx, w, events, running, fellBack));
@@ -1085,7 +1085,7 @@ async function leadSessions() {
     .split('\n')
     .map((line) => line.split(' '))
     .filter(([name, tag]) => name && tag === name)
-    .map(([key, , ...dir]) => ({ key, dir: dir.join(' ') }));
+    .map(([key, , ...dir]) => ({ key: key!, dir: dir.join(' ') }));
 }
 
 const live = async (w: Pick<Work, 'key'>) =>
@@ -1287,7 +1287,7 @@ function workFor(config: Config, issue: Issue): Work {
   const description = issue.description ?? '';
   const line = (key: string) => new RegExp(`^${key}:\\s*(\\S+)`, 'im').exec(description)?.[1];
   const prefix = `job-${issue.identifier.toLowerCase()}-`;
-  const root = (repo && config.repos[repo].worktreeRoot) || config.worktreeRoot;
+  const root = (repo && config.repos[repo]!.worktreeRoot) || config.worktreeRoot;
   const existing = existsSync(root)
     ? readdirSync(root)
         .filter((name) => name.startsWith(prefix))
@@ -1381,7 +1381,7 @@ async function poll(
   const { config, linear } = ctx,
     read = new Date().toISOString();
   let started = 0;
-  const tickets: { w: Work; ticket: Ticket | null; live: boolean; lost?: string }[] = [];
+  const tickets: { w: Work; ticket: Ticket | null; live: boolean; lost?: string | undefined }[] = [];
   const issues = await linear.issues();
   if (!dryRun && !opts.only) await reapClosed(ctx, issues, say);
   const only = opts.only ?? [];
@@ -1460,7 +1460,7 @@ async function poll(
         !ctx.handled.has(id) &&
         !(e.issue && (ctx.delivered.get(e.issue) ?? '') >= e.at)
       )
-        console.log(`missed: ${w.key} ${e.at} ${e.what.split('\n')[0].slice(0, 120)}`);
+        console.log(`missed: ${w.key} ${e.at} ${e.what.split('\n')[0]!.slice(0, 120)}`);
       ctx.handled.add(id);
     }
   };

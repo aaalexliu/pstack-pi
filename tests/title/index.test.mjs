@@ -112,8 +112,8 @@ test('names an unnamed session from the first prompt with Haiku', async () => {
   assert.equal(pi.name(), 'Fixing login redirect');
   assert.deepEqual(pi.appended, [{ customType: titleEntryType, data: { title: 'Fixing login redirect' } }]);
   assert.equal(pi.calls.length, 1);
-  assert.deepEqual(pi.calls[0].model, haiku);
-  const prompt = pi.calls[0].context.messages[0].content;
+  assert.deepEqual(/** @type {Call} */ (pi.calls[0]).model, haiku);
+  const prompt = /** @type {{ content: string; }} */ (/** @type {Call} */ (pi.calls[0]).context.messages[0]).content;
   assert.match(prompt, /Current title: none/);
   assert.match(prompt, /Earlier answer/);
   assert.match(prompt, /redirects to \/404/);
@@ -134,7 +134,10 @@ test('keeps the title while the task continues and renames on a new task', async
   assert.equal(pi.name(), 'Fixing login redirect');
   await pi.type('commit and push');
   assert.equal(pi.name(), 'Committing current changes');
-  assert.match(pi.calls[3].context.messages[0].content, /Current title: Fixing login redirect/);
+  assert.match(
+    /** @type {{ content: string; }} */ (/** @type {Call} */ (pi.calls[3]).context.messages[0]).content,
+    /Current title: Fixing login redirect/,
+  );
 });
 
 test('leaves a hand-set name alone until it is cleared', async () => {
@@ -169,8 +172,8 @@ test('a newer prompt replaces a request still in flight', async () => {
   });
   await pi.type('first task');
   await pi.type('second task');
-  assert.equal(pi.calls[0].options.signal.aborted, true);
-  pending[1](reply('{"newTask":true,"title":"Doing the second task"}'));
+  assert.equal(/** @type {Call} */ (pi.calls[0]).options.signal.aborted, true);
+  /** @type {(value: Reply) => void} */ (pending[1])(reply('{"newTask":true,"title":"Doing the second task"}'));
   await flush();
   assert.equal(pi.name(), 'Doing the second task');
   assert.deepEqual(pi.notes, []);
@@ -207,10 +210,10 @@ test('does not name sessions without a UI or typed input', async () => {
 test('uses the session model when the provider has no small model or Haiku has no login', async () => {
   const openai = harness({ model: sol });
   await openai.type('fix it');
-  assert.deepEqual(openai.calls[0].model, sol);
+  assert.deepEqual(/** @type {Call} */ (openai.calls[0]).model, sol);
   const noHaiku = harness({ haikuAuth: false });
   await noHaiku.type('fix it');
-  assert.deepEqual(noHaiku.calls[0].model, opus);
+  assert.deepEqual(/** @type {Call} */ (noHaiku.calls[0]).model, opus);
 });
 
 test('warns once per session when naming fails and keeps the old name', async () => {
@@ -218,7 +221,7 @@ test('warns once per session when naming fails and keeps the old name', async ()
   await pi.type('one');
   await pi.type('two');
   assert.equal(pi.notes.length, 1);
-  assert.match(pi.notes[0], /could not name this session/);
+  assert.match(/** @type {string} */ (pi.notes[0]), /could not name this session/);
   assert.equal(pi.name(), undefined);
   const garbled = harness({ answer: () => reply('I think the title is X') });
   await garbled.type('one');

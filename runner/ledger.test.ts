@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { code, configFields, ledger, readme, runner, tables } from './ledger.ts';
 
-const ticks = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
-const all = (pattern: RegExp, text: string) => [...new Set([...text.matchAll(pattern)].map((m) => m[1]))];
+const ticks = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
+const all = (pattern: RegExp, text: string) => [...new Set([...text.matchAll(pattern)].map((m) => m[1]!))];
 const sorted = (names: string[]) => [...names].sort();
 
 test('the ledger lists every Config field, and no field that is gone', () => {
   const fields = configFields();
   assert.ok(fields.length > 10, 'the Config fields did not parse');
-  assert.deepEqual(sorted(tables.config.map((row) => ticks(row[0])[0])), sorted(fields));
+  assert.deepEqual(sorted(tables.config.map((row) => ticks(row[0]!)[0]!)), sorted(fields));
 });
 
 test('the ledger lists every state file the runner names', () => {
@@ -43,7 +43,7 @@ test('the ledger lists every Linear mutation and every tmux command that changes
 test('every function a ledger row names is still in the code', () => {
   for (const row of Object.values(tables).flat()) {
     assert.equal(row.length, 3, `the row "${row[0]}" needs 3 cells`);
-    const where = ticks(row[1]);
+    const where = ticks(row[1]!);
     assert.ok(where.length, `the row "${row[0]}" names no function`);
     for (const name of where)
       assert.match(
@@ -67,7 +67,7 @@ test('the counts the README states match the ledger rows', () => {
     readme,
   );
   assert.ok(kept, 'the README does not say how many facts the runner keeps');
-  const kind = (start: string) => tables.facts.filter((row) => row[0].startsWith(start)).length;
+  const kind = (start: string) => tables.facts.filter((row) => row[0]!.startsWith(start)).length;
   const [tmux, linear, memory] = [kind('tmux'), kind('Linear:'), kind('Memory:')];
   assert.deepEqual(kept.slice(1).map(Number), [
     tables.facts.length,

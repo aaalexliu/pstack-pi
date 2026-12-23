@@ -45,7 +45,7 @@ function anthropicProjection(schema) {
   };
 }
 
-/** @param {Action} action */
+/** @param {Action | undefined} action */
 function actionLiterals(action) {
   if (Array.isArray(action?.anyOf)) return action.anyOf.map((branch) => branch.const);
   if (Array.isArray(action?.enum)) return action.enum;
@@ -92,7 +92,7 @@ test('pstack_todo stays visible to Anthropic and rejects a bad call', async () =
   for (const call of calls) {
     assert.equal(Check(live.parameters, call.input), true, JSON.stringify(call.input));
     const result = await live.execute('call', call.input);
-    assert.equal(result.content[0].text, call.text);
+    assert.equal(/** @type {{ text: string; }} */ (result.content[0]).text, call.text);
     assert.deepEqual(result.details, { version: 1, items: call.items });
   }
 
@@ -151,13 +151,16 @@ test('pstack_config stays visible to Anthropic and rejects a bad call', async (t
   };
   assert.equal(Check(tool.parameters, { action: 'get' }), true);
   const configured = await tool.execute('get', { action: 'get' });
-  assert.equal(configured.content[0].text, 'No pstack model roles configured.');
+  assert.equal(/** @type {{ text: string; }} */ (configured.content[0]).text, 'No pstack model roles configured.');
   assert.deepEqual(configured.details, { version: 1, roles: {} });
   assert.equal(Check(tool.parameters, { action: 'list-models' }), true);
   const models = await tool.execute('models', { action: 'list-models' }, undefined, undefined, {
     modelRegistry: registry,
   });
-  assert.equal(models.content[0].text, 'fixture/first\nfixture/second\ninherit-parent');
+  assert.equal(
+    /** @type {{ text: string; }} */ (models.content[0]).text,
+    'fixture/first\nfixture/second\ninherit-parent',
+  );
   assert.deepEqual(models.details, { models: ['fixture/first', 'fixture/second', 'inherit-parent'] });
 
   for (const input of [{}, [], { action: 'set' }, { action: 'get', extra: true }]) {

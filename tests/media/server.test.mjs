@@ -60,10 +60,16 @@ test('the token page and feed expose only current files, with conditional pollin
     json.turns.map((turn) => turn.replyId),
     ['second', 'first'],
   );
-  assert.equal(json.turns[0].reply, 'Second reply');
-  assert.equal(json.turns[1].reply, 'First reply\n\nNext line');
-  assert.equal('excerpt' in json.turns[0], false);
-  assert.deepEqual(json.turns[0].items[0], {
+  assert.equal(
+    /** @type {{ replyId: string; reply: string; items: object[]; }} */ (json.turns[0]).reply,
+    'Second reply',
+  );
+  assert.equal(
+    /** @type {{ replyId: string; reply: string; items: object[]; }} */ (json.turns[1]).reply,
+    'First reply\n\nNext line',
+  );
+  assert.equal('excerpt' in /** @type {{ replyId: string; reply: string; items: object[]; }} */ (json.turns[0]), false);
+  assert.deepEqual(/** @type {{ replyId: string; reply: string; items: object[]; }} */ (json.turns[0]).items[0], {
     kind: 'image',
     mime: 'image/png',
     caption: 'before',

@@ -20,7 +20,7 @@ export const SUBTREE_TESTS = [
 
 const packedIsolation = ['--experimental-test-isolation=none', '--test-concurrency=1'];
 
-const nodeTest = [process.execPath, '--experimental-strip-types', '--disable-warning=ExperimentalWarning', '--test'];
+const nodeTest = ['--experimental-strip-types', '--disable-warning=ExperimentalWarning', '--test'];
 
 /** @param {string} file */
 function isPackedPiTest(file) {
@@ -63,7 +63,7 @@ const testEnvironment = Object.fromEntries(
 /** @param {string[]} args @param {string[]} files @returns {Promise<number>} */
 function runNodeTest(args, files) {
   return new Promise((resolve, reject) => {
-    const child = spawn(nodeTest[0], [...nodeTest.slice(1), ...args, ...files], {
+    const child = spawn(process.execPath, [...nodeTest, ...args, ...files], {
       cwd: repository,
       env: testEnvironment,
       stdio: 'inherit',

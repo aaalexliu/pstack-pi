@@ -32,7 +32,7 @@ function object(value) {
 export function parseSkill(text, destination) {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(text);
   assert.ok(match, `Missing YAML frontmatter: ${destination}`);
-  const document = parseDocument(match[1], { uniqueKeys: true, strict: true });
+  const document = parseDocument(/** @type {string} */ (match[1]), { uniqueKeys: true, strict: true });
   assert.equal(
     document.errors.length + document.warnings.length,
     0,
@@ -341,14 +341,16 @@ function dependencies(text, filename, inventory) {
     [...inventory.bySource.keys()].flatMap((source) => /^skills\/([^/]+)\/SKILL\.md$/u.exec(source)?.slice(1) ?? []),
   );
   for (const match of text.matchAll(/(?:^|[\s`(])\/(skill:)?([a-z0-9]+(?:-[a-z0-9]+)*)\b/gu)) {
-    if (match[1]) assert.ok(inventory.bySkillName.has(match[2]), `Missing skill dependency: ${match[2]}`);
-    else assert.ok(!sourceSkills.has(match[2]), `Unadapted skill command: /${match[2]}`);
+    if (match[1])
+      assert.ok(inventory.bySkillName.has(/** @type {string} */ (match[2])), `Missing skill dependency: ${match[2]}`);
+    else assert.ok(!sourceSkills.has(/** @type {string} */ (match[2])), `Unadapted skill command: /${match[2]}`);
   }
   for (const match of text.matchAll(/\*\*([a-z0-9-]+)\*\*(?=[^.\n]*\bskills?\b)/gu)) {
-    const name = match[1];
+    const name = /** @type {string} */ (match[1]);
     const skill =
-      /\bprinciple skills?\b/u.test(text.slice((match.index ?? 0) + match[0].length).split(/[.\n]/u)[0]) &&
-      !name.startsWith('principle-')
+      /\bprinciple skills?\b/u.test(
+        /** @type {string} */ (text.slice((match.index ?? 0) + match[0].length).split(/[.\n]/u)[0]),
+      ) && !name.startsWith('principle-')
         ? `principle-${name}`
         : name;
     assert.ok(inventory.bySkillName.has(skill), `Missing named skill dependency: ${skill}`);
@@ -358,9 +360,9 @@ function dependencies(text, filename, inventory) {
   const support = [
     ...text.matchAll(/`((?:(?:\.\.?\/)+(?:[^`\s]+)|(?:references|scripts|assets|playbooks)\/[^`\s]+))`/gu),
   ].map((match) => match[1]);
-  for (const target of [...links, ...support]) {
+  for (const target of /** @type {string[]} */ ([...links, ...support])) {
     if (/^(?:https?:|mailto:|#)/u.test(target)) continue;
-    const decoded = decodeURIComponent(target.split(/[?#]/u)[0]);
+    const decoded = decodeURIComponent(/** @type {string} */ (target.split(/[?#]/u)[0]));
     assert.ok(!/^(?:\/|~|[a-z]+:)/iu.test(decoded) && !decoded.includes('\\'), `Non-relative local link: ${target}`);
     const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(filename), decoded));
     const template = new RegExp(
@@ -379,7 +381,7 @@ function dependencies(text, filename, inventory) {
     `Package root token outside an agent prompt: ${filename}`,
   );
   for (const match of text.matchAll(/\{\{PSTACK_ROOT\}\}\/([^\s`)'"]+)/gu)) {
-    const ref = match[1].replace(/[.,;:]+$/u, '');
+    const ref = /** @type {string} */ (match[1]).replace(/[.,;:]+$/u, '');
     const shipped =
       inventory.byDestination.has(ref) ||
       (ref.endsWith('/') && [...inventory.byDestination.keys()].some((name) => name.startsWith(ref)));
@@ -463,7 +465,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       }),
     );
     assertPackInventory(
-      packed[0].files.map((file) => file.path),
+      /** @type {{ files: { path: string; }[]; }} */ (packed[0]).files.map((file) => file.path),
       inventory,
     );
     console.log(

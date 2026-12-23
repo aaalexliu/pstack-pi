@@ -101,7 +101,7 @@ test('an image printed only in the cut middle is found in the full-output file, 
     const cut = `Warning: truncated output\n\nhead${' '.repeat(300)}…truncated…${' '.repeat(300)}tail\n\n${notice}`;
     const result = await run.script([{ type: 'text', text: cut }], { fullOutputPath: path });
     assert.equal(
-      result.content[1].text,
+      /** @type {{ type: string; text: string; }} */ (result.content[1]).text,
       `head\n${printed({ ...shot, data: '[image data of shot.png: the image follows the output]' })}\ntail`,
     );
     assert.deepEqual(

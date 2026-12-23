@@ -92,6 +92,10 @@ export function registerCodemodeImages(pi: ExtensionAPI): void {
         ...missing.flatMap(({ path, image }) => [{ type: 'text' as const, text: `[Image read from ${path}]` }, image]),
       ];
     }
-    return { content, details: event.details, structuredContent: event.structuredContent };
+    return {
+      content,
+      details: event.details,
+      ...(event.structuredContent === undefined ? {} : { structuredContent: event.structuredContent }),
+    };
   });
 }

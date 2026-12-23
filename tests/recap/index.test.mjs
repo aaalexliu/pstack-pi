@@ -134,8 +134,8 @@ test('writes one recap with Haiku three minutes after a run settles', async (t) 
   t.mock.timers.tick(1);
   await flush();
   assert.deepEqual(pi.recaps(), ['The goal was to push the dotfiles, and it is done. Next, run the rebuild.']);
-  assert.deepEqual(pi.calls[0].model, haiku);
-  const prompt = pi.calls[0].context.messages[0].content;
+  assert.deepEqual(/** @type {Call} */ (pi.calls[0]).model, haiku);
+  const prompt = /** @type {{ content: string; }} */ (/** @type {Call} */ (pi.calls[0]).context.messages[0]).content;
   assert.match(prompt, /Session title: Committing current changes/);
   assert.match(prompt, /User: commit and push the dotfiles/);
   assert.match(prompt, /\[tool bash\] git push origin main/);
@@ -193,11 +193,11 @@ test('/recap writes one now and refuses while the agent works', async () => {
   const busy = harness({ idle: false });
   await busy.run('recap');
   assert.equal(busy.calls.length, 0);
-  assert.match(busy.notes[0], /wait until the agent finishes/);
+  assert.match(/** @type {string} */ (busy.notes[0]), /wait until the agent finishes/);
 
   const empty = harness({ branch: [] });
   await empty.run('recap');
-  assert.match(empty.notes[0], /no conversation/);
+  assert.match(/** @type {string} */ (empty.notes[0]), /no conversation/);
 });
 
 test('never arms outside the TUI', async (t) => {
@@ -222,7 +222,7 @@ test('a failed automatic recap warns once per session', async (t) => {
   }
   assert.equal(pi.calls.length, 2);
   assert.equal(pi.notes.length, 1);
-  assert.match(pi.notes[0], /could not write a recap/);
+  assert.match(/** @type {string} */ (pi.notes[0]), /could not write a recap/);
 });
 
 test('the renderer draws a dim recap line and skips malformed entries', () => {

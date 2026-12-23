@@ -52,7 +52,8 @@ test('packed real Pi shows the read images a codemode script prints as text, wit
     expectedRequests: 2,
     prompt: 'Look at the three PNG files.',
     setup: async (paths) => {
-      for (const [index, name] of names.entries()) await writeFile(join(paths.cwd, name), pngs[index]);
+      for (const [index, name] of names.entries())
+        await writeFile(join(paths.cwd, name), /** @type {Buffer<ArrayBuffer>} */ (pngs[index]));
       const settingsPath = join(paths.profile, 'settings.json');
       /** @type {object} */
       const settings = parseJson(await readFile(settingsPath, 'utf8'));
@@ -89,7 +90,10 @@ test('packed real Pi shows the read images a codemode script prints as text, wit
           check: (request) => {
             assert.ok(Array.isArray(request.messages));
             const after = request.messages.slice(request.messages.findIndex((message) => message.role === 'tool'));
-            const result = after[0];
+            const result =
+              /** @type {{ role: string; tool_call_id?: string; content: string | { type: string; text?: string; }[]; }} */ (
+                after[0]
+              );
             assert.equal(result.tool_call_id, 'script');
             const text = typeof result.content === 'string' ? result.content : JSON.stringify(result.content);
             assert.doesNotMatch(text, /[A-Za-z0-9+/]{100}/u, 'the script output holds no base64');

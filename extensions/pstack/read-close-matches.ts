@@ -29,11 +29,11 @@ function editDistanceAtMost(left: string, right: string, max: number): number | 
     const current = [i];
     for (let j = 1; j <= right.length; j++) {
       const cost = left[i - 1] === right[j - 1] ? 0 : 1;
-      current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost);
+      current[j] = Math.min(previous[j]! + 1, current[j - 1]! + 1, previous[j - 1]! + cost);
     }
     previous = current;
   }
-  const distance = previous[right.length];
+  const distance = previous[right.length]!;
   return distance <= max ? distance : undefined;
 }
 
@@ -149,8 +149,8 @@ async function closeMatchNote(text: string, input: unknown, cwd: string): Promis
   if (!listed) return undefined;
   // Rank the first missing segment. Ranking the leaf against a higher folder
   // suggests a different file, and misses a close folder name.
-  const matches = rankNames(listed.names, segments[0]);
-  const leaf = segments[segments.length - 1];
+  const matches = rankNames(listed.names, segments[0]!);
+  const leaf = segments[segments.length - 1]!;
   if (
     segments.length > 1 &&
     listed.directories.has(leaf) &&

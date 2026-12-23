@@ -204,7 +204,10 @@ function requestUserText(run) {
   assert.ok(request && Array.isArray(request.messages));
   const users = request.messages.filter((message) => message.role === 'user');
   assert.equal(users.length, 1);
-  const content = users[0].content;
+  const content =
+    /** @type {{ role: string; tool_call_id?: string; content: string | { type: string; text?: string; }[]; }} */ (
+      users[0]
+    ).content;
   assert.ok(Array.isArray(content));
   return content
     .map((block) => {

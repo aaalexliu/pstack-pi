@@ -63,7 +63,7 @@ async function startAndPrompt(/** @type {object} */ modelRegistry, hasUI = true,
     for (const handler of handlers.before_agent_start ?? []) await handler(event, ctx);
     promptSections.push(sections);
   }
-  return { notes, sections: promptSections[0], promptSections };
+  return { notes, sections: /** @type {Record<string, string>} */ (promptSections[0]), promptSections };
 }
 
 const deadSection = (/** @type {Record<string, string>} */ sections) =>
@@ -75,12 +75,15 @@ test('a dead stored login warns the user and the agent, naming the provider, its
   );
 
   assert.equal(notes.length, 1);
-  assert.equal(notes[0].level, 'warning');
-  assert.match(notes[0].text, /xai login is dead: OAuth refresh failed for xai: .*invalid_grant/);
-  assert.match(notes[0].text, /`pi auth login xai`/);
-  assert.doesNotMatch(notes[0].text, /anthropic/);
+  assert.equal(/** @type {{ text: string; level: string; }} */ (notes[0]).level, 'warning');
+  assert.match(
+    /** @type {{ text: string; level: string; }} */ (notes[0]).text,
+    /xai login is dead: OAuth refresh failed for xai: .*invalid_grant/,
+  );
+  assert.match(/** @type {{ text: string; level: string; }} */ (notes[0]).text, /`pi auth login xai`/);
+  assert.doesNotMatch(/** @type {{ text: string; level: string; }} */ (notes[0]).text, /anthropic/);
 
-  const [line, ...rest] = deadSection(sections);
+  const [line, ...rest] = /** @type {[string, ...string[]]} */ (deadSection(sections));
   assert.deepEqual(rest, []);
   assert.match(line, /xai login is dead \(OAuth refresh failed for xai: .*invalid_grant/);
   assert.match(line, /`pi auth login xai`/);
@@ -106,8 +109,11 @@ test('without a UI, as in `pi -p` and subagents, only the agent hears of a dead 
 test('a stored credential that resolves to nothing counts as dead, as `pi auth check` says not_ready', async () => {
   const { notes, sections } = await startAndPrompt(registry({ stored: ['xai'], unresolved: ['xai'] }));
   assert.equal(notes.length, 1);
-  assert.match(notes[0].text, /xai login is dead: Pi could not resolve the stored credential/);
-  assert.match(deadSection(sections)[0], /xai login is dead .*`pi auth login xai`/);
+  assert.match(
+    /** @type {{ text: string; level: string; }} */ (notes[0]).text,
+    /xai login is dead: Pi could not resolve the stored credential/,
+  );
+  assert.match(/** @type {string} */ (deadSection(sections)[0]), /xai login is dead .*`pi auth login xai`/);
 });
 
 test('a slow check holds back no other result, and a dead login found after the 3 second wait reaches the next prompt', async () => {
@@ -121,7 +127,9 @@ test('a slow check holds back no other result, and a dead login found after the 
     2,
   );
 
-  const [first, second] = promptSections.map((sections) => deadSection(sections).join('\n'));
+  const [first, second] = /** @type {[string, string]} */ (
+    promptSections.map((sections) => deadSection(sections).join('\n'))
+  );
   assert.match(first, /xai login is dead/);
   assert.doesNotMatch(first, /anthropic/);
   assert.match(second, /xai login is dead/);

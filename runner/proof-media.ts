@@ -68,7 +68,7 @@ export async function proofMedia(argv: string[], o: { config?: Config; fetchFn?:
 }
 
 async function fetchProof(argv: string[]): Promise<void> {
-  const [prUrl] = argv;
+  const [prUrl = ''] = argv;
   if (argv.length !== 1 || !/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(prUrl)) throw new Usage(USAGE);
   const body = execFileSync('gh', ['pr', 'view', prUrl, '--json', 'body', '--jq', '.body'], { encoding: 'utf8' });
   const links = [

@@ -93,13 +93,13 @@ test('refreshes go back to the file the credential came from', async () => {
   const base = new MemoryStore({ anthropic: personal });
   const empty = file(undefined);
   await routeCredentials(base, empty, owned).modify('anthropic', refresh);
-  assert.equal(base.data.anthropic.access, 'personal+');
+  assert.equal(/** @type {Credential} */ (base.data.anthropic).access, 'personal+');
   assert.equal(empty.get()?.data.anthropic, undefined);
 
   const own = new MemoryStore({ anthropic: clientA });
   await routeCredentials(base, file(own), owned).modify('anthropic', refresh);
-  assert.equal(own.data.anthropic.access, 'client-a+');
-  assert.equal(base.data.anthropic.access, 'personal+');
+  assert.equal(/** @type {Credential} */ (own.data.anthropic).access, 'client-a+');
+  assert.equal(/** @type {Credential} */ (base.data.anthropic).access, 'personal+');
 });
 
 test('logout inside the profile removes only the profile login', async () => {
@@ -266,7 +266,7 @@ test('session_start swaps the store and base URLs inside the profile, exports it
     'logging in turns the base URL on without a restart',
   );
   await rm(join(agentDir, 'pstack-pi/profiles/client-a/auth.json'));
-  MemoryStore.byPath[join(agentDir, 'pstack-pi/profiles/client-a/auth.json')].data = {}; // Pi's file store rereads the file
+  /** @type {MemoryStore} */ (MemoryStore.byPath[join(agentDir, 'pstack-pi/profiles/client-a/auth.json')]).data = {}; // Pi's file store rereads the file
   await emit('turn_start', {}, ctx(repo));
   assert.equal(
     providerCalls.at(-1),
@@ -299,5 +299,9 @@ test('every read, login and logout reports whether the profile has its own login
     'anthropic true',
     'anthropic false',
   ]);
-  assert.equal(base.data.anthropic.access, 'personal+', 'a declined profile refresh still refreshes the default login');
+  assert.equal(
+    /** @type {Credential} */ (base.data.anthropic).access,
+    'personal+',
+    'a declined profile refresh still refreshes the default login',
+  );
 });

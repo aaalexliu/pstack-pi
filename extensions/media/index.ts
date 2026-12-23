@@ -88,7 +88,7 @@ export default function media(
           const matches = sources.filter(
             (source) => source.caption === item.caption && source.path.endsWith(`/${item.name}`),
           );
-          return { ...item, path: item.path ?? (matches.length === 1 ? matches[0].path : undefined) };
+          return { ...item, path: item.path ?? (matches.length === 1 ? matches[0]!.path : undefined) };
         }),
         reply: replyText(branch, turn.replyId),
       };

@@ -31,5 +31,5 @@ export const tables = {
 /** The top-level fields of the `Config` type, read from the source. Nested fields such as `models.lead` do not count. */
 export function configFields(): string[] {
   const type = /^export type Config = \{\n(.*?)^\};$/ms.exec(runner)?.[1] ?? '';
-  return [...type.matchAll(/^ {2}(\w+)\??:/gm)].map((m) => m[1]);
+  return [...type.matchAll(/^ {2}(\w+)\??:/gm)].map((m) => m[1]!);
 }
