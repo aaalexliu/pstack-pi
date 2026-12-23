@@ -34,7 +34,7 @@ In files that are not tests, a function may have a complexity of 10, 50 lines an
 
 ## No comments
 
-Our `.ts` and `.mjs` files hold no comments. `npm run lint:comments`, the second half of `npm run lint`, refuses them with the rule in `scripts/no-comments.mjs`, in the files `eslint.no-comments.config.mjs` lists. It runs apart from the other rules so that `--no-inline-config` can apply: a directive in the file cannot switch it off. Say what the code does in a name or a type. Say why it does it, such as an incident, a limit or a trap, in a test's title or a line of the README that covers the file. Do not move a comment into a string constant.
+Our `.ts` and `.mjs` files hold no comments. `npm run lint:comments`, the second half of `npm run lint`, refuses them with the rule in `scripts/no-comments.mjs`. It runs apart from the other rules so that `--no-inline-config` can apply: a directive in the file cannot switch it off. Say what the code does in a name or a type. Say why it does it, such as an incident, a limit or a trap, in a test's title or a line of the README that covers the file. Do not move a comment into a string constant.
 
 Four forms stay: a `#!` first line, a bare `// @ts-expect-error`, a bare `// eslint-disable-next-line <rules>`, and, in a `.mjs` file, a doc block that holds only type tags with their types and names.
 

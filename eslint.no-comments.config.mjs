@@ -6,9 +6,5 @@ import { noComments } from './scripts/no-comments.mjs';
 export default defineConfig([
   notOurs,
   { files: ['**/*.ts'], languageOptions: { parser: tseslint.parser } },
-  {
-    files: ['*.mjs', 'runner/**', 'tests/**', 'scripts/**', 'extensions/**'],
-    plugins: { local: { rules: { 'no-comments': noComments } } },
-    rules: { 'local/no-comments': 'error' },
-  },
+  { plugins: { local: { rules: { 'no-comments': noComments } } }, rules: { 'local/no-comments': 'error' } },
 ]);
