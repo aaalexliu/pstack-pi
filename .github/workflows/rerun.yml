@@ -1,0 +1,30 @@
+name: Rerun macos without a machine
+
+on:
+  workflow_run:
+    workflows: [Check]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Rerun the macos job if GitHub gave it no machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: repos/${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          job="$(gh api "$REPO/actions/runs/$RUN_ID/jobs" --jq '.jobs[] | select(.name == "macos" and .conclusion == "cancelled") | .id')"
+          if [ -z "$job" ]; then echo "macos was not cancelled"; exit; fi
+          why="$(gh api "$REPO/check-runs/$job/annotations" --jq '.[].message')"
+          echo "$why"
+          case "$why" in
+            *"not acquired by Runner"*) gh api --method POST "$REPO/actions/jobs/$job/rerun" ;;
+          esac
