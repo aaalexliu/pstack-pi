@@ -26,7 +26,7 @@ fi
 if [ "${1:-}" = allow ]; then exec "$bin" --lang ts --update-allow "$list"; fi
 
 if ! "$bin" --lang ts --allow "$list"; then
-  echo "deslop: fix the structure each finding names; TESTING.md, "Code structure", says how. A finding added to $list fails CI." >&2
+  echo "deslop: fix the structure each finding names; \"Code structure\" in TESTING.md says how. A finding added to $list fails CI." >&2
   exit 1
 fi
 now=$(mktemp)
