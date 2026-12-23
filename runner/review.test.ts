@@ -273,6 +273,13 @@ test('the first review on a PR refused for a missing at_base does not count towa
   assert.equal(two.review(['7', '--round', '3', '--trigger', 'fix']).code, 1);
 });
 
+test('a round after refused reviews still starts from the last head whose review was accepted, so it sees the fix', () => {
+  const refused = posted(2, 'must-fix', 'fix', '').replace('e'.repeat(40), 'f'.repeat(40));
+  const t = setup('clean', { reviews: [posted(1, 'must-fix', 'first'), refused, refused] });
+  assert.equal(t.review(['7', '--round', '2', '--trigger', 'fix']).code, 0);
+  assert.match(t.pi().at(-1)!, /Last reviewed head: e{40}\./);
+});
+
 test('a cut review refused for a missing at_base does not kill the work: the cut round runs again', () => {
   const t = setup('clean', { reviews: [...threeMustFix, posted(4, 'must-fix', 'cut', '')] });
   assert.equal(t.review(['7', '--round', '4', '--trigger', 'cut']).code, 0);
@@ -482,7 +489,7 @@ test('a rebase round names the merge base it sits on', () => {
 });
 
 test('a later round names the head the last runner-review record reviewed, so the reviewer can read what changed since', () => {
-  const old = (sha: string) => `runner-review v1\nverdict: must-fix\ncaused_must_fix: 1\nhead: ${sha}\nround: 1\n\n[]`;
+  const old = (sha: string) => posted(1, 'must-fix', 'first').replace('e'.repeat(40), sha);
   const t = setup('clean', { reviews: [old('e'.repeat(40)), 'Looks good to me.', old('f'.repeat(40))] });
   const r = t.review(['7', '--round', '2', '--trigger', 'fix']);
   assert.equal(r.code, 0, r.err);

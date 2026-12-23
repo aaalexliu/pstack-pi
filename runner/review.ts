@@ -232,7 +232,8 @@ if (!joined) {
 const sessionId = joined?.sessionId ?? randomUUID();
 const name = `review ${work.key} PR ${head.number} round ${round}`;
 // The reviewer reads the diff file by file against the base, and a later round starts from the last head reviewed.
-const lastHead = round > 1 ? past.map((r) => r.head).filter(Boolean).at(-1) : undefined;
+// A refused review does not move that start, or the next one would see an empty diff and pass a fix nobody read.
+const lastHead = round > 1 ? all.filter((body) => !withoutBase(body).length).map((body) => fields(body).head).filter(Boolean).at(-1) : undefined;
 const facts = `round ${round}, trigger ${fullTrigger}. Head commit: ${head.headRefOid}. asked_by: ${askedBy}. Base commit: ${head.baseRefOid}.${lastHead ? ` Last reviewed head: ${lastHead}.` : ''} ${repro}`;
 const task = (goals.length ? [
   `Review PR ${head.url} for ${goals.map((s) => s.identifier).join(' and ')}, part of ${work.key}, ${facts} Goal: ${goals.map((s) => `${s.title} (${s.url})`).join('; ')}. Follow ${REVIEW_PROMPT}.`,
