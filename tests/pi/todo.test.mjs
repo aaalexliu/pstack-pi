@@ -23,7 +23,8 @@ test('packed real Pi persists and updates pstack todos', async () => {
           check: (request) => {
             assert.ok(Array.isArray(request.tools));
             const { tools } = request;
-            assert.ok(tools.some((tool) => tool.function.name === 'pstack_todo'));
+            const names = tools.map((tool) => tool.function.name);
+            assert.ok(names.includes('pstack_todo'));
             for (const name of ['pstack_todo', 'pstack_config']) {
               const tool = tools.find((candidate) => candidate.function.name === name);
               assert.ok(tool, `Missing tool ${name}`);
