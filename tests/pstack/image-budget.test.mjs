@@ -2,15 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import pstack from '../../extensions/pstack/index.ts';
 
-// Anthropic turns down a request over 32 MB; the hub reported 32,000,000 bytes.
-const requestLimit = 32_000_000;
+const ANTHROPIC_REQUEST_LIMIT_BYTES = 32_000_000;
 const MB = 1024 * 1024;
+const LARGEST_SHOT_SEEN = 3.4 * MB;
+const RETINA_SHOT_AFTER_PI_RESIZE = 1.6 * MB;
 
 /** @typedef {{ type: string, text?: string, data?: string, [field: string]: unknown }} Block */
 /** @typedef {{ role: string, content: string | Block[], [field: string]: unknown }} Message */
 /** @typedef {(event: object, ctx: object) => Promise<{ messages?: Message[] } | undefined>} Handler */
 
-/** The messages Pi sends after every `context` handler the pstack extension registers. */
 function contextHandlers() {
   /** @type {Handler[]} */
   const handlers = [];
@@ -43,14 +43,11 @@ const blocks = ({ content }) => (Array.isArray(content) ? content : []);
 /** @param {number} bytes @param {string} fill */
 const imageData = (bytes, fill) => fill.repeat(bytes);
 
-/**
- * A lead's session: a prompt, then one `read` of a screenshot per turn.
- * @param {string[]} shots base64 data of each screenshot, oldest first
- */
-function session(shots) {
+/** @param {string[]} shotsOldestFirst */
+function session(shotsOldestFirst) {
   /** @type {Message[]} */
   const messages = [{ role: 'user', content: 'Prove the card in the VM.', timestamp: 0 }];
-  shots.forEach((data, index) => {
+  shotsOldestFirst.forEach((data, index) => {
     const id = `read-${index}`;
     messages.push({
       role: 'assistant',
@@ -77,17 +74,16 @@ const images = (messages) => messages.flatMap((message) => blocks(message).filte
 /** @param {Message[]} messages */
 const requestBytes = (messages) => Buffer.byteLength(JSON.stringify(messages));
 
-test('a session of 40 full-size screenshots sends a request under 32 MB that ends with the newest shot', async () => {
+test('a session of 40 screenshots of 3.4 MB, the largest one ALE-243 sent under the 4.5 MB Pi allows, sends a request under 32 MB that ends with the newest shot', async () => {
   const send = contextHandlers();
-  // Pi resizes each image to at most 4.5 MB of base64; the ALE-243 lead's largest was 3.4 MB.
-  const old = imageData(3.4 * MB, 'A');
-  const newest = imageData(3.4 * MB, 'B');
+  const old = imageData(LARGEST_SHOT_SEEN, 'A');
+  const newest = imageData(LARGEST_SHOT_SEEN, 'B');
   const shots = [...Array.from({ length: 39 }, () => old), newest];
-  assert.ok(requestBytes(session(shots)) > requestLimit, 'the session itself is past the limit');
+  assert.ok(requestBytes(session(shots)) > ANTHROPIC_REQUEST_LIMIT_BYTES, 'the session itself is past the limit');
 
   const sent = await send(session(shots));
 
-  assert.ok(requestBytes(sent) < requestLimit, `request is ${requestBytes(sent)} bytes`);
+  assert.ok(requestBytes(sent) < ANTHROPIC_REQUEST_LIMIT_BYTES, `request is ${requestBytes(sent)} bytes`);
   assert.equal(sent.length, session(shots).length, 'every message and tool result is still sent');
   assert.equal(images(sent).at(-1)?.data, newest, 'the newest screenshot is sent whole');
   const note = blocks(/** @type {Message} */ (sent[2])).find(
@@ -98,7 +94,7 @@ test('a session of 40 full-size screenshots sends a request under 32 MB that end
 
 test('a session under the image budget sends every screenshot', async () => {
   const send = contextHandlers();
-  const shots = Array.from({ length: 8 }, (_, index) => imageData(1.6 * MB, String(index)));
+  const shots = Array.from({ length: 8 }, (_, index) => imageData(RETINA_SHOT_AFTER_PI_RESIZE, String(index)));
 
   const sent = await send(session(shots));
 
@@ -110,15 +106,16 @@ test('a session under the image budget sends every screenshot', async () => {
 
 test('new screenshots past the budget change the earlier request only once every few shots', async () => {
   const send = contextHandlers();
-  // A Retina shot after Pi's resize is about 1.6 MB of base64.
-  const shots = Array.from({ length: 40 }, (_, index) => imageData(1.6 * MB, String.fromCharCode(65 + (index % 26))));
+  const shots = Array.from({ length: 40 }, (_, index) =>
+    imageData(RETINA_SHOT_AFTER_PI_RESIZE, String.fromCharCode(65 + (index % 26))),
+  );
   let previous = await send(session(shots.slice(0, 1)));
   let prefixChanges = 0;
   let overBudget = 0;
   for (let count = 2; count <= shots.length; count++) {
     const sent = await send(session(shots.slice(0, count)));
-    assert.ok(requestBytes(sent) < requestLimit);
-    if (count * 1.6 > 16) overBudget++;
+    assert.ok(requestBytes(sent) < ANTHROPIC_REQUEST_LIMIT_BYTES);
+    if (count * RETINA_SHOT_AFTER_PI_RESIZE > 16 * MB) overBudget++;
     if (JSON.stringify(sent.slice(0, previous.length)) !== JSON.stringify(previous)) prefixChanges++;
     previous = sent;
   }

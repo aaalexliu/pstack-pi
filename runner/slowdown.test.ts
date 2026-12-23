@@ -27,16 +27,6 @@ type GraphQL = {
   };
 };
 
-/**
- * A Mac on fake tools. `vm_stat`, `sysctl`, `top`, `ps`, `lsof`, `launchctl`, `tmux` and `memory_pressure` print
- * what the files in `dir` say, and each run of slowdown.ts gets its own clock. The processes:
- * - 101 node, in the checkout of ALE-7, and 102 Chrome for Testing, its child, running in /
- * - 201 cass, run by the launchd agent local.cass-index
- * - 301 next-server in the scratch folder /private/tmp/ale-1244-rr2
- * - 401 vim, in a tmux pane whose shell is 400, in the home folder
- * - 581 fseventsd, root's, so not in this user's `ps`
- * - 501 OrbStack Helper, in ALE-7's checkout but shared, under 500 OrbStack, the app launchd started
- */
 function setup() {
   const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'slowdown-test-')));
   const bin = path.join(dir, 'bin'),
@@ -92,7 +82,6 @@ function setup() {
     }),
   );
   const backpressure = file('runner-backpressure');
-  /** A fake Linear: the issues filed, by title, and each comment, by issue id. */
   const linear = {
     down: false,
     issues: [] as { id: string; title: string; description: string; input: Record<string, unknown> }[],
@@ -142,9 +131,8 @@ function setup() {
     logs: file('logs'),
     linear,
     tmux: path.join(bin, 'tmux'),
-    /** Runs one step `minutes` after T0 with vm_stat's running swap-in total at `swapins`, and returns its log line. */
-    run: async (minutes: number, swapins: number, level = 1) => {
-      writeFileSync(file('swapins'), String(swapins));
+    run: async (minutesAfterT0: number, totalSwapins: number, level = 1) => {
+      writeFileSync(file('swapins'), String(totalSwapins));
       writeFileSync(file('level'), String(level));
       Object.assign(process.env, {
         TZ: 'America/New_York',
@@ -155,7 +143,7 @@ function setup() {
         SLOWDOWN_LOG_DIR: file('logs'),
         HEAVY_SLOT_LOCK: file('heavy-slot.lock'),
       });
-      return step(loadConfig(file('config.json')), T0 + minutes * 60_000, fetchFn);
+      return step(loadConfig(file('config.json')), T0 + minutesAfterT0 * 60_000, fetchFn);
     },
     slowed: () => (existsSync(backpressure) ? readFileSync(backpressure, 'utf8') : null),
   };
@@ -225,7 +213,6 @@ test('two calm readings delete the backpressure file, and one does not', async (
   await t.run(1, 300_000);
   await t.run(2, 600_000);
   assert.ok(t.slowed());
-  // Swap-ins stop. At minute 3 the window still reaches back to minute 0: 600,000 pages over 3 minutes.
   assert.match(await t.run(3, 600_000), /over: swap-ins ran 200,000 pages a minute over the last 3 minutes/);
   assert.match(await t.run(5, 600_000), /under the limits/);
   assert.ok(t.slowed(), 'one calm reading keeps it');
@@ -244,19 +231,24 @@ test('critical memory pressure twice in a row counts as slowed down, and warn do
 });
 
 const host = os.hostname().replace(/\..*$/, '');
-/** Runs one step a minute from `from` to `to`, with swap-ins growing by `perMinute` from `start`. */
-async function swap(t: ReturnType<typeof setup>, from: number, to: number, start: number, perMinute: number) {
+async function runEachMinute(
+  t: ReturnType<typeof setup>,
+  from: number,
+  to: number,
+  startTotal: number,
+  perMinute: number,
+) {
   const said: string[] = [];
-  for (let m = from; m <= to; m++) said.push(await t.run(m, start + (m - from) * perMinute));
+  for (let m = from; m <= to; m++) said.push(await t.run(m, startTotal + (m - from) * perMinute));
   return said;
 }
 
 test('a slowdown files one fix ticket once it lasts 15 minutes, and none before', async () => {
   const t = setup();
-  await swap(t, 0, 12, 0, 300_000);
+  await runEachMinute(t, 0, 12, 0, 300_000);
   assert.ok(t.slowed());
   assert.equal(t.linear.issues.length, 0, '10 minutes in, nothing is filed');
-  const said = await swap(t, 13, 19, 13 * 300_000, 300_000);
+  const said = await runEachMinute(t, 13, 19, 13 * 300_000, 300_000);
   assert.equal(t.linear.issues.length, 1);
   assert.match(said[4]!, /; filed ALE-900$/, 'at minute 17, 15 minutes after the slowdown began at minute 2');
   const [issue] = t.linear.issues as [
@@ -291,7 +283,7 @@ test('a slowdown files one fix ticket once it lasts 15 minutes, and none before'
 test('a second slowdown the same day files the ticket, a third comments on it, and a new day files a new one', async () => {
   const t = setup();
   const episode = async (m: number, total: number) => {
-    await swap(t, m, m + 2, total, 900_000);
+    await runEachMinute(t, m, m + 2, total, 900_000);
     assert.ok(t.slowed());
     await t.run(m + 5, total + 1_800_000);
     await t.run(m + 6, total + 1_800_000);
@@ -313,10 +305,10 @@ test('a second slowdown the same day files the ticket, a third comments on it, a
     ['ALE-900'],
   );
   assert.match(t.linear.comments[0]!.body, /it is slowdown 3 of 2026-12-17\.\n\n# Slowdown at/);
-  // 10 hours on, past midnight: the day's count starts again, so the first short slowdown files nothing.
-  total = await episode(600, total);
+  const pastMidnight = 600;
+  total = await episode(pastMidnight, total);
   assert.equal(t.linear.issues.length, 1);
-  await swap(t, 610, 627, total, 900_000);
+  await runEachMinute(t, 610, 627, total, 900_000);
   assert.deepEqual(
     t.linear.issues.map((i) => i.title),
     [`${host} slowdown: 2026-12-17`, `${host} slowdown: 2026-12-18`],
@@ -326,7 +318,7 @@ test('a second slowdown the same day files the ticket, a third comments on it, a
 test('a fix ticket Linear refuses is filed by the next run', async () => {
   const t = setup();
   t.linear.down = true;
-  const said = await swap(t, 0, 17, 0, 300_000);
+  const said = await runEachMinute(t, 0, 17, 0, 300_000);
   assert.match(said.at(-1)!, /; could not file the fix ticket: Linear 500/);
   t.linear.down = false;
   assert.match(await t.run(18, 18 * 300_000), /; filed ALE-900$/);

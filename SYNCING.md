@@ -14,11 +14,13 @@ The manifest and lock use strict version 3. Version 2 also copied Pi-owned files
 
 `npm run check:content` scans `additions/` with the generated folders. It fails on any of these:
 
-- A path other than `additions/agents/<name>.md`, `additions/skills/<name>/SKILL.md`, or `additions/skills/<name>/references/<file>.md`.
+- A path other than `additions/agents/<name>.md`, `additions/skills/<name>/SKILL.md`, `additions/skills/<name>/references/<file>.md`, or `additions/skills/<name>/scripts/<file>`.
 - An executable, symlinked, or special file.
 - A skill or agent name that another shipped skill or agent already uses.
 - A support file with no `SKILL.md` beside it.
 - A file missing from `package.json`, or a skill missing from its `pi.skills` list.
+
+It treats a skill's `scripts/` as code, not instructions: it does not scan them for skill and tool names, and a generated one may be executable.
 
 ## Check or regenerate the current pin
 

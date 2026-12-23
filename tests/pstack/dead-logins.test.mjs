@@ -6,11 +6,7 @@ const xaiRefreshError = new Error('OAuth refresh failed for xai', {
   cause: new Error('xAI OAuth token refresh failed (HTTP 400): invalid_grant: Invalid or unknown refresh token'),
 });
 
-/**
- * Pi's model registry with logins: `stored` logins sit in auth.json, `dead` ones throw on resolve, `unresolved` ones resolve
- * to nothing, as a stored `!command` key that fails does, and `slowMs` delays a provider's answer. The rest come from the environment.
- * @param {{ stored: string[], dead?: Record<string, Error>, unresolved?: string[], slowMs?: Record<string, number> }} logins
- */
+/** @param {{ stored: string[], dead?: Record<string, Error>, unresolved?: string[], slowMs?: Record<string, number> }} logins */
 function registry({ stored, dead = {}, unresolved = [], slowMs = {} }) {
   return {
     getAll: () =>
@@ -29,7 +25,6 @@ function registry({ stored, dead = {}, unresolved = [], slowMs = {} }) {
   };
 }
 
-/** Starts a session with the pstack extension and sends `prompts` prompts; returns what the user saw and each prompt's sections. */
 async function startAndPrompt(/** @type {object} */ modelRegistry, hasUI = true, prompts = 1) {
   /** @type {Record<string, ((event: object, ctx: object) => unknown)[]>} */
   const handlers = {};
@@ -106,7 +101,7 @@ test('without a UI, as in `pi -p` and subagents, only the agent hears of a dead 
   assert.equal(deadSection(sections).length, 1);
 });
 
-test('a stored credential that resolves to nothing counts as dead, as `pi auth check` says not_ready', async () => {
+test('a stored credential that resolves to nothing, as a `!command` key that fails does, counts as dead, as `pi auth check` says not_ready', async () => {
   const { notes, sections } = await startAndPrompt(registry({ stored: ['xai'], unresolved: ['xai'] }));
   assert.equal(notes.length, 1);
   assert.match(

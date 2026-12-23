@@ -27,11 +27,8 @@ function handler() {
 
 const onResult = handler();
 
-/**
- * Run a command through Pi's real bash tool and pass its result through the hook.
- * @param {string} command
- */
-async function run(command) {
+/** @param {string} command */
+async function runRealBashThenHook(command) {
   const cwd = await mkdtemp(join(tmpdir(), 'bash-head-tail-'));
   try {
     const tool = createBashTool(cwd);
@@ -59,7 +56,7 @@ function text(result) {
 }
 
 test('a long diff keeps its first and last lines around a marker', async () => {
-  const { before, after } = await run('for i in $(seq 1 5000); do echo "line $i"; done');
+  const { before, after } = await runRealBashThenHook('for i in $(seq 1 5000); do echo "line $i"; done');
   assert.ok(before.details.truncation.truncated);
   assert.doesNotMatch(text(before), /^line 1\n/u);
   const path = before.details.fullOutputPath;
@@ -80,7 +77,7 @@ test('a long diff keeps its first and last lines around a marker', async () => {
 });
 
 test('the byte cap splits evenly and the result stays inside it', async () => {
-  const { before, after } = await run('for i in $(seq 1 1500); do printf "%04d %0194d\\n" $i 0; done');
+  const { before, after } = await runRealBashThenHook('for i in $(seq 1 1500); do printf "%04d %0194d\\n" $i 0; done');
   assert.equal(before.details.truncation.truncatedBy, 'bytes');
   const shown = text(after);
   const [head, tail] = /** @type {[string, string]} */ (shown.split(/\n\n\[\.\.\. .*\]\n\n/u));
@@ -96,7 +93,7 @@ test('the byte cap splits evenly and the result stays inside it', async () => {
 });
 
 test('the exit status stays after the tail', async () => {
-  const { before, after } = await run('seq 1 3000; exit 3');
+  const { before, after } = await runRealBashThenHook('seq 1 3000; exit 3');
   assert.equal(before.isError, true);
   assert.match(text(before), /Command exited with code 3$/u);
   assert.match(text(after), /\n3000\n\nCommand exited with code 3$/u);
@@ -104,7 +101,7 @@ test('the exit status stays after the tail', async () => {
 });
 
 test('one long line is cut on character boundaries', async () => {
-  const { after } = await run(`node -e 'process.stdout.write("x" + "é".repeat(40000) + "x")'`);
+  const { after } = await runRealBashThenHook(`node -e 'process.stdout.write("x" + "é".repeat(40000) + "x")'`);
   const shown = text(after);
   assert.doesNotMatch(shown, /\uFFFD/u);
   assert.match(
@@ -115,7 +112,7 @@ test('one long line is cut on character boundaries', async () => {
 });
 
 test('a short line next to a long line does not empty a half', async () => {
-  const { after } = await run(
+  const { after } = await runRealBashThenHook(
     `node -e 'process.stdout.write("BEGIN!\\n" + "é".repeat(20000) + "\\n" + "ü".repeat(20000) + "\\nEND\\n")'`,
   );
   const shown = text(after);
@@ -128,7 +125,7 @@ test('a short line next to a long line does not empty a half', async () => {
 });
 
 test('short output passes through unchanged', async () => {
-  const { after } = await run('echo hi');
+  const { after } = await runRealBashThenHook('echo hi');
   assert.equal(after, undefined);
 });
 
@@ -149,7 +146,7 @@ test('other tools pass through unchanged', async () => {
 });
 
 test('a missing full output file leaves the result alone', async () => {
-  const { before } = await run('seq 1 3000');
+  const { before } = await runRealBashThenHook('seq 1 3000');
   await rm(before.details.fullOutputPath);
   const event = {
     type: 'tool_result',

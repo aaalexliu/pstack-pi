@@ -33,7 +33,6 @@ export async function startProvider({ text = FIXTURE_TEXT, mode = 'text', script
     });
     void (async () => {
       try {
-        // A killed client's socket closes a few ticks after its process exits; give it a moment before calling overlap a bug.
         for (let waited = 0; activeRequests > 1 && waited < 500; waited += 10) await delay(10);
         assert.equal(activeRequests, 1, 'Overlapping fixture requests');
         assert.equal(request.method, 'POST');

@@ -11,10 +11,9 @@ const BASE_TIP = 'b'.repeat(40);
 const MERGE_BASE = 'c'.repeat(40);
 const LEAD = '11111111-2222-3333-4444-555555555555';
 const REPRO = '7'.repeat(40);
-// Commits GitHub knows outside the PR: one already on the base, behind its tip, and one on a branch that left the base.
-const ON_BASE = '5'.repeat(40);
-const OFF_BASE = '6'.repeat(40);
-const REVIEWED = '2026-12-22T10:00:00Z';
+const BEHIND_BASE_TIP = '5'.repeat(40);
+const ON_BRANCH_THAT_LEFT_BASE = '6'.repeat(40);
+const REVIEWED_AT = '2026-12-22T10:00:00Z';
 const PR = {
   url: 'https://github.com/owner/repo/pull/7',
   number: 7,
@@ -47,29 +46,24 @@ const SUB_ISSUES = [
   },
 ];
 
-/**
- * A fake `gh` that serves one PR and its reviews from files, and a fake `pi` reviewer that posts a record the way
- * prompts/review.md says, built from its own --session-id and the facts in its task. STUB_REVIEW bends that record:
- * `must-fix`, `no-base` (a must-fix that does not say what the base does), `other-head` (it reviewed some other commit), `none` (it posted nothing), or `wait` (it posts only once the
- * test writes the `go` file). Each start appends its session id to pi.log. Linear, reached through a
- * fetch the command loads with --import, serves ALE-9's sub-issues, or a 500 with `linear: 'down'`. `reviews` seeds the PR's earlier reviews,
- * all submitted at REVIEWED, and `edited` is when the PR body was last edited.
- * `slowPs` makes each `ps` take 0.3 s, as on a loaded Mac.
- * `git` makes the lead's worktree a git checkout with `origin` at that url, on the PR's branch, whose two commits are the PR's
- * (`tips`, oldest first), on a base commit that adds `git.base` and that GitHub's compare names as the merge base;
- * GitHub shows the older one as the PR head for the first `lag` reads of the PR, as after a push. The newer commit adds `git.files`. `files` are written under the temp folder. In the body and in both kinds of file,
- * `{dir}` stands for the temp folder, so `{dir}/job-ale-9-thing` is the lead's checkout.
- */
+type Stub =
+  'clean' | 'must-fix' | 'must-fix-without-at-base' | 'reviews-other-head' | 'posts-nothing' | 'waits-for-go-file';
+
 function setup(
-  stub = 'clean',
+  stub: Stub = 'clean',
   o: {
     body?: string;
     linear?: 'down';
     reviews?: string[];
-    edited?: string | undefined;
+    bodyEditedAt?: string | undefined;
     slowPs?: boolean;
     files?: Record<string, string>;
-    git?: { origin: string; lag: number; base?: Record<string, string>; files?: Record<string, string> };
+    git?: {
+      origin: string;
+      staleHeadReads: number;
+      filesAtMergeBase?: Record<string, string>;
+      filesAtHead?: Record<string, string>;
+    };
   } = {},
 ) {
   const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'review-')));
@@ -92,7 +86,7 @@ function setup(
     git('init', '-q', '-b', pr.headRefName);
     git('remote', 'add', 'origin', o.git.origin);
     const commits = ['the base', 'before the push', 'the push'].map((message, i) => {
-      for (const [name, text] of Object.entries([o.git!.base, {}, o.git!.files][i] ?? {})) {
+      for (const [name, text] of Object.entries([o.git!.filesAtMergeBase, {}, o.git!.filesAtHead][i] ?? {})) {
         mkdirSync(path.dirname(file(`job-ale-9-thing/${name}`)), { recursive: true });
         writeFileSync(file(`job-ale-9-thing/${name}`), fill(text));
         git('add', name);
@@ -104,10 +98,10 @@ function setup(
     pr = { ...pr, headRefOid: tips[1]!, commits: tips.map((oid) => ({ oid })) };
   }
   writeFileSync(file('pr.json'), JSON.stringify(pr));
-  writeFileSync(file('lag.json'), JSON.stringify({ left: o.git?.lag ?? 0, head: tips[0] }));
+  writeFileSync(file('lag.json'), JSON.stringify({ left: o.git?.staleHeadReads ?? 0, head: tips[0] }));
   writeFileSync(
     file('reviews.json'),
-    JSON.stringify((o.reviews ?? []).map((body) => ({ body, submittedAt: REVIEWED }))),
+    JSON.stringify((o.reviews ?? []).map((body) => ({ body, submittedAt: REVIEWED_AT }))),
   );
   writeFileSync(
     file('job-ale-9-thing/.runner/work.json'),
@@ -155,12 +149,12 @@ else if (args[0] === 'pr') {
   fs.writeFileSync(${JSON.stringify(file('lag.json'))}, JSON.stringify({ ...lag, left: lag.left - 1 }));
   console.log(JSON.stringify(lag.left > 0 ? { ...pr, headRefOid: lag.head, commits: pr.commits.slice(0, -1) } : pr));
 }
-else if (args[0] === 'api' && args[1] === 'graphql' && args.some((arg) => arg.includes('lastEditedAt'))) console.log(${JSON.stringify(JSON.stringify({ data: { repository: { pullRequest: { lastEditedAt: o.edited ?? null } } } }))});
+else if (args[0] === 'api' && args[1] === 'graphql' && args.some((arg) => arg.includes('lastEditedAt'))) console.log(${JSON.stringify(JSON.stringify({ data: { repository: { pullRequest: { lastEditedAt: o.bodyEditedAt ?? null } } } }))});
 else if (args[0] === 'api' && args[1].startsWith('repos/owner/repo/compare/${BASE_TIP}...') && !args[1].endsWith('...${BASE_TIP}')) console.log('${mergeBase}');
 else if (args[0] === 'api' && args[1].startsWith('repos/owner/repo/compare/') && args[1].endsWith('...${BASE_TIP}') && args[2] === '--jq') {
   // GitHub's compare of a commit with the base tip: identical, ahead (the commit is behind the tip), or diverged.
   const sha = args[1].slice('repos/owner/repo/compare/'.length, -'...${BASE_TIP}'.length);
-  const status = { '${BASE_TIP}': 'identical ${BASE_TIP}', '${ON_BASE}': 'ahead ${ON_BASE}', '${OFF_BASE}': 'diverged ${MERGE_BASE}' };
+  const status = { '${BASE_TIP}': 'identical ${BASE_TIP}', '${BEHIND_BASE_TIP}': 'ahead ${BEHIND_BASE_TIP}', '${ON_BRANCH_THAT_LEFT_BASE}': 'diverged ${MERGE_BASE}' };
   const hit = Object.keys(status).find((full) => full.startsWith(sha));
   if (hit) console.log(status[hit]);
   else { console.error('gh: Not Found (HTTP 404)'); process.exit(1); }
@@ -189,13 +183,13 @@ const say = (message) => fs.appendFileSync(sessionLog, JSON.stringify({ type: 'm
 say({ role: 'user', content: task });
 const fact = (re) => task.match(re)[1];
 const mode = process.env.STUB_REVIEW;
-if (mode === 'none') { console.log('I could not post.'); process.exit(1); }
-for (let waited = 0; mode === 'wait' && !fs.existsSync(${JSON.stringify(file('go'))}) && waited < 60000; waited += 50) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-const record = ['runner-review v1', 'verdict: ' + (mode === 'must-fix' || mode === 'no-base' ? 'must-fix' : 'clean'), 'caused_must_fix: ' + (mode === 'must-fix' || mode === 'no-base' ? 1 : 0),
-  'head: ' + (mode === 'other-head' ? 'd'.repeat(40) : fact(/Head commit: (\\w+)\\./)), 'round: ' + fact(/round (\\d+),/), 'trigger: ' + fact(/trigger (.+?)\\. Head/),
+if (mode === 'posts-nothing') { console.log('I could not post.'); process.exit(1); }
+for (let waited = 0; mode === 'waits-for-go-file' && !fs.existsSync(${JSON.stringify(file('go'))}) && waited < 60000; waited += 50) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+const record = ['runner-review v1', 'verdict: ' + (mode === 'must-fix' || mode === 'must-fix-without-at-base' ? 'must-fix' : 'clean'), 'caused_must_fix: ' + (mode === 'must-fix' || mode === 'must-fix-without-at-base' ? 1 : 0),
+  'head: ' + (mode === 'reviews-other-head' ? 'd'.repeat(40) : fact(/Head commit: (\\w+)\\./)), 'round: ' + fact(/round (\\d+),/), 'trigger: ' + fact(/trigger (.+?)\\. Head/),
   'agent: reviewer', 'model: review/model', 'session_id: ' + args[args.indexOf('--session-id') + 1], 'session_path: /tmp/x.jsonl',
   'session_title: ' + args[args.indexOf('--name') + 1], 'asked_by: ' + fact(/asked_by: ([\\w-]+)\\./), '',
-  JSON.stringify(mode === 'must-fix' || mode === 'no-base' ? [{ must_fix: true, caused_by_change: true, where: 'a.ts:1', what: 'It breaks.', ...(mode === 'must-fix' ? { at_base: 'It works.' } : {}), done_when: 'It works.' }] : [])].join('\\n');
+  JSON.stringify(mode === 'must-fix' || mode === 'must-fix-without-at-base' ? [{ must_fix: true, caused_by_change: true, where: 'a.ts:1', what: 'It breaks.', ...(mode === 'must-fix' ? { at_base: 'It works.' } : {}), done_when: 'It works.' }] : [])].join('\\n');
 const file = ${JSON.stringify(file('reviews.json'))};
 fs.writeFileSync(file, JSON.stringify([...JSON.parse(fs.readFileSync(file, 'utf8')), { body: record, submittedAt: new Date().toISOString() }]));
 say({ role: 'assistant', stopReason: 'stop', content: record });
@@ -215,12 +209,10 @@ console.log(record.split('\\n').slice(0, 4).join('\\n'));
     TMPDIR: dir,
     PI_CODING_AGENT_DIR: file('agent'),
   };
-  /** Runs the command in the lead's worktree, or in `cwd` under the temp folder. */
   const review = (args: string[], extra: Record<string, string | undefined> = {}, cwd = 'job-ale-9-thing') => {
     const r = spawnSync(REVIEW, args, { encoding: 'utf8', cwd: file(cwd), env: { ...env, ...extra } });
     return { code: r.status, out: r.stdout, err: r.stderr };
   };
-  /** Starts a shell command in the lead's worktree in its own process group, as Pi's bash tool does. */
   const shell = (command: string) =>
     spawn('/bin/sh', ['-c', command], {
       cwd: file('job-ale-9-thing'),
@@ -249,10 +241,6 @@ console.log(record.split('\\n').slice(0, 4).join('\\n'));
 
 const field = (body: string, name: string) => body.match(new RegExp(`^${name}: (.*)$`, 'm'))?.[1];
 
-/**
- * Resolves once `child`'s stderr matches `line`, however long that takes, and rejects with its stderr if it exits first.
- * Listen right after the spawn, before any output.
- */
 function says(child: ChildProcess, line: RegExp) {
   return new Promise<void>((resolve, reject) => {
     let err = '';
@@ -265,11 +253,11 @@ function says(child: ChildProcess, line: RegExp) {
 }
 
 test("a bash timeout that kills review.ts's process group mid-round does not end the round: a rerun for that head waits on the same reviewer and prints its record", async (ctx) => {
-  const t = setup('wait', { slowPs: true });
+  const t = setup('waits-for-go-file', { slowPs: true });
   ctx.after(t.go);
   const killed = t.shell(`${REVIEW} 7 --round 1 --trigger first`);
-  // A real bash timeout lands after review.ts says it started the reviewer, by which time it has written the round file.
-  await says(killed, /^review: review ALE-9 PR 7 round 1, head /m);
+  const roundFileWritten = says(killed, /^review: review ALE-9 PR 7 round 1, head /m);
+  await roundFileWritten;
   process.kill(-killed.pid!, 'SIGKILL');
   await new Promise((r) => killed.once('exit', r));
 
@@ -307,7 +295,7 @@ test("a bash timeout that kills review.ts's process group mid-round does not end
 });
 
 test('the runner counts a reviewer against lead slots while it runs, and not once it has answered', async (ctx) => {
-  const t = setup('wait');
+  const t = setup('waits-for-go-file');
   ctx.after(t.go);
   const saved = { TMPDIR: process.env.TMPDIR, PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR };
   ctx.after(() => {
@@ -316,16 +304,15 @@ test('the runner counts a reviewer against lead slots while it runs, and not onc
       else process.env[k] = v;
     }
   });
-  // The runner reads review.ts's files and the reviewer's Pi session log where this review.ts and its reviewer write them.
-  Object.assign(process.env, { TMPDIR: t.env.TMPDIR, PI_CODING_AGENT_DIR: t.env.PI_CODING_AGENT_DIR });
+  const whereReviewAndReviewerWrite = { TMPDIR: t.env.TMPDIR, PI_CODING_AGENT_DIR: t.env.PI_CODING_AGENT_DIR };
+  Object.assign(process.env, whereReviewAndReviewerWrite);
   const { reviewers } = await import('./sessions.ts');
   const hour = 3_600_000;
   assert.equal(reviewers(hour), 0);
   const review = t.shell(`${REVIEW} 7 --round 1 --trigger first`);
   await says(review, /^review: review ALE-9 PR 7 round 1, head /m);
   const code = new Promise((r) => review.once('exit', r));
-  // The reviewer writes its session log a moment after review.ts says it started.
-  for (const until = Date.now() + 10_000; reviewers(hour) === 0 && Date.now() < until;)
+  for (const sessionLogDue = Date.now() + 10_000; reviewers(hour) === 0 && Date.now() < sessionLogDue;)
     await new Promise((r) => setTimeout(r, 50));
   assert.equal(reviewers(hour), 1, 'the reviewer runs');
   t.go();
@@ -348,8 +335,7 @@ test("a fix round on the head the last round reviewed, asked for with --same-hea
   assert.equal(r.code, 2, r.err);
 });
 
-/** A record an earlier reviewer posted on the PR. */
-const posted = (
+const earlierRecord = (
   round: number,
   verdict: 'clean' | 'must-fix',
   trigger = 'fix',
@@ -379,13 +365,17 @@ const posted = (
           ],
     ),
   ].join('\n');
-const threeMustFix = [posted(1, 'must-fix', 'first'), posted(2, 'must-fix'), posted(3, 'must-fix')];
+const threeMustFix = [
+  earlierRecord(1, 'must-fix', 'first'),
+  earlierRecord(2, 'must-fix'),
+  earlierRecord(3, 'must-fix'),
+];
 
-const mustFixOnHead = posted(1, 'must-fix', 'first').replace('e'.repeat(40), HEAD);
+const mustFixOnHead = earlierRecord(1, 'must-fix', 'first').replace('e'.repeat(40), HEAD);
 
 test('a fix round on the head the last round reviewed, with no PR body edit since, starts no reviewer and names that head', () => {
-  for (const edited of [undefined, '2026-12-22T09:59:59Z']) {
-    const t = setup('clean', { reviews: [mustFixOnHead], edited });
+  for (const bodyEditedAt of [undefined, '2026-12-22T09:59:59Z']) {
+    const t = setup('clean', { reviews: [mustFixOnHead], bodyEditedAt });
     const r = t.review(['7', '--round', '2', '--trigger', 'fix']);
     assert.equal(r.code, 1, r.err);
     assert.match(r.err, new RegExp(HEAD));
@@ -394,7 +384,7 @@ test('a fix round on the head the last round reviewed, with no PR body edit sinc
 });
 
 test('a fix round on the head the last round reviewed starts a reviewer when the PR body was edited after that review', () => {
-  const t = setup('clean', { reviews: [mustFixOnHead], edited: '2026-12-22T10:00:01Z' });
+  const t = setup('clean', { reviews: [mustFixOnHead], bodyEditedAt: '2026-12-22T10:00:01Z' });
   const r = t.review(['7', '--round', '2', '--trigger', 'fix']);
   assert.equal(r.code, 0, r.err);
   assert.equal(t.starts().length, 1);
@@ -417,10 +407,10 @@ test('after three must-fix rounds on a PR, a fix or rebase round starts no revie
 });
 
 test('a clean cut round leaves room for a rebase round; a failed one ends the rounds', () => {
-  const clean = setup('clean', { reviews: [...threeMustFix, posted(4, 'clean', 'cut')] });
+  const clean = setup('clean', { reviews: [...threeMustFix, earlierRecord(4, 'clean', 'cut')] });
   assert.equal(clean.review(['7', '--round', '5', '--trigger', 'cut']).code, 1, 'one cut round per PR');
   assert.equal(clean.review(['7', '--round', '5', '--trigger', 'rebase']).code, 0);
-  const failed = setup('clean', { reviews: [...threeMustFix, posted(4, 'must-fix', 'cut')] });
+  const failed = setup('clean', { reviews: [...threeMustFix, earlierRecord(4, 'must-fix', 'cut')] });
   const r = failed.review(['7', '--round', '5', '--trigger', 'cut']);
   assert.equal(r.code, 1);
   assert.match(
@@ -431,12 +421,14 @@ test('a clean cut round leaves room for a rebase round; a failed one ends the ro
 });
 
 test('two must-fix rounds leave room for a third, and a clean round does not count toward the three', () => {
-  const t = setup('clean', { reviews: [posted(1, 'must-fix', 'first'), posted(2, 'must-fix'), posted(3, 'clean')] });
+  const t = setup('clean', {
+    reviews: [earlierRecord(1, 'must-fix', 'first'), earlierRecord(2, 'must-fix'), earlierRecord(3, 'clean')],
+  });
   assert.equal(t.review(['7', '--round', '4', '--trigger', 'rebase']).code, 0);
 });
 
 test('a must-fix that does not say what the base does is refused, and asking again starts a new reviewer', () => {
-  const t = setup('no-base');
+  const t = setup('must-fix-without-at-base');
   const r = t.review(['7', '--round', '1', '--trigger', 'first']);
   assert.equal(r.code, 1);
   assert.match(r.err, /a\.ts:1.*at_base/s);
@@ -445,24 +437,31 @@ test('a must-fix that does not say what the base does is refused, and asking aga
 });
 
 test('the first review on a PR refused for a missing at_base does not count toward the three; a second one does', () => {
-  const refused = (round: number, trigger = 'fix') => posted(round, 'must-fix', trigger, '');
-  const one = setup('clean', { reviews: [refused(1, 'first'), posted(1, 'must-fix', 'first'), posted(2, 'must-fix')] });
+  const refused = (round: number, trigger = 'fix') => earlierRecord(round, 'must-fix', trigger, '');
+  const one = setup('clean', {
+    reviews: [refused(1, 'first'), earlierRecord(1, 'must-fix', 'first'), earlierRecord(2, 'must-fix')],
+  });
   assert.equal(one.review(['7', '--round', '3', '--trigger', 'fix']).code, 0);
   const two = setup('clean', {
-    reviews: [refused(1, 'first'), refused(1, 'first'), posted(1, 'must-fix', 'first'), posted(2, 'must-fix')],
+    reviews: [
+      refused(1, 'first'),
+      refused(1, 'first'),
+      earlierRecord(1, 'must-fix', 'first'),
+      earlierRecord(2, 'must-fix'),
+    ],
   });
   assert.equal(two.review(['7', '--round', '3', '--trigger', 'fix']).code, 1);
 });
 
 test('a round after refused reviews still starts from the last head whose review was accepted, so it sees the fix', () => {
-  const refused = posted(2, 'must-fix', 'fix', '').replace('e'.repeat(40), 'f'.repeat(40));
-  const t = setup('clean', { reviews: [posted(1, 'must-fix', 'first'), refused, refused] });
+  const refused = earlierRecord(2, 'must-fix', 'fix', '').replace('e'.repeat(40), 'f'.repeat(40));
+  const t = setup('clean', { reviews: [earlierRecord(1, 'must-fix', 'first'), refused, refused] });
   assert.equal(t.review(['7', '--round', '2', '--trigger', 'fix']).code, 0);
   assert.match(t.pi().at(-1)!, /Last reviewed head: e{40}\./);
 });
 
 test('a cut review refused for a missing at_base does not kill the work: the cut round runs again', () => {
-  const t = setup('clean', { reviews: [...threeMustFix, posted(4, 'must-fix', 'cut', '')] });
+  const t = setup('clean', { reviews: [...threeMustFix, earlierRecord(4, 'must-fix', 'cut', '')] });
   assert.equal(t.review(['7', '--round', '4', '--trigger', 'cut']).code, 0);
 });
 
@@ -473,7 +472,7 @@ test('a cut round before the third must-fix round is a usage error', () => {
 });
 
 test('a rerun after a round that posted nothing starts a new reviewer', () => {
-  const t = setup('none');
+  const t = setup('posts-nothing');
   assert.equal(t.review(['7', '--round', '1', '--trigger', 'first']).code, 1);
   assert.equal(t.review(['7', '--round', '1', '--trigger', 'first']).code, 1);
   assert.equal(t.starts().length, 2);
@@ -577,7 +576,7 @@ test('a PR body with no Repro line outside code fences, more than one, or one na
       'Repro: 1234567',
       /^review: Repro: 1234567 is neither a commit of https:\/\/github.com\/owner\/repo\/pull\/7 nor on its base b{40}\. A rewrite or rebase/,
     ],
-    [`Repro: ${OFF_BASE}`, /^review: Repro: 6{40} is neither a commit of \S+ nor on its base b{40}\./],
+    [`Repro: ${ON_BRANCH_THAT_LEFT_BASE}`, /^review: Repro: 6{40} is neither a commit of \S+ nor on its base b{40}\./],
     [
       `Repro: ${HEAD.slice(0, 7)}`,
       /^review: Repro: aaaaaaa is the last commit of https:\/\/github.com\/owner\/repo\/pull\/7, so no fix follows it\./,
@@ -618,7 +617,7 @@ test('a PR body naming an earlier commit of the PR as its Repro, short or full, 
 test('a PR that fixes a failure already on its base names the base tip or an earlier base commit as its Repro, and the reviewer gets that full sha', () => {
   for (const [body, sha] of [
     [`Repro: ${BASE_TIP.slice(0, 7)}`, BASE_TIP],
-    [`Fixes the test main broke.\n\nRepro: ${ON_BASE}`, ON_BASE],
+    [`Fixes the test main broke.\n\nRepro: ${BEHIND_BASE_TIP}`, BEHIND_BASE_TIP],
   ] as const) {
     const t = setup('clean', { body });
     const r = t.review(['7', '--round', '1', '--trigger', 'first']);
@@ -631,11 +630,10 @@ test('a PR that fixes a failure already on its base names the base tip or an ear
   }
 });
 
-test("a proof that names the lead's checkout, in the PR body, a file committed at the head or a script the body names, is refused before any reviewer starts; one that does not gets its round", () => {
-  // A probe that imports the lead's copy of the code it proves, as on ALE-843: at the reviewer's head it runs the lead's files.
+test("a proof that names the lead's checkout, in the PR body, a file committed at the head or a script the body names, is refused before any reviewer starts, since at the reviewer's head it would run the lead's files (ALE-843); one that does not gets its round", () => {
   const probe =
     "import { findWork } from '{dir}/job-ale-9-thing/runner/ticket.ts';\nconsole.log(findWork(process.cwd()).key);\n";
-  const git = { origin: 'https://github.com/owner/repo', lag: 0 };
+  const git = { origin: 'https://github.com/owner/repo', staleHeadReads: 0 };
   for (const [o, where, extra = {}, cwd = 'job-ale-9-thing'] of [
     [
       { body: 'Repro: none\n\n```\n$ node {dir}/probe.mjs\nALE-9\n```', files: { 'probe.mjs': probe } },
@@ -644,12 +642,12 @@ test("a proof that names the lead's checkout, in the PR body, a file committed a
     [
       {
         body: 'Repro: none\n\n`node tests/probe.ts` prints `ALE-9`.',
-        git: { ...git, files: { 'tests/probe.ts': probe } },
+        git: { ...git, filesAtHead: { 'tests/probe.ts': probe } },
       },
       'tests/probe.ts at the head',
     ],
     [
-      { body: 'Repro: none', git: { ...git, files: { 'tests/probe.ts': probe, 'src/x.ts': '' } } },
+      { body: 'Repro: none', git: { ...git, filesAtHead: { 'tests/probe.ts': probe, 'src/x.ts': '' } } },
       'tests/probe.ts at the head',
       {},
       'job-ale-9-thing/src',
@@ -707,23 +705,26 @@ test("a proof that names the lead's checkout, in the PR body, a file committed a
       'job-ale-9-thing/probe.mjs': 'console.log("ALE-9");\n',
       'scratch/probe.mjs': 'console.log("ALE-9");\n',
     },
-    git: { ...git, files: { 'tests/probe.ts': "import { findWork } from '../runner/ticket.ts';\n" } },
+    git: { ...git, filesAtHead: { 'tests/probe.ts': "import { findWork } from '../runner/ticket.ts';\n" } },
   });
   const r = clean.review(['7', '--round', '1', '--trigger', 'first']);
   assert.equal(r.code, 0, r.err);
   assert.equal(clean.starts().length, 1);
 });
 
-test("a file on the base that names the lead's checkout blocks only a PR that changes it", () => {
-  // As in accountingsi-wiki, where the collector's upload log on main records each lead's checkout as a session's original_path.
+test("a file on the base that names the lead's checkout, as a log of session paths does, blocks only a PR that changes it", () => {
   const log = '{"original_path":"{dir}/job-ale-9-thing"}\n';
-  const git = { origin: 'https://github.com/owner/repo', lag: 0, base: { 'uploads/log.jsonl': log } };
-  const untouched = setup('clean', { git: { ...git, files: { 'src/x.ts': 'export {};\n' } } });
+  const git = {
+    origin: 'https://github.com/owner/repo',
+    staleHeadReads: 0,
+    filesAtMergeBase: { 'uploads/log.jsonl': log },
+  };
+  const untouched = setup('clean', { git: { ...git, filesAtHead: { 'src/x.ts': 'export {};\n' } } });
   const r = untouched.review(['7', '--round', '1', '--trigger', 'first']);
   assert.equal(r.code, 0, r.err);
   assert.equal(untouched.starts().length, 1);
 
-  const changed = setup('clean', { git: { ...git, files: { 'uploads/log.jsonl': `${log}${log}` } } });
+  const changed = setup('clean', { git: { ...git, filesAtHead: { 'uploads/log.jsonl': `${log}${log}` } } });
   const refused = changed.review(['7', '--round', '1', '--trigger', 'first']);
   assert.equal(refused.code, 1, refused.err);
   assert.ok(
@@ -760,7 +761,7 @@ test("a folder outside any checkout, such as a second worktree or /tmp, finds th
 
 test("a round asked for right after a push, while GitHub still shows the PR's old head, waits for GitHub to show the pushed branch tip and reviews it", () => {
   for (const origin of ['git@github.com:owner/repo.git', 'https://github.com/Owner/repo']) {
-    const t = setup('clean', { git: { origin, lag: 2 } });
+    const t = setup('clean', { git: { origin, staleHeadReads: 2 } });
     const r = t.review(['7', '--round', '2', '--trigger', 'fix']);
     assert.equal(r.code, 0, r.err);
     assert.equal(t.starts().length, 1, origin);
@@ -770,7 +771,7 @@ test("a round asked for right after a push, while GitHub still shows the PR's ol
 });
 
 test('a round whose branch tip GitHub never shows is refused, naming both commits, before any reviewer starts; a checkout of another repo is not compared', () => {
-  const t = setup('clean', { git: { origin: 'https://github.com/owner/repo.git', lag: 1000 } });
+  const t = setup('clean', { git: { origin: 'https://github.com/owner/repo.git', staleHeadReads: 1000 } });
   const r = t.review(['7', '--round', '2', '--trigger', 'fix'], { JOB_RUNNER_HEAD_WAIT_MS: '1500' });
   assert.equal(r.code, 1);
   assert.match(
@@ -782,7 +783,7 @@ test('a round whose branch tip GitHub never shows is refused, naming both commit
   );
   assert.deepEqual(t.starts(), []);
 
-  const other = setup('clean', { git: { origin: 'https://github.com/owner/other-repo.git', lag: 1000 } });
+  const other = setup('clean', { git: { origin: 'https://github.com/owner/other-repo.git', staleHeadReads: 1000 } });
   const o = other.review(['7', '--round', '1', '--trigger', 'first'], { JOB_RUNNER_HEAD_WAIT_MS: '1500' });
   assert.equal(o.code, 0, o.err);
   assert.equal(field(other.records()[0]!, 'head'), other.tips[0]);
@@ -796,7 +797,7 @@ test('a rebase round names the merge base it sits on', () => {
 });
 
 test('a later round names the head the last runner-review record reviewed, so the reviewer can read what changed since', () => {
-  const old = (sha: string) => posted(1, 'must-fix', 'first').replace('e'.repeat(40), sha);
+  const old = (sha: string) => earlierRecord(1, 'must-fix', 'first').replace('e'.repeat(40), sha);
   const t = setup('clean', { reviews: [old('e'.repeat(40)), 'Looks good to me.', old('f'.repeat(40))] });
   const r = t.review(['7', '--round', '2', '--trigger', 'fix']);
   assert.equal(r.code, 0, r.err);
@@ -814,7 +815,7 @@ test('a must-fix verdict exits 2 and still prints the record', () => {
 });
 
 test('a record for another head fails and says to ask again', () => {
-  const t = setup('other-head');
+  const t = setup('reviews-other-head');
   const r = t.review(['7', '--round', '2', '--trigger', 'fix']);
   assert.equal(r.code, 1);
   assert.match(r.err, new RegExp(`head is d{40}, not ${HEAD}\\. Ask for a new round\\.`));
@@ -824,7 +825,7 @@ test('a record for another head fails and says to ask again', () => {
 });
 
 test('no record fails and shows what the reviewer said', () => {
-  const t = setup('none');
+  const t = setup('posts-nothing');
   const r = t.review(['7', '--round', '1', '--trigger', 'first']);
   assert.equal(r.code, 1);
   assert.match(

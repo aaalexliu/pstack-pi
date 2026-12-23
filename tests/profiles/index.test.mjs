@@ -59,11 +59,8 @@ function file(existing) {
   return { existing: () => store, open: () => (store ??= new MemoryStore()), get: () => store };
 }
 
-/**
- * Pi's OAuth refresh: only an existing OAuth entry is refreshed; anything else declines.
- * @type {Modify}
- */
-const refresh = (current) =>
+/** @type {Modify} */
+const refreshOnlyExistingOAuth = (current) =>
   Promise.resolve(current?.type === 'oauth' ? { ...current, access: `${String(current.access)}+` } : undefined);
 
 test('owned providers read the profile file, others and missing logins read the default file', async () => {
@@ -92,12 +89,12 @@ test('a login inside the profile lands in the profile file and leaves the defaul
 test('refreshes go back to the file the credential came from', async () => {
   const base = new MemoryStore({ anthropic: personal });
   const empty = file(undefined);
-  await routeCredentials(base, empty, owned).modify('anthropic', refresh);
+  await routeCredentials(base, empty, owned).modify('anthropic', refreshOnlyExistingOAuth);
   assert.equal(/** @type {Credential} */ (base.data.anthropic).access, 'personal+');
   assert.equal(empty.get()?.data.anthropic, undefined);
 
   const own = new MemoryStore({ anthropic: clientA });
-  await routeCredentials(base, file(own), owned).modify('anthropic', refresh);
+  await routeCredentials(base, file(own), owned).modify('anthropic', refreshOnlyExistingOAuth);
   assert.equal(/** @type {Credential} */ (own.data.anthropic).access, 'client-a+');
   assert.equal(/** @type {Credential} */ (base.data.anthropic).access, 'personal+');
 });
@@ -191,7 +188,6 @@ test('session_start swaps the store and base URLs inside the profile, exports it
   });
   const start = (/** @type {string} */ cwd) => emit('session_start', {}, ctx(cwd));
 
-  // No profile login yet: the base URL stays off and anthropic goes direct with the default login.
   await start(repo);
   assert.notEqual(credentials.store, original);
   assert.equal(baseStore(credentials.store), original);
@@ -205,9 +201,11 @@ test('session_start swaps the store and base URLs inside the profile, exports it
 
   await credentials.store.modify('anthropic', () => Promise.resolve(clientA));
   assert.equal(original.data.anthropic, personal);
-  // Pi's store writes the file on login; the in-memory stand-in does not.
-  await mkdir(join(agentDir, 'pstack-pi/profiles/client-a'), { recursive: true });
-  await writeFile(join(agentDir, 'pstack-pi/profiles/client-a/auth.json'), '{}');
+  const writeLoginFileAsPiStoreDoes = async () => {
+    await mkdir(join(agentDir, 'pstack-pi/profiles/client-a'), { recursive: true });
+    await writeFile(join(agentDir, 'pstack-pi/profiles/client-a/auth.json'), '{}');
+  };
+  await writeLoginFileAsPiStoreDoes();
   assert.deepEqual(
     providerCalls,
     ['register anthropic https://hub.example:8317'],
@@ -229,11 +227,13 @@ test('session_start swaps the store and base URLs inside the profile, exports it
     'shutdown drops the base URL and a session outside the profile registers none',
   );
 
-  // With its own login at start, the profile sends anthropic to its base URL.
   await start(repo);
-  assert.equal(providerCalls.at(-1), 'register anthropic https://hub.example:8317');
+  assert.equal(
+    providerCalls.at(-1),
+    'register anthropic https://hub.example:8317',
+    'with its own login at start, the profile sends anthropic to its base URL',
+  );
   assert.equal(statuses.at(-1), 'anthropic client-a');
-  // Ctrl+P and /model can leave Pi on a model it built before session_start set the base URL.
   const calls = providerCalls.length;
   await emit(
     'turn_start',
@@ -266,7 +266,10 @@ test('session_start swaps the store and base URLs inside the profile, exports it
     'logging in turns the base URL on without a restart',
   );
   await rm(join(agentDir, 'pstack-pi/profiles/client-a/auth.json'));
-  /** @type {MemoryStore} */ (MemoryStore.byPath[join(agentDir, 'pstack-pi/profiles/client-a/auth.json')]).data = {}; // Pi's file store rereads the file
+  const storeThatPiRereadsFromFile = /** @type {MemoryStore} */ (
+    MemoryStore.byPath[join(agentDir, 'pstack-pi/profiles/client-a/auth.json')]
+  );
+  storeThatPiRereadsFromFile.data = {};
   await emit('turn_start', {}, ctx(repo));
   assert.equal(
     providerCalls.at(-1),
@@ -287,7 +290,7 @@ test('every read, login and logout reports whether the profile has its own login
   const pairs = [];
   const routed = routeCredentials(base, file(undefined), owned, (id, ownLogin) => pairs.push(`${id} ${ownLogin}`));
   assert.equal((await routed.read('anthropic'))?.access, 'personal');
-  await routed.modify('anthropic', refresh);
+  await routed.modify('anthropic', refreshOnlyExistingOAuth);
   await routed.modify('anthropic', () => Promise.resolve(clientA));
   assert.equal((await routed.read('anthropic'))?.access, 'client-a');
   await routed.delete('anthropic');

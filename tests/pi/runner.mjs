@@ -70,9 +70,6 @@ function packEnv(hold) {
   };
 }
 
-// `npm pack` needs about 1 s of CPU, but on a loaded Mac it waits for a core:
-// at load 55 to 180 it took up to 22 s. The limit only catches a hung npm,
-// so it sits far above that.
 const NPM_PACK_TIMEOUT_MS = 120_000;
 
 /** @param {NodeJS.ProcessEnv} env @param {string} cwd @param {string} bin @param {string[]} args @param {number} [timeout] */
@@ -104,7 +101,7 @@ process.once('exit', () => {
   try {
     rmSync(productionHold, { recursive: true, force: true });
   } catch {
-    /* process is exiting */
+    return;
   }
 });
 

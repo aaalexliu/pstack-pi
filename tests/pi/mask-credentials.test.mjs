@@ -5,7 +5,6 @@ import test from 'node:test';
 import { parseJson } from '../../scripts/json.mjs';
 import { runPiSmoke } from './runner.mjs';
 
-// Fake values, built in pieces so secret scanners do not flag this file.
 const fake = {
   access: 'ya29.Fak3NestedAccessTokenValue',
   aws: ['AK', 'IA', 'Z7FAKEKEYID00042'].join(''),
@@ -48,7 +47,6 @@ function assertMasked(text, what) {
   assert.match(text, /pstack-pi masked 6 credential-shaped values/u, `${what} says what it masked`);
 }
 
-// The script prints what a nested bash call returned, and whether that call saw masked output.
 const code = `const out = await tools.bash({ command: "cat creds.txt" });
 text(out);
 text("nested call saw raw output: " + !JSON.stringify(out).includes("[masked]"));`;

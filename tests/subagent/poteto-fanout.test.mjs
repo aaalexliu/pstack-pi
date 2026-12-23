@@ -46,7 +46,7 @@ function run(home, args = []) {
   });
 }
 
-test('poteto-fanout reports children, peak concurrency and nested spawns for each poteto session', (t) => {
+test('poteto-fanout reports children, failed ones too, peak concurrency and nested spawns for each poteto session, timing a background child from its launch to its result or ping, a wait child by its `elapsed`, and a resume as another run', (t) => {
   const home = mkdtempSync(join(tmpdir(), 'poteto-fanout-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const sessions = join(home, '.pi', 'agent', 'sessions');
@@ -99,8 +99,6 @@ test('poteto-fanout reports children, peak concurrency and nested spawns for eac
     steer('10:10:00', 'subagent_result', child('fix')),
     steer('10:20:00', 'subagent_result', child('review')),
   ]);
-  // Neither child of this session reported back, so both count as running
-  // until the parent's last entry, the second launch.
   writeSession(child('quiet'), [header('09:00:06')]);
   writeSession(join(project, 'plain.jsonl'), [
     header('09:00:00'),
@@ -127,7 +125,6 @@ test('poteto-fanout reports children, peak concurrency and nested spawns for eac
 `;
   assert.equal(run(home), poteto);
 
-  // A file named on the command line is reported even without poteto-mode.
   assert.equal(
     run(home, [join(project, 'plain.jsonl')]),
     `~/.pi/agent/sessions/--work--/plain.jsonl
@@ -139,9 +136,9 @@ test('poteto-fanout reports children, peak concurrency and nested spawns for eac
   children that tried a subagent or bash pi -p: none of 1 child sessions (1 child session file(s) missing)
 
 `,
+    "a file named on the command line is reported even without poteto-mode, and a child that never reported back runs until the parent's last entry",
   );
 
-  // Two wait children back to back: the second starts the second the first ends.
   writeSession(join(project, 'serial.jsonl'), [
     header('09:59:00'),
     call('10:00:00', 'subagent', { agent: 'scout', wait: true, task: 'one' }, 's1'),
@@ -152,9 +149,9 @@ test('poteto-fanout reports children, peak concurrency and nested spawns for eac
   assert.match(
     run(home, [join(project, 'serial.jsonl')]),
     /\n {2}most running at once: 1, first at 11\/28\/2026, 10:00 AM UTC\n/u,
+    'a child that starts the second another ends does not overlap it',
   );
 
-  // A wait child that finished within a second reports elapsed 0.
   writeSession(join(project, 'quick.jsonl'), [
     header('09:59:00'),
     call('10:00:00', 'subagent', { agent: 'scout', wait: true, task: 'quick' }, 'k'),
@@ -163,6 +160,7 @@ test('poteto-fanout reports children, peak concurrency and nested spawns for eac
   assert.match(
     run(home, [join(project, 'quick.jsonl')]),
     /\n {2}most running at once: 1, first at 11\/28\/2026, 10:00 AM UTC\n/u,
+    'a wait child that ends within a second, so with elapsed 0, still counts',
   );
 
   const old = new Date('2026-11-01T00:00:00Z');

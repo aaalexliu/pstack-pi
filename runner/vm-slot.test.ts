@@ -17,12 +17,7 @@ import { after, test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
 const VM_SLOT = path.join(import.meta.dirname, 'vm-slot');
-/** The name vm-slot gives this Mac when it boots a VM here. */
 const thisMac = execFileSync('hostname', ['-s'], { encoding: 'utf8' }).trim();
-/**
- * Every process group a test starts, killed at the end, and every fake VM folder, whose VMs get stopped, so a failed
- * test leaves no orphans: vm-slot starts `tart run` in a group of its own.
- */
 const groups = new Set<number>();
 const vmFolders = new Set<string>();
 const killGroup = (pid: number) => {
@@ -32,46 +27,17 @@ const killGroup = (pid: number) => {
     return false;
   }
 };
-/** Ends the waits a timed-out test left polling, so the file can exit. */
-const ended = new AbortController();
+const testsEnded = new AbortController();
 after(() => {
-  ended.abort();
+  testsEnded.abort();
   for (const pid of groups) killGroup(pid);
   for (const vms of vmFolders)
     for (const vm of readdirSync(vms).filter((f) => f.endsWith('.vm')))
       writeFileSync(path.join(vms, vm.replace(/vm$/, 'stop')), '');
 });
-/**
- * Each wait in a test lasts until its event, however long a loaded Mac takes. The timeout only ends a test whose
- * event never comes, such as one where vm-slot hangs.
- */
 const opts = { skip: !existsSync('/usr/bin/lockf') && 'vm-slot needs the macOS lockf', timeout: 120_000 };
 
-/**
- * A fake VM host reached through a fake `ssh`. The `ssh` on this side's PATH drops its own flags and the host name and
- * runs the remote command string with zsh and the host's PATH, as sshd does. Without -n it reads all of its stdin
- * first, as ssh sends it to the host whether or not the remote command reads it. While the file `down` exists it fails as
- * an unreachable host does. While the file `sshd` exists, it runs the real ssh, with its flags, against the port on
- * 127.0.0.1 that the file names (see `realHost`). The host's PATH has its own `tart`, so a tart call that stays on this
- * side reaches this Mac's VMs, not the host's.
- * The host's `pmset` says it runs on battery while the file `battery` exists, and its `vm_stat` reports the swap-ins
- * in the file `swapins` (0 when missing) over its sample. Its `caffeinate` logs the command it wraps to `calls`.
- *
- * The fake `tart` keeps its VMs as files in the test folder and enforces macOS's limit of two running macOS VMs. A VM
- * whose folder holds `<name>.linux` is a Linux guest, which `tart get` reports and the limit skips.
- * `tart list` waits while the file `hold-list` exists.
- * While the file `start-window` exists, a VM's `tart run` spends the seconds it names starting, and fails with
- * VZErrorDomain Code=1 if a `tart list`, or a `tart get` of that VM, came in that time: on alex-m5 both run
- * `diskutil image info` on the VM's disk, and a VM whose disk diskutil holds as it starts fails so.
- * A VM runs while its `tart run` process lives, as a real one does, so killing that process stops it.
- * `tart exec` runs its command on the host, and only once the VM has booted, `boot` seconds after `tart run`.
- * It logs every call to `calls`.
- *
- * This Mac, the one vm-slot runs on, has its own fake `tart`, `pmset` and `vm_stat` on this side's PATH, with its
- * VMs in `local-vms`, its calls in `local-calls`, and the files `local-battery` and `local-swapins`. The runner
- * config gives it `spare` fallback VM slots.
- */
-function setup(boot = 0, spare = 1) {
+function setup(bootSeconds = 0, localFallbackSlots = 1) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'vm-slot-'));
   const vms = path.join(dir, 'vms');
   const remote = path.join(dir, 'remote');
@@ -100,7 +66,6 @@ shift
 PATH='${remote}':/usr/bin:/bin exec /bin/zsh -fc "$*"
 `,
   );
-  /** Writes the fake `pmset` and `vm_stat` of one Mac into `bin`, reading the files `<prefix>battery` and `<prefix>swapins`. */
   const power = (bin: string, prefix: string) => {
     script(
       path.join(bin, 'pmset'),
@@ -119,9 +84,8 @@ echo "   65521  1103002 $(cat '${dir}/${prefix}swapins' 2> /dev/null || echo 0) 
   script(path.join(remote, 'caffeinate'), `echo "caffeinate $*" >> '${dir}/calls'\nshift\nexec "$@"\n`);
   writeFileSync(
     path.join(dir, 'config.json'),
-    JSON.stringify({ maxSwapInsPerMinute: 150000, vmLocalFallbackSlots: spare }),
+    JSON.stringify({ maxSwapInsPerMinute: 150000, vmLocalFallbackSlots: localFallbackSlots }),
   );
-  /** Writes a fake `tart` into the folder `bin` that keeps its VMs in `vms` and logs its calls to the file `calls`. */
   const fakeTart = (bin: string, vms: string, calls: string) => {
     const tart = path.join(bin, 'tart');
     writeFileSync(
@@ -166,7 +130,7 @@ run)
       exit 1
     fi
   fi
-  sleep ${boot}
+  sleep ${bootSeconds}
   : > "$d/$last.up"
   until [ -e "$d/$last.stop" ]; do sleep 0.05; done
   rm -f "$d/$last.pid" "$d/$last.stop" "$d/$last.up" ;;
@@ -204,7 +168,6 @@ esac
     PATH: [path.join(dir, 'bin'), here, ...local].join(':'),
   };
   const lines = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []);
-  /** The VMs `tart list` shows on the VM host, or on this Mac with `localTart`, as `name state`. */
   const list = (on = tart) =>
     execFileSync(on, ['list'], { encoding: 'utf8' })
       .trim()
@@ -216,7 +179,6 @@ esac
       });
   const calls = (file = 'calls') =>
     existsSync(path.join(dir, file)) ? readFileSync(path.join(dir, file), 'utf8') : '';
-  /** Starts `vm-slot` in its own process group; `done` resolves with its exit code and stderr. */
   const run = (...args: string[]) => {
     const child = spawn(VM_SLOT, args, { env, cwd: dir, detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
@@ -229,7 +191,6 @@ esac
     });
     return { child, done, stderr: () => stderr };
   };
-  /** A step that logs its start with the VM it got, proves the VM answers `tart exec`, runs `body`, and logs its end. */
   const step = (key: string, body: string) =>
     run(
       'run',
@@ -240,7 +201,6 @@ esac
       `tart exec "$TART_VM" true && echo "${key} start $TART_VM" >> "$0"; ${body}; echo "${key} end" >> "$0"`,
       log,
     );
-  /** Starts a VM the way a lead did before vm-slot: `tart run` with nobody's slot. */
   const startOutside = (name: string, on = tart, os: 'darwin' | 'linux' = 'darwin') => {
     const folder = on === tart ? vms : localVms;
     writeFileSync(path.join(folder, `${name}.vm`), '');
@@ -263,14 +223,7 @@ esac
   };
 }
 
-/**
- * Makes the fake host of `setup` a real one: a real sshd on 127.0.0.1 runs each remote command with zsh and the host's
- * PATH, and this side's fake ssh runs the real ssh against it through a proxy that can go silent. While silent, the
- * proxy holds what each side sends, as a network that drops packets does, and passes it on when the host speaks again.
- * A connection made while silent gets the SSH banner and then nothing, as alex-m5 did. `gaveUp` holds the time of each
- * ssh that closed its connection while the host was silent.
- */
-async function realHost(dir: string) {
+async function realSshHost(dir: string) {
   for (const key of ['host-key', 'key'])
     execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(dir, key)]);
   writeFileSync(path.join(dir, 'known_hosts'), `vm-host ${readFileSync(path.join(dir, 'host-key.pub'), 'utf8')}`);
@@ -304,14 +257,14 @@ ForceCommand PATH=${dir}/remote:/usr/bin:/bin exec /bin/zsh -fc "$SSH_ORIGINAL_C
   await until(() => log.includes('Server listening'));
 
   let silent = false;
-  const gaveUp: number[] = [];
+  const gaveUpAt: number[] = [];
   const sockets = new Set<Socket>();
-  const held: [Socket, Buffer][] = [];
+  const heldWhileSilent: [Socket, Buffer][] = [];
   const mute = new Set<Socket>();
   const proxy = createServer((client) => {
     sockets.add(client);
     client.on('close', () => {
-      if (silent) gaveUp.push(Date.now());
+      if (silent) gaveUpAt.push(Date.now());
     });
     client.on('error', () => {});
     if (silent) {
@@ -324,7 +277,7 @@ ForceCommand PATH=${dir}/remote:/usr/bin:/bin exec /bin/zsh -fc "$SSH_ORIGINAL_C
     sockets.add(upstream);
     upstream.connect(port, '127.0.0.1');
     const pass = (from: Socket, to: Socket) => {
-      from.on('data', (chunk) => (silent ? held.push([to, chunk]) : to.write(chunk)));
+      from.on('data', (chunk) => (silent ? heldWhileSilent.push([to, chunk]) : to.write(chunk)));
       from.on('close', () => to.destroy());
       from.on('error', () => {});
     };
@@ -334,7 +287,7 @@ ForceCommand PATH=${dir}/remote:/usr/bin:/bin exec /bin/zsh -fc "$SSH_ORIGINAL_C
   await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
   writeFileSync(path.join(dir, 'sshd'), String((proxy.address() as AddressInfo).port));
   return {
-    gaveUp,
+    gaveUpAt,
     silence: () => {
       silent = true;
       return Date.now();
@@ -343,7 +296,7 @@ ForceCommand PATH=${dir}/remote:/usr/bin:/bin exec /bin/zsh -fc "$SSH_ORIGINAL_C
       silent = false;
       for (const socket of mute) socket.destroy();
       mute.clear();
-      for (const [to, chunk] of held.splice(0)) to.write(chunk);
+      for (const [to, chunk] of heldWhileSilent.splice(0)) to.write(chunk);
     },
     close: () => {
       for (const socket of sockets) socket.destroy();
@@ -353,16 +306,20 @@ ForceCommand PATH=${dir}/remote:/usr/bin:/bin exec /bin/zsh -fc "$SSH_ORIGINAL_C
   };
 }
 
+const FIRST_AWAY_CHECK_MS = 1500;
+const MORE_AWAY_CHECKS_MS = 3000;
+const TWO_SWAP_CHECKS_MS = 5000;
+
 async function until(check: () => boolean) {
-  while (!check()) await setTimeout(20, undefined, { signal: ended.signal });
+  while (!check()) await setTimeout(20, undefined, { signal: testsEnded.signal });
 }
 
 test(
   'a third run waits while two hold slots, says who holds them, and starts on the VM slot that frees',
   opts,
   async () => {
-    // Each VM takes 6 s to boot, as a loaded Mac's might, which is longer than any one wait in the test.
-    const t = setup(6);
+    const bootLongerThanAnyWaitHere = 6;
+    const t = setup(bootLongerThanAnyWaitHere);
     const hold = (key: string) => t.step(key, `until [ -e ${key} ]; do sleep 0.05; done`);
     const first = hold('ALE-1');
     await until(() => t.lines().includes('ALE-1 start vm-slot-1'));
@@ -371,11 +328,9 @@ test(
     assert.deepEqual(t.list(), ['bao-vm stopped', 'vm-slot-1 running', 'vm-slot-2 running']);
     const third = hold('ALE-3');
     await until(() => third.stderr().includes('waits'));
-    // A run that starts early calls tart at once, though its VM may boot slower than this wait, so watch tart, not the log.
-    const calls = t.calls();
-    // Long enough for its first check whether the VM host is away, so anything that check prints would show.
-    await setTimeout(1500);
-    assert.equal(t.calls(), calls, 'the third run used tart while two held slots');
+    const callsWhileBothHeld = t.calls();
+    await setTimeout(FIRST_AWAY_CHECK_MS);
+    assert.equal(t.calls(), callsWhileBothHeld, 'the third run used tart while two held slots');
     assert.match(
       third.stderr(),
       /^vm-slot: ALE-3 waits for a VM slot, held by ALE-1 since \d+:\d\d [AP]M \w+ and ALE-2 since \d+:\d\d [AP]M \w+\n$/,
@@ -397,7 +352,6 @@ test(
 
 test('a killed command leaves no running or stopped clone', opts, async () => {
   const t = setup();
-  // exec, so no fork races the group kill and leaves a sleep holding the slot.
   const first = t.step('ALE-1', 'exec sleep 30');
   await until(() => t.lines().includes('ALE-1 start vm-slot-1'));
   process.kill(-first.child.pid!, 'SIGKILL');
@@ -503,7 +457,6 @@ test(
     assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-1 end']);
     await until(() => t.list().length === 1);
 
-    // A list every 20 ms breaks each boot.
     const always = t.step('ALE-2', 'true');
     let ended = false;
     const done = always.done.then((result) => {
@@ -582,8 +535,8 @@ test(
       assert.equal(run.code, 0, run.stderr);
       assert.equal(run.stderr, `vm-slot: ALE-${n + 1} boots vm-slot-local-1 on this Mac, ${thisMac}, since ${why}\n`);
       rmSync(path.join(t.dir, file));
-      // The slot stays held until its clone goes, so the next run would wait for it.
-      await until(() => t.list(t.localTart).length === 1);
+      const localSlotFree = () => t.list(t.localTart).length === 1;
+      await until(localSlotFree);
       assert.deepEqual(t.list(t.localTart), ['bao-vm stopped']);
     }
     assert.deepEqual(t.lines(), [
@@ -606,8 +559,7 @@ test(
     await until(() => t.lines().includes('ALE-1 start vm-slot-local-1'));
     const second = t.step('ALE-2', 'true');
     await until(() => second.stderr().includes('waits'));
-    // More checks, so a reason said on every check would show.
-    await setTimeout(3000);
+    await setTimeout(MORE_AWAY_CHECKS_MS);
     assert.match(
       second.stderr(),
       /^vm-slot: ALE-2 holds slot 1 and waits: alex-m5-agent is unreachable over ssh: ssh: connect to host alex-m5-agent port 22: Operation timed out, and every VM slot on this Mac is held: ALE-1 since \d+:\d\d [AP]M \w+\n$/,
@@ -630,7 +582,6 @@ test(
     const hold = (key: string) => t.step(key, `until [ -e ${key} ]; do sleep 0.05; done`);
     const first = hold('ALE-1');
     const second = hold('ALE-2');
-    // Either may take either slot.
     await until(() => t.lines().length === 2);
     writeFileSync(path.join(t.dir, 'down'), '');
     const third = hold('ALE-3');
@@ -641,7 +592,7 @@ test(
     );
     const fourth = hold('ALE-4');
     await until(() => fourth.stderr().includes('waits'));
-    await setTimeout(3000);
+    await setTimeout(MORE_AWAY_CHECKS_MS);
     assert.equal(t.calls('local-calls').match(/^tart run /gm)?.length, 1, 'a second VM booted on this Mac');
     t.release('ALE-3');
     await until(() => t.lines().includes('ALE-4 start vm-slot-local-1'));
@@ -681,7 +632,7 @@ test(
     writeFileSync(path.join(t.dir, 'down'), '');
     const run = t.step('ALE-1', 'true');
     await until(() => run.stderr().includes('unreachable'));
-    await setTimeout(3000);
+    await setTimeout(MORE_AWAY_CHECKS_MS);
     assert.equal(
       run.stderr(),
       'vm-slot: ALE-1 holds slot 1 and waits: alex-m5-agent is unreachable over ssh: ssh: connect to host alex-m5-agent port 22: Operation timed out\n',
@@ -694,20 +645,18 @@ test(
 );
 
 test(
-  'a VM host that accepts the connection and then goes silent makes a run wait as unreachable, checking again within 30 s',
+  'a VM host that sends its SSH banner and then goes silent, as alex-m5 did when it woke on 2026-12-01, makes a run with no local slot wait as unreachable, checking again within 30 s',
   opts,
   async () => {
-    // No slot on this Mac, so the run waits for the host.
     const t = setup(0, 0);
-    const host = await realHost(t.dir);
+    const host = await realSshHost(t.dir);
     try {
-      // A host that sends its SSH banner and then nothing, as alex-m5 did on 2026-12-01 when it came back from sleep.
       const start = host.silence();
       const run = t.step('ALE-1', 'true');
-      await until(() => host.gaveUp.length > 0 && run.stderr().includes('unreachable'));
+      await until(() => host.gaveUpAt.length > 0 && run.stderr().includes('unreachable'));
       assert.ok(
-        host.gaveUp[0]! - start < 30_000,
-        `the first check gave up ${host.gaveUp[0]! - start} ms after the host went silent`,
+        host.gaveUpAt[0]! - start < 30_000,
+        `the first check gave up ${host.gaveUpAt[0]! - start} ms after the host went silent`,
       );
       assert.match(
         run.stderr(),
@@ -729,13 +678,13 @@ test(
   opts,
   async () => {
     const t = setup(3);
-    const host = await realHost(t.dir);
+    const host = await realSshHost(t.dir);
     try {
       const run = t.step('ALE-1', 'true');
       await until(() => /^tart run /m.test(t.calls()));
       const start = host.silence();
-      await until(() => host.gaveUp.length > 0 || Date.now() - start > 30_000);
-      assert.ok(host.gaveUp.length > 0, 'no tart call gave up in 30 s of silence');
+      await until(() => host.gaveUpAt.length > 0 || Date.now() - start > 30_000);
+      assert.ok(host.gaveUpAt.length > 0, 'no tart call gave up in 30 s of silence');
       await until(() => Date.now() - start > 20_000);
       host.speak();
       const result = await run.done;
@@ -754,15 +703,15 @@ test(
   opts,
   async () => {
     const t = setup();
-    const host = await realHost(t.dir);
+    const host = await realSshHost(t.dir);
     try {
       writeFileSync(path.join(t.dir, 'hold-list'), '');
       const run = t.step('ALE-1', 'true');
       await until(() => /^tart list /m.test(t.calls()));
       const start = host.silence();
       rmSync(path.join(t.dir, 'hold-list'));
-      await until(() => host.gaveUp.length > 0 || Date.now() - start > 30_000);
-      assert.ok(host.gaveUp.length > 0, 'tart list did not give up in 30 s of silence');
+      await until(() => host.gaveUpAt.length > 0 || Date.now() - start > 30_000);
+      assert.ok(host.gaveUpAt.length > 0, 'tart list did not give up in 30 s of silence');
       await until(() => Date.now() - start > 20_000);
       host.speak();
       const result = await run.done;
@@ -787,8 +736,7 @@ test(
     writeFileSync(path.join(t.dir, 'local-swapins'), '30K');
     writeFileSync(path.join(t.dir, 'down'), '');
     await until(() => run.stderr().includes('this Mac swaps'));
-    // Two more checks, so a reason said on every check would show.
-    await setTimeout(5000);
+    await setTimeout(TWO_SWAP_CHECKS_MS);
     assert.equal(t.calls() + t.calls('local-calls'), '', 'tart ran while both Macs were busy');
     writeFileSync(path.join(t.dir, 'local-swapins'), '1K');
     assert.equal((await run.done).code, 0);

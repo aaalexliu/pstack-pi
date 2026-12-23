@@ -60,7 +60,6 @@ class FakeElement {
   }
 }
 
-/** Runs the real page script against a fake DOM and a feed with one turn. */
 async function render(/** @type {object[]} */ items) {
   const html = await readFile(new URL('../../extensions/media/page.html', import.meta.url), 'utf8');
   const script = html.slice(html.indexOf('<script>') + 8, html.indexOf('</script>'));

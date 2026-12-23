@@ -551,7 +551,6 @@ test(
         execFileSync('bash', ['-c', command], { env: { ...env, HEAVY_SLOT: 'ALE-7' }, encoding: 'utf8' }),
       );
       assert.match(readFileSync(join(dir, 'lock'), 'utf8'), /^ALE-7 since /);
-      // A chain with its own slotted step and a suite outside it: both run in the slot, and the inner heavy-slot does not wait on the outer.
       writeFileSync(
         join(dir, 'package.json'),
         JSON.stringify({ name: 'demo', scripts: { test: 'echo "suite in slot $HEAVY_SLOT"' } }),
@@ -563,6 +562,7 @@ test(
           encoding: 'utf8',
         }),
         'step in slot ALE-7\nsuite in slot ALE-7\n',
+        'a heavy-slot step of its own does not wait on the slot the whole call holds',
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -592,10 +592,10 @@ test(
       });
       const refused = spawnSync('bash', ['-c', wrapped ?? 'false'], { env, encoding: 'utf8' });
       assert.equal(refused.status, 75);
-      // The refusal is the last thing the call prints, after the line that said it waits.
       assert.match(
         refused.stderr,
         /\nBlocked: nothing in this call ran\b[^\n]*\nheavy-slot: ALE-7 did not start: the heavy slot is busy, held by ALE-1 [^\n]*\n$/,
+        'the refusal is the last thing the call prints',
       );
       assert.equal(existsSync(join(dir, 'edited')), false, 'a step before the suite ran');
     } finally {
@@ -638,8 +638,7 @@ test("the tool_call hook patches a runner lead's test suite into the heavy slot 
   }
 });
 
-/** A temp folder, its real path, with a package.json whose scripts start `next dev` and Playwright, and a `web` app. */
-const app = () => {
+const appWithDevServers = () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'slowdown-guard-')));
   writeFileSync(
     join(dir, 'package.json'),
@@ -659,7 +658,7 @@ const app = () => {
 };
 
 test('while the backpressure file exists, a runner lead starts no next dev, Playwright or ffmpeg, and the refusal quotes its first line (ALE-1377)', () => {
-  const dir = app();
+  const dir = appWithDevServers();
   const file = join(dir, 'backpressure');
   const env = { ...lead, JOB_RUNNER_BACKPRESSURE: file };
   /** @type {[string, import('../../extensions/pstack/search-guard.ts').Launch][]} */
@@ -734,8 +733,8 @@ test('while the backpressure file exists, a runner lead starts no next dev, Play
 });
 
 test("a runner lead starts no next dev in a checkout where one runs, found by the server's folder or command line, nor two in one call (ALE-1377)", async () => {
-  const checkout = app();
-  const other = app();
+  const checkout = appWithDevServers();
+  const other = appWithDevServers();
   for (const dir of [checkout, other]) execFileSync('git', ['init', '-q'], { cwd: dir });
   const env = { ...lead, JOB_RUNNER_BACKPRESSURE: join(other, 'backpressure') };
   /** @param {string} name @param {string} cwd */
@@ -743,7 +742,6 @@ test("a runner lead starts no next dev in a checkout where one runs, found by th
     spawn('bash', ['-c', `exec -a "${name}" sleep 60`], { cwd, detached: true, stdio: 'ignore' });
   /** @param {string} command @param {string} [cwd] */
   const guard = (command, cwd = checkout) => launchGuard(command, cwd, home, env);
-  // A launch the guard lets through runs as it is, or, with the macOS lockf, under the checkout's next dev lock.
   /** @param {{ reason: string } | { command: string } | undefined} result */
   const allowed = (result) =>
     !result ||
@@ -802,7 +800,7 @@ test("a runner lead starts no next dev in a checkout where one runs, found by th
       try {
         process.kill(server.pid ?? 0, 'SIGKILL');
       } catch {
-        /* it ended */
+        continue;
       }
     rmSync(checkout, { recursive: true, force: true });
     rmSync(other, { recursive: true, force: true });
@@ -810,12 +808,11 @@ test("a runner lead starts no next dev in a checkout where one runs, found by th
 });
 
 test(
-  "of two calls that each start next dev in one checkout, the second exits 75 before any of it runs, while the first's server runs (ALE-1377)",
+  "of two calls in one message, which Pi checks before it runs either, that each start next dev in one checkout, the second exits 75 before any of it runs, while the first's server runs, even one `ps` does not show as next dev yet (ALE-1377)",
   { skip: !existsSync('/usr/bin/lockf') && 'the next dev lock needs the macOS lockf' },
   async () => {
-    const checkout = app();
+    const checkout = appWithDevServers();
     execFileSync('git', ['init', '-q'], { cwd: checkout });
-    // A `next` that `ps` does not show as next dev, like a server in its first moments.
     mkdirSync(join(checkout, 'node_modules/.bin'), { recursive: true });
     const log = join(checkout, 'next.log');
     writeFileSync(join(checkout, 'node_modules/.bin/next'), `#!/bin/sh\necho "next $*" >> '${log}'\nexec sleep 30\n`, {
@@ -831,7 +828,6 @@ test(
       return guard.command;
     };
     try {
-      // Pi checks the calls of one message one after another, then runs them together.
       const [a, b] = ['npm run dev', 'touch edited && npm run dev'].map(guarded);
       assert.ok(a && b);
       calls.push(spawn('bash', ['-c', a], { cwd: checkout, detached: true, stdio: 'ignore' }));
@@ -863,7 +859,7 @@ test(
         try {
           process.kill(-(call.pid ?? 0), 'SIGKILL');
         } catch {
-          /* it ended */
+          continue;
         }
       rmSync(checkout, { recursive: true, force: true });
     }
@@ -907,7 +903,6 @@ test(
         block: true,
         reason: `${notRunNote} ${slowdownHint('`ffmpeg`', 'swap in use 9,000 MB', file)}`,
       });
-      // The guard wraps a suite in the heavy slot, and heavy-slot refuses it with the reason, before any step of the call runs.
       const wrapped = heavySlotCommand(`touch ${dir}/edited && npm test`, 60, {
         JOB_RUNNER_HEAVY_SLOT: `'${join(import.meta.dirname, '../../runner/heavy-slot')}' run ALE-7`,
       });

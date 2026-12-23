@@ -7,7 +7,7 @@ export default defineConfig([
   notOurs,
   { files: ['**/*.ts'], languageOptions: { parser: tseslint.parser } },
   {
-    files: ['*.mjs', 'scripts/{check-suppressions,json,no-comments}.mjs', 'tests/scripts/**'],
+    files: ['*.mjs', 'runner/*.test.ts', 'tests/**', 'scripts/**'],
     plugins: { local: { rules: { 'no-comments': noComments } } },
     rules: { 'local/no-comments': 'error' },
   },

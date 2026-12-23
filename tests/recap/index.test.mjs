@@ -38,10 +38,7 @@ const conversation = () => [
   message('assistant', [{ type: 'text', text: 'Pushed d975120 to main.' }]),
 ];
 
-/**
- * A fake Pi with one session whose branch grows as entries are appended.
- * @param {{ mode?: string, idle?: boolean, branch?: Entry[], answer?: (call: Call) => Reply | Promise<Reply> }} options
- */
+/** @param {{ mode?: string, idle?: boolean, branch?: Entry[], answer?: (call: Call) => Reply | Promise<Reply> }} options */
 function harness({
   mode = 'tui',
   idle = true,

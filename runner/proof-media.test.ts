@@ -22,7 +22,6 @@ type GraphQL = {
   variables: { id: string; size: number; input: { issueId: string; title: string; url: string } };
 };
 
-/** A fake Linear: ALE-1 is issue-1, each upload gets its own storage and asset URL, and storage keeps what it is sent. */
 function fakeLinear(o: { putStatus?: number } = {}) {
   const stored = new Map<string, { bytes: Buffer; headers: Record<string, string> }>();
   const attached: { issueId: string; title: string; url: string }[] = [];
@@ -122,7 +121,6 @@ const PNG = Buffer.from(
 );
 const MP4 = Buffer.from('\0\0\0\x18ftypmp42\0\0\0\0mp42isom', 'latin1');
 
-/** Runs `proof-media fetch` on a PR with this body, against a Linear that serves after.png and demo.mp4 to the runner's token alone. */
 function fetchFrom(body: string) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'proof-media-fetch-'));
   const file = (name: string, content: string, mode = 0o644) => {

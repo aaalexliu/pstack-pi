@@ -12,7 +12,6 @@ export const PI_UNIT_TESTS = [
   'tests/pi/unit.test.mjs',
 ];
 
-// The interactive-subagents subtree keeps upstream's test layout.
 export const SUBTREE_TESTS = [
   'extensions/interactive-subagents/test/pstack.test.ts',
   'extensions/interactive-subagents/test/test.ts',
@@ -54,8 +53,6 @@ export async function listTestFiles(root = repository) {
   return [...found, ...SUBTREE_TESTS].sort();
 }
 
-// Tests describe a root Pi. An agent that runs them from inside a subagent
-// must not hand them its child markers.
 const testEnvironment = Object.fromEntries(
   Object.entries(process.env).filter(([name]) => !name.startsWith('PI_SUBAGENT_') && name !== 'PI_DENY_TOOLS'),
 );

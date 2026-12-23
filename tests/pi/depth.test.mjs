@@ -17,7 +17,6 @@ function toolResult(request, id) {
   );
 }
 
-// The runner starts a lead at the top level, with only these two subagent variables set.
 test('a lead started the way the runner starts it has both delegation tool sets', async () => {
   await runPiSmoke({
     launchEnvironment: { PI_SUBAGENT_ID: 'KEY-1', PI_SUBAGENT_ACTIVITY_FILE: '/dev/null' },
@@ -35,7 +34,6 @@ test('a lead started the way the runner starts it has both delegation tool sets'
   });
 });
 
-// The environment the `subagent` tool gives a `sub-lead` child, whose PI_DENY_TOOLS names every spawning tool (additions/agents/sub-lead.md: spawning false, auto-exit). A `pi -p` the sub-lead runs from bash inherits it, so a third level gets no delegation either.
 test('a sub-lead and a pi -p it starts have no delegation tools', async () => {
   const final = 'sub-lead checked';
   await runPiSmoke({

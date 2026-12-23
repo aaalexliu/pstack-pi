@@ -32,7 +32,6 @@ function extension() {
 /** @param {Result} result */
 const textOf = (result) => result.content.map((item) => item.text).join('');
 
-// Fake values, built in pieces so secret scanners do not flag this file.
 const fake = {
   github: ['gh', 'p_', 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'].join(''),
   aws: ['AK', 'IA', 'Z7FAKEKEYID00042'].join(''),
