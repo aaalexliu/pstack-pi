@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 
-export const OBSERVATION_LIMITS = Object.freeze({
+const OBSERVATION_LIMITS = Object.freeze({
   intervalMs: 100,
   pollTimeoutMs: 1_000,
   maxGapMs: 1_500,

@@ -12,7 +12,7 @@ export const findHint =
   '`find` from `~` or `/` walks the whole home folder or disk. Start from the folder you mean, add `-maxdepth 3` or less, or use `rg --files PATH | rg NAME`. To locate a program, ask `command -v`, `brew --prefix`, or the tool itself. This is a routine redirect, not a papercut.';
 export const osascriptHint =
   '`osascript` sends Apple Events, so macOS asks the user to let this terminal control another app (Automation) or the whole Mac (Accessibility), and the command hangs until they answer. Use a plain command instead: trash with `mv PATH ~/.Trash/`, open with `open PATH` or `open -a App`, quit with `pkill -x Name` or `kill PID`, read settings with `defaults read`, notify with `cmux notify`, and drive a window with `agent-desktop`. If no plain command can do it, ask the user before you script an app. This is a routine redirect, not a papercut.';
-export const stashHint =
+const stashHint =
   "This repo has linked worktrees, and all of them share one stash list, so another agent's `git stash` between your push and pop swaps their changes with yours. Keep your changes out of the stash: make a temp commit (`git commit -m wip`, later `git reset HEAD~`), use a throwaway branch or `git worktree add`, or save a patch with `git diff --binary > /tmp/NAME.patch` and restore it with `git apply /tmp/NAME.patch`. `git stash list` and `git stash show` still run. This is a routine redirect, not a papercut.";
 export const backgroundListHint =
   '`&` after an `&&` or `||` list sends the whole list to a background subshell, not just its last command. The call returns before the earlier steps finish and never shows if they failed, and Pi then closes the output, so the list dies the first time a step prints: `nohup` never starts and its log never grows. Run the steps before it in one call joined with `&&`, then start the job in its own call: `nohup JOB > LOG 2>&1 & echo $!`. This is a routine redirect, not a papercut.';
@@ -22,7 +22,7 @@ export const pipeHint =
   "A pipeline exits with its last command's status, so the pipe hides the exit of the steps that feed it, and here `git push`, `gh pr merge` or `ticket.ts done` follows `&&` after one: `gh pr merge 1 | tail -2 && ticket.ts done ALE-1` closes the sub-issue even when the merge failed. Drop the pipe, as in `gh pr merge 1 --squash && ticket.ts done ALE-1`, or end the call at the pipe and publish in a call of its own once the output shows the steps before it worked. This is a routine redirect, not a papercut.";
 export const mergeHint =
   'JOB_RUNNER_NO_MERGE is set, so Alex merges this repo\'s PRs, never an agent. Once every check on the head passed and the latest review names it with `verdict: clean`, ask him to merge with `ticket.ts ask`: the PR link, the review verdict, and "comment here once merged", since a merge on GitHub does not wake you. Then leave the ticket In Review and end. A sub-lead ends its turn with the PR ready instead.';
-export const heavySlotRefusal =
+const heavySlotRefusal =
   "Blocked: nothing in this call ran, not even the steps before its test suite. pstack's bash guard ran the whole call inside the heavy slot, since it runs a full test suite, and heavy-slot did not start it, for the reason on the next line. Run the other steps in a call of their own, then run the suite alone, with a longer timeout if the slot was busy, or check the head's CI run instead. A run that names its test files, such as `npx vitest run src/a.test.ts`, skips the slot. This is a routine redirect, not a papercut.";
 export const prHint =
   "This is a runner lead's session, and `gh` runs as Alex here, so a PR it opens, or whose title or body it sets, links in Linear as Alex and assigns him the issue. Open the PR, and replace its title or body, with `<runner>/ticket.ts pr <title> <body file>`: it adds an `Ignore <key>` line per key so Linear's GitHub link skips the PR, then links it as the runner to each `Fixes` and `Part of` key. This is a routine redirect, not a papercut.";
@@ -32,12 +32,12 @@ export const slowdownHint = (launch: Launch, why: string, file: string): string 
   `This call starts ${launch}, and the Mac is slowed down: ${why}. While \`${file}\` exists, a runner lead starts no \`next dev\`, Playwright, \`ffmpeg\` or sub-lead, since each takes memory the Mac does not have. Retry once that file is gone; steps that need none of them can run now. This is a routine redirect, not a papercut.`;
 export const nextDevTwiceHint =
   "This call starts `next dev` more than once, and a runner lead's checkout runs one at a time (ALE-1371). Start one server and use it for each step. This is a routine redirect, not a papercut.";
-export const nextDevStartingHint = (checkout: string, lock: string): string =>
+const nextDevStartingHint = (checkout: string, lock: string): string =>
   `Another call started a \`next dev\` in this checkout, \`${checkout}\`, and it still runs, though it may not show in \`ps\` yet: \`lsof ${lock}\` names it. A runner lead's checkout runs one at a time (ALE-1371). Use that one, or stop it and start yours again. This is a routine redirect, not a papercut.`;
 export const nextDevHint = (server: { pid: number; command: string }, checkout: string): string =>
   `A \`next dev\` server already runs in this checkout, \`${checkout}\`: pid ${server.pid}, \`${server.command}\`. A runner lead's checkout runs one at a time (ALE-1371). Use that one, as \`lsof -a -p ${server.pid} -iTCP -sTCP:LISTEN\` shows its port, or stop it with \`kill ${server.pid}\` and start yours again. This is a routine redirect, not a papercut.`;
 // `program` is the base name of the command's program, or of the script a shell runs, such as `migrate.sh` in `sh scripts/migrate.sh staging`.
-export type SharedWrite = { program: string; target: string };
+type SharedWrite = { program: string; target: string };
 
 export const sharedWriteHint = (writes: SharedWrite[]): string => {
   const runs = writes.map(({ program, target }) => `\`${program}\` against \`${target}\``).join(' and ');
@@ -541,14 +541,14 @@ function ghWritesPr(args: Word[]): boolean {
   );
 }
 
-export const backpressureFile = (env: NodeJS.ProcessEnv = process.env): string =>
+const backpressureFile = (env: NodeJS.ProcessEnv = process.env): string =>
   env.JOB_RUNNER_BACKPRESSURE ?? '/tmp/runner-backpressure';
 
 /**
  * Why the Mac is slowed down, or undefined while it is not. `runner/slowdown.ts` keeps the backpressure file only while
  * the Mac is slowed down, with the reason on its first line; an empty file still means slowed down, as in the runner.
  */
-export function slowedDown(env: NodeJS.ProcessEnv = process.env): string | undefined {
+function slowedDown(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const file = backpressureFile(env);
   return existsSync(file) ? readFileSync(file, 'utf8').split('\n')[0].trim() || `${file} exists` : undefined;
 }
@@ -640,7 +640,7 @@ const nextDevProcess = /(?:^|\/)next-server\b|(?:^|[\s/])next\s+dev\b/u;
  * A `next dev` server that runs in `checkout`: its working folder or a path on its command line is in it, found as
  * `runner/reap.ts` finds a closed ticket's leftovers.
  */
-export function runningNextDev(checkout: string): { pid: number; command: string } | undefined {
+function runningNextDev(checkout: string): { pid: number; command: string } | undefined {
   const ps =
     spawnSync('ps', ['-x', '-U', String(userInfo().uid), '-o', 'pid=,command='], {
       encoding: 'utf8',

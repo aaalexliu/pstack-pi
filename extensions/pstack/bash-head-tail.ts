@@ -10,7 +10,7 @@ const newline = 0x0a;
 
 type Content = { type: string; text?: string };
 
-export type HeadTail = {
+type HeadTail = {
   text: string;
   outputLines: number;
   outputBytes: number;
@@ -57,7 +57,7 @@ function lineCount(buffer: Buffer): number {
  * less than half of its byte budget; then it splits a long line on a character boundary. The
  * marker between the halves names the file and the omitted lines and bytes.
  */
-export async function headAndTail(
+async function headAndTail(
   path: string,
   totalLines: number,
   maxLines: number,

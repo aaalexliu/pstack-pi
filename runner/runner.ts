@@ -102,10 +102,10 @@ type Issue = Newest & {
   inverseRelations: { nodes: { type: string; issue: Blocker }[]; pageInfo: { hasNextPage: boolean } };
 };
 /** An issue a ticket is blocked by. `state.type` is `completed` for Done and `canceled` for Canceled. A ticket's `blockers` is null when it has more relations than the list query reads. */
-export type Blocker = { id: string; identifier: string; url: string; state: { type: string } };
+type Blocker = { id: string; identifier: string; url: string; state: { type: string } };
 type Page<T> = { nodes: T[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
 /** A sub-issue of a ticket. */
-export type Child = { id: string; identifier: string; title: string; url: string; createdAt: string };
+type Child = { id: string; identifier: string; title: string; url: string; createdAt: string };
 /**
  * Something someone other than the runner did on the ticket or a sub-issue. `comment` is set for a comment, so an ack
  * can react to it or reply in its thread; `reacted` says the runner already put its 👀 on it.
@@ -168,7 +168,7 @@ type Ctx = {
  * The runner's move for an idle ticket. It mirrors `model/Ticket.tla`: wait, start the lead, or ask Alex. `hold` is a
  * start that waits on blockers or a `Start at:` line, and an ask with `why` is about a canceled blocker; the model leaves both out.
  */
-export type Move =
+type Move =
   | { kind: 'wait' }
   | { kind: 'start'; events: Event[] }
   | { kind: 'hold'; events: Event[]; reason: string }
@@ -202,7 +202,7 @@ const slowedDown = (f = process.env.JOB_RUNNER_BACKPRESSURE ?? '/tmp/runner-back
  * Quotes one shell word. Plain words stay bare and simple ones get double quotes, so the status commands stay
  * readable. A word that starts with `=` is always quoted: zsh expands `=word` to a command path.
  */
-export const sh = (value: string) =>
+const sh = (value: string) =>
   /^[\w@%+:,./-][\w@%+=:,./-]*$/.test(value)
     ? value
     : /^[^"$`\\!]*$/.test(value)
@@ -575,7 +575,7 @@ export function startBlock(o: {
     : null;
 }
 
-export const needsScreen = (description: string) => /^Needs:\s*screen\s*$/im.test(description);
+const needsScreen = (description: string) => /^Needs:\s*screen\s*$/im.test(description);
 
 /** One running lead as `running.json` lists it, so leads can see who else may want the screen. */
 const runningEntry = (w: Work) => ({
@@ -728,7 +728,7 @@ const touched = (issue: Issue) => [issue, ...issue.children.nodes].map(newest).s
  * The events since the runner's last attempt to start the lead. A ticket the runner never tried to start counts its
  * creation: Linear's history has no delegation entry for a ticket filed already delegated, and a routine files its own.
  */
-export function newEvents(ticket: Ticket, attempted: string | null): Event[] {
+function newEvents(ticket: Ticket, attempted: string | null): Event[] {
   const since = attempted ?? '';
   const filed = since
     ? []
@@ -1095,7 +1095,7 @@ const live = async (w: Pick<Work, 'key'>) =>
  * How many sub-leads run now: panes in a lead's session whose folder is a sibling checkout `<lead folder>-<KEY>`, as
  * `ticket.ts checkout` makes. A sub-lead's own subagents share its folder, so each folder counts once; the lead's run in the lead's.
  */
-export async function subLeads() {
+async function subLeads() {
   const { out } = await run(
     bin('tmux'),
     ['list-panes', '-a', '-F', '#{session_name} #{@job-runner} #{session_path} #{pane_current_path}'],
@@ -1110,7 +1110,7 @@ export async function subLeads() {
  * (a tool call with no result, or a user message other than the nudge or a tool result with no reply). Every log counts, so a
  * reviewer that just ended does not hide the lead's running tool call. `since`, the lead start or a later event it got, is the floor.
  */
-export function heartbeat(w: Pick<Work, 'dir'>, since: string) {
+function heartbeat(w: Pick<Work, 'dir'>, since: string) {
   let at = Date.parse(since),
     busyAt = 0;
   const sessions = path.join(agentDir(), 'sessions');
@@ -1282,7 +1282,7 @@ async function ask(ctx: Ctx, w: Work, why: string, detail = '') {
  * The ticket's worktree is the shortest folder named for its key under its repo's `worktreeRoot`, so a title change or a sub-lead's worktree does not move it.
  * With no repo label, the lead runs in `job-<key>` with no repo, so the repo's worktree starts its own lead once the label lands.
  */
-export function workFor(config: Config, issue: Issue): Work {
+function workFor(config: Config, issue: Issue): Work {
   const repo = issue.labels.nodes.map((l) => l.name).find((name) => Object.hasOwn(config.repos, name)) ?? '';
   const description = issue.description ?? '';
   const line = (key: string) => new RegExp(`^${key}:\\s*(\\S+)`, 'im').exec(description)?.[1];

@@ -1,9 +1,9 @@
 import { formatDuration } from './papercut-model.ts';
 
 /** Calls at least this slow get a trailer, because a model cannot feel time. */
-export const slowToolCallMs = 10_000;
+const slowToolCallMs = 10_000;
 
-export function formatToolTrailer(durationMs: number): string {
+function formatToolTrailer(durationMs: number): string {
   return `[pstack: took ${formatDuration(durationMs)}]`;
 }
 

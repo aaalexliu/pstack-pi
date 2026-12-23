@@ -65,7 +65,7 @@ const uses = (p: Proc, d: string) =>
  * The processes left in `dirs`: their working folder or command line is in one of them, and nothing up their parent
  * chain has a terminal, so no person's shell and no live Pi owns them. The caller and its parents never count.
  */
-export function leftovers(procs: Proc[], dirs: string[], self = process.pid): (Proc & { dir: string })[] {
+function leftovers(procs: Proc[], dirs: string[], self = process.pid): (Proc & { dir: string })[] {
   const byPid = new Map(procs.map((p) => [p.pid, p]));
   const chain = (p: Proc) => {
     const seen: Proc[] = [];
@@ -167,7 +167,7 @@ export async function reap(
  * as a `tart` clone in `/tmp/ale-1163` (ALE-1387), or a linked worktree, anywhere, that still needs the repo's
  * `.git`. It throws when find or git cannot read a folder.
  */
-export async function unsaved(dir: string) {
+async function unsaved(dir: string) {
   const { stdout } = await exec(
     'find',
     [dir, '-maxdepth', '4', '-name', 'node_modules', '-prune', '-o', '-name', '.git', '-prune', '-print'],

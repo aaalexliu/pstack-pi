@@ -56,7 +56,7 @@ const shapes = new RegExp(
 type Groups = Record<string, string | undefined>;
 
 /** Mask every credential-shaped string in `text`, and count them. */
-export function maskCredentials(text: string): { text: string; count: number } {
+function maskCredentials(text: string): { text: string; count: number } {
   let count = 0;
   let fieldsMasked = '';
   let kept = 0;

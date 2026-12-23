@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 
-export type UsageTotals = Readonly<{
+type UsageTotals = Readonly<{
   total: number;
   input: number;
   output: number;
@@ -11,14 +11,14 @@ export type UsageTotals = Readonly<{
   cacheWrite: number;
 }>;
 
-export type UsagePoint = Readonly<{
+type UsagePoint = Readonly<{
   entryId: string;
   role: string;
   atMs: number;
   tokens: UsageTotals;
 }>;
 
-export type UsageBucket = Readonly<{
+type UsageBucket = Readonly<{
   key: string;
   label: string;
   atMs: number;
@@ -29,16 +29,13 @@ export type UsageBucket = Readonly<{
 }>;
 
 /** Roles Pi's HTML export actually mounts with id="entry-...". toolResult/system render as empty. */
-export const exportNavigableRoles = new Set(['user', 'assistant', 'bashExecution']);
+const exportNavigableRoles = new Set(['user', 'assistant', 'bashExecution']);
 
-export function isExportNavigableRole(role: string): boolean {
+function isExportNavigableRole(role: string): boolean {
   return exportNavigableRoles.has(role);
 }
 
-export function pickJumpEntryId(
-  entryIds: readonly string[],
-  rolesById: ReadonlyMap<string, string>,
-): string | undefined {
+function pickJumpEntryId(entryIds: readonly string[], rolesById: ReadonlyMap<string, string>): string | undefined {
   for (const id of entryIds) {
     const role = rolesById.get(id);
     if (role && isExportNavigableRole(role)) return id;
@@ -69,7 +66,7 @@ export function tokensFromUsage(usage: unknown): UsageTotals {
   return { total, input, output, cacheRead, cacheWrite };
 }
 
-export function entryTimeMs(entry: SessionEntry): number | null {
+function entryTimeMs(entry: SessionEntry): number | null {
   if (entry.type === 'message') {
     const messageTime = (entry.message as { timestamp?: unknown }).timestamp;
     if (typeof messageTime === 'number' && Number.isFinite(messageTime)) return messageTime;
@@ -383,16 +380,12 @@ export function enhanceExportedHtml(html: string, branch: readonly SessionEntry[
   return injectTimeline(html, bucketUsagePoints(branchUsagePoints(branch), timeZone));
 }
 
-export function defaultExportPath(sessionFile: string, cwd: string): string {
+function defaultExportPath(sessionFile: string, cwd: string): string {
   const sessionBasename = basename(sessionFile, '.jsonl');
   return resolve(cwd, `pi-session-${sessionBasename}.html`);
 }
 
-export function runStockHtmlExport(
-  sessionFile: string,
-  outputPath: string,
-  env: NodeJS.ProcessEnv = process.env,
-): string {
+function runStockHtmlExport(sessionFile: string, outputPath: string, env: NodeJS.ProcessEnv = process.env): string {
   const result = spawnSync('pi', ['--export', sessionFile, outputPath], {
     encoding: 'utf8',
     env,

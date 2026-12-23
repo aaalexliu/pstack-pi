@@ -2,7 +2,7 @@ import { Type, type Static } from 'typebox';
 import { Check } from 'typebox/value';
 
 export const todoEntryType = 'pstack-todo';
-export const todoStateVersion = 1 as const;
+const todoStateVersion = 1 as const;
 // Grok mis-samples arrays whose strings carry a pattern.
 const itemOptions = { minLength: 1, maxLength: 4096 };
 const itemSchema = Type.String(itemOptions);

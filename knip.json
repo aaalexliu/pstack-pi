@@ -1,0 +1,85 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "extensions/interactive-subagents/pi-extension/subagents/index.ts!",
+    "extensions/{media,profiles,pstack,recap,title}/index.ts!",
+    "runner/{proof-media,review,routines,runner,slowdown,ticket}.ts!",
+    "runner/model/view-ticket.ts!",
+    "scripts/{check-content,check-suppressions,poteto-fanout,run-tests,sync-upstream}.mjs!",
+    "tests/profiles/e2e/mock-anthropic.mjs"
+  ],
+  "project": [
+    "{extensions,runner}/**/*.ts!",
+    "scripts/*.mjs!",
+    "!extensions/interactive-subagents/**!",
+    "!runner/{ledger,*.test}.ts!",
+    "tests/**/*.mjs",
+    "runner/{ledger,*.test}.ts",
+    "*.mjs"
+  ],
+  "node": {
+    "entry": [
+      "tests/**/*.test.mjs",
+      "runner/*.test.ts"
+    ]
+  },
+  "ignoreIssues": {
+    "runner/model/view-ticket.ts": [
+      "exports"
+    ]
+  },
+  "ignore": [
+    "extensions/interactive-subagents/**",
+    "vendor/**"
+  ],
+  "ignoreDependencies": [
+    "@earendil-works/pi-coding-agent",
+    "@earendil-works/pi-tui",
+    "typebox",
+    "yaml"
+  ],
+  "ignoreBinaries": [
+    "file"
+  ],
+  "includeEntryExports": true,
+  "include": [
+    "files",
+    "subpaths",
+    "dependencies",
+    "devDependencies",
+    "optionalPeerDependencies",
+    "unlisted",
+    "binaries",
+    "unresolved",
+    "exports",
+    "nsExports",
+    "types",
+    "nsTypes",
+    "enumMembers",
+    "namespaceMembers",
+    "duplicates",
+    "catalog",
+    "catalogReferences",
+    "cycles"
+  ],
+  "rules": {
+    "files": "error",
+    "subpaths": "error",
+    "dependencies": "error",
+    "devDependencies": "error",
+    "optionalPeerDependencies": "error",
+    "unlisted": "error",
+    "binaries": "error",
+    "unresolved": "error",
+    "exports": "error",
+    "nsExports": "error",
+    "types": "error",
+    "nsTypes": "error",
+    "enumMembers": "error",
+    "namespaceMembers": "error",
+    "duplicates": "error",
+    "catalog": "error",
+    "catalogReferences": "error",
+    "cycles": "error"
+  }
+}

@@ -4,8 +4,10 @@
 
 | Script | Use |
 | --- | --- |
-| `npm run static` | `typecheck`, `lint`, `format:check`, `sync:check` and `check:content`, with no tests |
+| `npm run static` | `typecheck`, `lint`, `knip`, `knip:production`, `format:check`, `sync:check` and `check:content`, with no tests |
 | `npm run lint` | ESLint with type-aware rules over the files `tsconfig.json` includes; a warning fails it |
+| `npm run knip` | Fails on a file, export, type or dependency nothing uses, tests included |
+| `npm run knip:production` | The same without tests, so an export only a test uses fails it |
 | `npm run format` | Lays out our `.ts` and `.mjs` files with Prettier; `npm run format:check` only reports |
 | `npm run test:fast` | Every suite `npm test` runs but the packed real-Pi tests |
 | `npm test` or `npm run test:full` | Full suite, the same one `npm run check` and CI run |
@@ -28,6 +30,14 @@ CI runs once for each push to a pull request, and once for each push to `main`. 
 `eslint-suppressions.json` counts the known findings per file and rule. A file fails `npm run lint` when it has more findings of a rule than its count, and when it has fewer. After you fix some, run `npm run lint -- --prune-suppressions` to lower the counts. Never raise one: CI runs `scripts/check-suppressions.mjs`, which fails a count above `main`'s and an entry `main` does not have.
 
 In files that are not tests, a function may have a complexity of 10, 50 lines and 3 levels of nesting. `no-undef` is off because `tsc` checks names in `.mjs` files too.
+
+## Dead code
+
+`knip.json` names the entry points: the extensions Pi loads from `package.json`, the runner's commands, and the scripts. Add a new one there.
+
+First try to drop an export only a test uses. If the test needs it, add it to `.knip-suppressions.strict.json` with a one-line reason. `npm run knip:production` also fails when an entry there no longer applies.
+
+`npm run knip` hides Knip's configuration hints. It would ask to remove `ignoreDependencies`, which only the production run needs: Pi supplies those packages, and `scripts/` may use a development one.
 
 ## Before you push
 

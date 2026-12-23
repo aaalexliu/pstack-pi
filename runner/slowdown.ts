@@ -20,7 +20,7 @@ import { configFile, linearClient, loadConfig, type Config } from './runner.ts';
 const exec = promisify(execFile);
 const out = async (cmd: string, args: string[]) => (await exec(cmd, args, { maxBuffer: 64 << 20 })).stdout;
 const env = process.env;
-export const files = () => ({
+const files = () => ({
   backpressure: env.JOB_RUNNER_BACKPRESSURE ?? '/tmp/runner-backpressure',
   state: env.SLOWDOWN_STATE ?? '/tmp/runner-slowdown.json',
   logs: env.SLOWDOWN_LOG_DIR ?? path.join(os.homedir(), 'Library', 'Logs', 'runner-slowdown'),
@@ -36,7 +36,7 @@ const REPORT = 15 * 60_000;
 /** The kernel's `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warn, 4 critical. */
 const LEVELS: Record<number, string> = { 1: 'normal', 2: 'warn', 4: 'critical' };
 
-export type Reading = { at: number; swapins: number; swapMB: number; level: number; load: number };
+type Reading = { at: number; swapins: number; swapMB: number; level: number; load: number };
 /** `since` starts the slowdown now on; `day` and `episodes` count the slowdowns that started on that day; `reported` is the `since` of the last one sent to Linear. */
 type State = {
   readings: Reading[];
@@ -67,7 +67,7 @@ async function read(at: number): Promise<Reading> {
  * critical memory pressure. Swap in use alone is not slow: on 2026-12-17 at 9:48 AM 12.5 GB sat in swap while under
  * 3,000 pages a minute came back. Load and free memory do not tell slow from fast builds (ALE-402); the snapshot shows them.
  */
-export function overLimit(readings: Reading[], maxSwapIns: number): string | null {
+function overLimit(readings: Reading[], maxSwapIns: number): string | null {
   const last = readings.at(-1)!,
     first = readings.find((r) => r.at >= last.at - WINDOW - 30_000) ?? last;
   const minutes = (last.at - first.at) / 60_000;
@@ -83,14 +83,14 @@ const mb = (cell: string) => {
   return m ? Number(m[1]) * 1024 ** ('BKMGT'.indexOf(m[2]) - 2) : 0;
 };
 
-export type Owned = { pid: number; command: string; mb: number; owner: string };
+type Owned = { pid: number; command: string; mb: number; owner: string };
 
 /**
  * The top memory users from `top`, each with its owner: the ticket whose checkout, or `/tmp/ale-<n>` scratch folder,
  * it or a parent runs in, else the launchd agent or tmux window it runs under, else `system` for another user's
  * process such as root's, else `other`.
  */
-export async function owners(config: Config): Promise<{ owned: Owned[]; windows: string }> {
+async function owners(config: Config): Promise<{ owned: Owned[]; windows: string }> {
   const top = (await out('top', ['-l', '1', '-o', 'mem', '-n', '40', '-stats', 'pid,command,mem'])).split('\n');
   const rows = top.slice(top.findIndex((l) => /^PID\s+COMMAND\s+MEM/.test(l)) + 1).flatMap((l) => {
     const m = /^(\d+)\s+(.*?)\s+(\S+)\s*$/.exec(l);
@@ -150,7 +150,7 @@ export async function owners(config: Config): Promise<{ owned: Owned[]; windows:
 }
 
 /** The top 5 owners by memory, each with its two biggest processes. */
-export function topOwners(owned: Owned[]): string[] {
+function topOwners(owned: Owned[]): string[] {
   const by = new Map<string, Owned[]>();
   for (const o of owned) by.set(o.owner, [...(by.get(o.owner) ?? []), o]);
   const sum = (list: Owned[]) => list.reduce((s, o) => s + o.mb, 0);
@@ -185,7 +185,7 @@ function heavySlot(lock: string) {
 }
 
 /** Saves a triage snapshot to the log folder and returns its path and top 5 owners. */
-export async function snapshot(config: Config, reading: Reading, why: string, at: number) {
+async function snapshot(config: Config, reading: Reading, why: string, at: number) {
   const { owned, windows } = await owners(config),
     top = topOwners(owned),
     f = files();

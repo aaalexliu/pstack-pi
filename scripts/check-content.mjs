@@ -148,7 +148,7 @@ async function addAdditions(root, inventory) {
 }
 
 // The Claude Code plugin in the interactive-subagents subtree runs this hook directly.
-export const executableExtensionFiles = new Set([
+const executableExtensionFiles = new Set([
   'extensions/interactive-subagents/pi-extension/subagents/plugin/hooks/on-stop.sh',
 ]);
 
@@ -194,7 +194,7 @@ async function fileInventory(root, roots, inventory) {
 }
 
 /** @param {ContentInventory} inventory */
-export function extensionFiles(inventory) {
+function extensionFiles(inventory) {
   return inventory.byDestination.has('additions/agents/general-purpose.md')
     ? [
         'extensions/interactive-subagents/LICENSE',
