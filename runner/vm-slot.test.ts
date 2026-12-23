@@ -163,6 +163,7 @@ esac
   const local = process.env.PATH!.split(':').filter((p) => !existsSync(path.join(p, 'tart')));
   const env = {
     ...process.env,
+    HOME: dir,
     VM_SLOT_DIR: dir,
     JOB_RUNNER_CONFIG: path.join(dir, 'config.json'),
     PATH: [path.join(dir, 'bin'), here, ...local].join(':'),
