@@ -289,7 +289,7 @@ async function report(
 export async function step(config: Config, at = Date.now(), fetchFn: typeof fetch = fetch): Promise<string> {
   const f = files();
   const state: State = existsSync(f.state)
-    ? JSON.parse(readFileSync(f.state, 'utf8'))
+    ? (JSON.parse(readFileSync(f.state, 'utf8')) as State)
     : { readings: [], over: 0, under: 0 };
   const reading = await read(at);
   state.readings = [...state.readings.filter((r) => r.at < at && r.at >= at - 2 * WINDOW), reading];
@@ -330,7 +330,7 @@ export async function step(config: Config, at = Date.now(), fetchFn: typeof fetc
       did += `; ${await report(config, fetchFn, { why: why ?? 'the Mac was slowed down', since, episodes, file, at })}`;
       state.reported = since;
     } catch (error) {
-      did += `; could not file the fix ticket: ${error instanceof Error ? error.message : error}`;
+      did += `; could not file the fix ticket: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
   writeFileSync(f.state, JSON.stringify(state));

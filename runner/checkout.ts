@@ -17,6 +17,7 @@ async function must(cmd: string, args: string[], cwd: string): Promise<string> {
     return (await exec(cmd, args, { cwd, maxBuffer: 64 * 1024 * 1024 })).stdout.trim();
   } catch (error) {
     const e = error as { code?: number | string; stdout?: string; stderr?: string };
+    // eslint-disable-next-line preserve-caught-error
     throw new Error(
       `${path.basename(cmd)} ${args[0]} exited ${e.code}:\n${`${e.stdout ?? ''}${e.stderr ?? ''}`.trimEnd().split('\n').slice(-20).join('\n')}`,
     );

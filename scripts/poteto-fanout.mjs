@@ -14,6 +14,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { parseJson } from './json.mjs';
 
 const usage = `Usage: node scripts/poteto-fanout.mjs [--since YYYY-MM-DD] [path ...]
 
@@ -25,7 +26,12 @@ const potetoEntryType = 'pstack-poteto-mode';
 const markers = [`"customType":"${potetoEntryType}"`, '"text":"<skill name=\\"poteto-mode\\"'];
 const piPrint = /(?:^|[\s;&|(`$])pi\s(?:[^\n;&|]*\s)?(?:-p|--print)(?:\s|$)/u;
 
-/** @typedef {{ type?: string, timestamp?: string, customType?: string, data?: any, details?: any, message?: any }} Entry */
+/** @typedef {{ agent?: string, role?: string }} Task */
+/** @typedef {Task & { name?: string, command?: string, tasks?: Task[], chain?: Task[] }} Arguments */
+/** @typedef {{ type?: string, id: string, name?: string, text?: string, arguments?: Arguments }} Part */
+/** @typedef {{ name?: string, sessionFile?: string, sessionPath?: string, elapsed?: number, results?: unknown }} Details */
+/** @typedef {{ role?: string, toolCallId: string, content?: string | Part[], details?: Details }} Message */
+/** @typedef {{ type?: string, timestamp?: string, customType?: string, data?: { enabled?: boolean }, details?: Details, message?: Message }} Entry */
 /** @typedef {{ start: number, end: number, open: boolean }} Run */
 
 /** @param {string} file @returns {Entry[]} */
@@ -35,7 +41,7 @@ function readEntries(file) {
   for (const line of readFileSync(file, 'utf8').split('\n')) {
     if (!line.trim()) continue;
     try {
-      entries.push(JSON.parse(line));
+      entries.push(parseJson(line));
     } catch {
       /* a torn last line */
     }
@@ -53,14 +59,11 @@ function startsPoteto(entry) {
   if (entry.type === 'custom') return entry.customType === potetoEntryType && entry.data?.enabled === true;
   if (entry.type !== 'message' || entry.message?.role !== 'user') return false;
   const content = entry.message.content;
-  const text =
-    typeof content === 'string'
-      ? content
-      : (content?.find?.((/** @type {any} */ part) => part.type === 'text')?.text ?? '');
+  const text = typeof content === 'string' ? content : (content?.find?.((part) => part.type === 'text')?.text ?? '');
   return text.startsWith('<skill name="poteto-mode"');
 }
 
-/** @param {Entry[]} entries @param {string} name */
+/** @param {Entry[]} entries @param {string} name @returns {Generator<Part>} */
 function* toolCalls(entries, name) {
   for (const entry of entries) {
     if (entry.type !== 'message' || entry.message?.role !== 'assistant' || !Array.isArray(entry.message.content))
@@ -91,7 +94,7 @@ function analyze(file, entries) {
   const from = potetoAt ? time(potetoAt) : time(entries[0] ?? {});
   const counted = entries.filter((entry) => !(time(entry) < from));
 
-  /** @type {Map<string, { kind: 'subagent' | 'resume', args: any }>} */
+  /** @type {Map<string, { kind: 'subagent' | 'resume', args: Arguments }>} */
   const calls = new Map();
   for (const call of toolCalls(counted, 'subagent'))
     calls.set(call.id, { kind: 'subagent', args: call.arguments ?? {} });
@@ -104,7 +107,7 @@ function analyze(file, entries) {
   const children = new Map();
   /** @type {Run[]} */
   const runs = [];
-  /** @type {Map<string, Run[]>} */
+  /** @type {Map<string | undefined, Run[]>} */
   const open = new Map();
   let started = 0;
   let refused = 0;

@@ -1,4 +1,4 @@
-type V = Record<string, any>;
+type V = Record<string, unknown>;
 export const title = 'One ticket under the thin runner';
 export const state = (v: V): string => {
   if (v.done) return 'Done';

@@ -197,6 +197,7 @@ export default function pstack(pi: ExtensionAPI): void {
     description:
       "Maintain pstack's current task checklist. State follows the active session branch. Use at the start of non-trivial multi-step work, then update it as work advances.",
     parameters: todoParameters,
+    // eslint-disable-next-line @typescript-eslint/require-await
     async execute(_toolCallId, params) {
       const action = parseTodoAction(params);
       const next = reduceTodos(todos, action);

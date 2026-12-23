@@ -1,14 +1,5 @@
 {
   "extensions/media/index.ts": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 2
-    },
     "complexity": {
       "count": 3
     },
@@ -17,9 +8,6 @@
     },
     "max-lines-per-function": {
       "count": 2
-    },
-    "no-control-regex": {
-      "count": 1
     }
   },
   "extensions/media/media.ts": {
@@ -28,15 +16,9 @@
     },
     "max-depth": {
       "count": 1
-    },
-    "no-useless-assignment": {
-      "count": 1
     }
   },
   "extensions/media/server.ts": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 1
-    },
     "complexity": {
       "count": 1
     },
@@ -56,14 +38,11 @@
     }
   },
   "extensions/profiles/index.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
     "complexity": {
       "count": 1
     },
     "max-lines-per-function": {
-      "count": 2
+      "count": 1
     }
   },
   "extensions/pstack/bash-head-tail.ts": {
@@ -82,15 +61,7 @@
       "count": 2
     }
   },
-  "extensions/pstack/export-session.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 1
-    }
-  },
   "extensions/pstack/index.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 1
-    },
     "max-lines-per-function": {
       "count": 1
     }
@@ -117,12 +88,6 @@
     }
   },
   "extensions/pstack/search-guard.ts": {
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 1
-    },
     "complexity": {
       "count": 11
     },
@@ -147,16 +112,8 @@
     }
   },
   "extensions/recap/summary.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
     "complexity": {
       "count": 1
-    }
-  },
-  "extensions/shared/model.ts": {
-    "no-control-regex": {
-      "count": 2
     }
   },
   "extensions/subagent/model-config.ts": {
@@ -180,19 +137,9 @@
       "count": 1
     }
   },
-  "runner/checkout.ts": {
-    "preserve-caught-error": {
-      "count": 1
-    }
-  },
   "runner/heavy-slot.test.ts": {
     "no-empty": {
       "count": 2
-    }
-  },
-  "runner/model/view-ticket.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
     }
   },
   "runner/proof-media.test.ts": {
@@ -309,24 +256,6 @@
     }
   },
   "runner/runner.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 7
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
-    },
     "complexity": {
       "count": 10
     },
@@ -343,15 +272,6 @@
     }
   },
   "runner/sessions.ts": {
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
-    },
     "max-depth": {
       "count": 1
     }
@@ -374,12 +294,6 @@
     }
   },
   "runner/slowdown.ts": {
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    },
-    "@typescript-eslint/restrict-template-expressions": {
-      "count": 1
-    },
     "complexity": {
       "count": 1
     },
@@ -388,12 +302,6 @@
     }
   },
   "runner/ticket.ts": {
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 1
-    },
     "complexity": {
       "count": 1
     },
@@ -413,18 +321,6 @@
     }
   },
   "scripts/check-content.mjs": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 1
-    },
     "complexity": {
       "count": 2
     },
@@ -433,21 +329,6 @@
     }
   },
   "scripts/poteto-fanout.mjs": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 5
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 7
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 33
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
-    },
     "complexity": {
       "count": 4
     },
@@ -458,24 +339,7 @@
       "count": 1
     }
   },
-  "scripts/run-tests.mjs": {
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 6
-    },
-    "no-useless-assignment": {
-      "count": 1
-    }
-  },
   "scripts/sync-upstream.mjs": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 2
-    },
-    "@typescript-eslint/restrict-template-expressions": {
-      "count": 1
-    },
     "complexity": {
       "count": 4
     },
@@ -484,12 +348,6 @@
     },
     "max-lines-per-function": {
       "count": 4
-    },
-    "no-control-regex": {
-      "count": 1
-    },
-    "no-unsafe-finally": {
-      "count": 1
     }
   },
   "tests/content/fidelity.test.mjs": {
