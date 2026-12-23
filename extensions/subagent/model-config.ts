@@ -26,7 +26,7 @@ export type Role = Static<typeof roleSchema>;
 
 // Upstream dropped these roles. A models.json written before then still loads; the keys are ignored
 // and setup-pstack removes them on its next run.
-export const retiredRoles = [
+const retiredRoles = [
   'hardest',
   'how-explorer',
   'how-explainer',
@@ -41,12 +41,12 @@ export const retiredRoles = [
 ] as const;
 const configKeySchema = Type.Enum([...roles, ...retiredRoles]);
 
-export const modelChoiceSchema = Type.String({
+const modelChoiceSchema = Type.String({
   description: 'inherit-parent or an exact provider/model-id',
   pattern: '^(?:inherit-parent|[^/\\s]+/\\S+)$',
 });
 export type ModelChoice = { kind: 'inheritParent' } | { kind: 'pinned'; provider: string; id: string };
-export type RoleAssignment =
+type RoleAssignment =
   { kind: 'single'; choice: ModelChoice } | { kind: 'pool'; choices: readonly [ModelChoice, ...ModelChoice[]] };
 export type RoleConfig = ReadonlyMap<Role, RoleAssignment>;
 

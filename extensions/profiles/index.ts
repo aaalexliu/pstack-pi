@@ -23,7 +23,7 @@ export interface CredentialStore {
   delete(providerId: string, options?: Options): Promise<void>;
 }
 
-export interface ProfileFile {
+interface ProfileFile {
   existing(): CredentialStore | undefined;
   open(): CredentialStore;
 }
@@ -102,7 +102,7 @@ export function profileFile(path: string, factory: StoreFactory): ProfileFile {
 type RuntimeCredentials = { store: CredentialStore };
 
 /** Pi 1.x keeps the auth.json store on a private field; this is the one internal the prototype touches. */
-export function runtimeCredentials(ctx: ExtensionContext): RuntimeCredentials | undefined {
+function runtimeCredentials(ctx: ExtensionContext): RuntimeCredentials | undefined {
   const credentials = (ctx.modelRegistry as unknown as { runtime?: { credentials?: Partial<RuntimeCredentials> } })
     .runtime?.credentials;
   const store = credentials?.store;

@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 
 export const profileVariable = 'PI_AUTH_PROFILE';
-export const defaultProfileName = 'default';
+const defaultProfileName = 'default';
 export const profileStatusKey = 'auth-profile';
 
 export interface Profile {
@@ -19,7 +19,7 @@ export interface ProfileConfig {
   error?: string;
 }
 
-export type ProfileSource = 'inherited' | 'directory' | 'none';
+type ProfileSource = 'inherited' | 'directory' | 'none';
 
 export interface ProfileSelection {
   profile: Profile | undefined;

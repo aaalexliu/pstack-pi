@@ -262,7 +262,7 @@ function killGroup(run) {
   }
 }
 
-export class PiWatchdogTimeout extends Error {
+class PiWatchdogTimeout extends Error {
   /** @param {number} limitMs */
   constructor(limitMs) {
     super(`Pi exceeded ${limitMs} ms`);

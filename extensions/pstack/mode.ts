@@ -2,7 +2,7 @@ import { Type } from 'typebox';
 import { Check } from 'typebox/value';
 
 export const modeEntryType = 'pstack-poteto-mode';
-export const modeStateVersion = 1 as const;
+const modeStateVersion = 1 as const;
 const modeStateSchema = Type.Object(
   {
     version: Type.Literal(modeStateVersion),

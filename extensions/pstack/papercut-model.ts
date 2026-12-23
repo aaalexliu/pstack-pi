@@ -2,9 +2,9 @@ import { Type, type Static, type TSchemaOptions } from 'typebox';
 import { Check } from 'typebox/value';
 
 export const papercutRecordVersion = 3 as const;
-export const papercutKindPattern = '^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$';
-export const maxPapercutNoteLength = 2000;
-export const maxPapercutFixLength = 500;
+const papercutKindPattern = '^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$';
+const maxPapercutNoteLength = 2000;
+const maxPapercutFixLength = 500;
 
 const culpritName = Type.String({
   description:
@@ -79,7 +79,7 @@ const machineFields = {
   model: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
 };
 
-export const papercutRecordSchema = Type.Union([
+const papercutRecordSchema = Type.Union([
   Type.Object({ version: Type.Literal(1), ...legacyFields }, { additionalProperties: false }),
   Type.Object({ version: Type.Literal(2), ...legacyFields, ...machineFields }, { additionalProperties: false }),
   Type.Object(
@@ -128,8 +128,7 @@ export const papercutParameters = Type.Object(
 
 export type PapercutRecord = Static<typeof papercutRecordSchema>;
 export type CurrentPapercutRecord = Extract<PapercutRecord, { version: typeof papercutRecordVersion }>;
-export type PapercutCulprit = CurrentPapercutRecord['culprit'];
-export type PapercutParameters = Static<typeof papercutParameters>;
+type PapercutCulprit = CurrentPapercutRecord['culprit'];
 
 export function normalizePapercutNote(note: string): string {
   return note.trim().replace(/\s+/gu, ' ');

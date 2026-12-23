@@ -1,0 +1,348 @@
+{
+  "version": 1,
+  "suppressions": {
+    "extensions/media/index.ts": {
+      "exports": {
+        "default": {
+          "why": "Pi loads the extension through this export; package.json names the file under pi.extensions"
+        }
+      }
+    },
+    "extensions/media/media.ts": {
+      "types": {
+        "MediaItem": {
+          "why": "tests/media/index.test.mjs and tests/media/pane.test.mjs names it in a JSDoc type; the code uses it only in this file"
+        }
+      }
+    },
+    "extensions/profiles/config.ts": {
+      "exports": {
+        "parseProfileConfig": {
+          "why": "tests/profiles/config.test.mjs imports it; the code uses it only in this file"
+        },
+        "profileConfigPath": {
+          "why": "tests/profiles/config.test.mjs imports it; the code uses it only in this file"
+        }
+      }
+    },
+    "extensions/profiles/index.ts": {
+      "exports": {
+        "baseStore": {
+          "why": "tests/profiles/index.test.mjs imports it; the code uses it only in this file"
+        },
+        "default": {
+          "why": "Pi loads the extension through this export; package.json names the file under pi.extensions"
+        },
+        "profileFile": {
+          "why": "tests/profiles/index.test.mjs imports it; the code uses it only in this file"
+        },
+        "routeCredentials": {
+          "why": "tests/profiles/index.test.mjs imports it; the code uses it only in this file"
+        }
+      },
+      "types": {
+        "CredentialStore": {
+          "why": "tests/profiles/index.test.mjs names it in a JSDoc type; the code uses it only in this file"
+        }
+      }
+    },
+    "extensions/pstack/export-session.ts": {
+      "exports": {
+        "branchUsagePoints": {
+          "why": "tests/pstack/export-session.test.mjs imports it; the code uses it only in this file"
+        },
+        "bucketUsagePoints": {
+          "why": "tests/pstack/export-session.test.mjs imports it; the code uses it only in this file"
+        },
+        "enhanceExportedHtml": {
+          "why": "tests/pstack/export-session.test.mjs imports it; the code uses it only in this file"
+        },
+        "injectTimeline": {
+          "why": "tests/pstack/export-session.test.mjs imports it; the code uses it only in this file"
+        },
+        "tokensFromUsage": {
+          "why": "tests/pstack/export-session.test.mjs imports it; the code uses it only in this file"
+        }
+      }
+    },
+    "extensions/pstack/index.ts": {
+      "exports": {
+        "default": {
+          "why": "Pi loads the extension through this export; package.json names the file under pi.extensions"
+        }
+      }
+    },
+    "extensions/pstack/mode.ts": {
+      "exports": {
+        "decodeModeState": {
+          "why": "tests/subagent/mode.test.mjs imports it; the code uses it only in this file"
+        }
+      }
+    },
+    "extensions/pstack/papercut-list.ts": {
+      "exports": {
+        "selectPapercuts": {
+          "why": "tests/pstack/papercut-list.test.mjs imports it; the code uses it only in this file"
+        }
+      }
+    },
+    "extensions/pstack/papercuts.ts": {
+      "exports": {
+        "maxPapercutsPerTurn": {
+          "why": "tests/pstack/papercuts.test.mjs imports it; the code uses it only in this file"
+        },
+        "papercutToolName": {
+          "why": "tests/pstack/papercuts.test.mjs imports it; the code uses it only in this file"
+        },
+        "readPstackBuild": {
+          "why": "tests/pstack/papercuts.test.mjs imports it; the code uses it only in this file"
+        }
+      }
+    },
+    "extensions/pstack/search-guard.ts": {
+      "exports": {
+        "backgroundListHint": {
+          "why": "tests/pstack/search-guard.test.mjs compares the message with it; the code uses it only in this file"
+        },
+        "findHint": {
+          "why": "tests/pstack/search-guard.test.mjs compares the message with it; the code uses it only in this file"
+        },
+        "grepHint": {
+          "why": "tests/pstack/search-guard.test.mjs compares the message with it; the code uses it only in this file"
+        },
+        "heavySlotCommand": {
+          "why": "tests/pstack/search-guard.test.mjs imports it; the code uses it only in this file"
+        },
+        "launchGuard": {
+          "why": "tests/pstack/search-guard.test.mjs imports it; the code uses it only in this file"
+        },
+        "mergeHint": {
+          "why": "tests/pstack/search-guard.test.mjs compares the message with it; the code uses it only in this file"
+        },
+        "nextDevHint": {
+          "why": "tests/pstack/search-guard.test.mjs compares the message with it; the code uses it only in this file"
+        },
+        "nextDevTwiceHint": {
+          "why": "tests/pstack/search-guard.test.mjs compares the message with it; the code uses it only in this file"
+        },
+        "notRunNote": {
+          "why": "tests/pstack/search-guard.test.mjs compares the message with it; the code uses it only in this file"
+        },
+        "osascriptHint": {
+          "why": "tests/pstack/search-guard.test.mjs compares the message with it; the code uses it only in this file"
+        },
+        "pipeHint": {
+          "why": "tests/pstack/search-guard.test.mjs compares the message with it; the code uses it only in this file"
+        },
+        "prHint": {
+          "why": "tests/pstack/search-guard.test.mjs compares the message with it; the code uses it only in this file"
+        },
+        "publishHint": {
+          "why": "tests/pstack/search-guard.test.mjs compares the message with it; the code uses it only in this file"
+        },
+        "searchGuardReason": {
+          "why": "tests/pstack/search-guard.test.mjs imports it; the code uses it only in this file"
+        },
+        "sharedWriteHint": {
+          "why": "tests/pstack/search-guard.test.mjs compares the message with it; the code uses it only in this file"
+        },
+        "sharedWrites": {
+          "why": "tests/pstack/search-guard.test.mjs imports it; the code uses it only in this file"
+        },
+        "slowdownHint": {
+          "why": "tests/pstack/search-guard.test.mjs compares the message with it; the code uses it only in this file"
+        }
+      },
+      "types": {
+        "Launch": {
+          "why": "tests/pstack/search-guard.test.mjs names it in a JSDoc type; the code uses it only in this file"
+        }
+      }
+    },
+    "extensions/pstack/todo.ts": {
+      "exports": {
+        "decodeTodoState": {
+          "why": "tests/subagent/todo.test.mjs imports it; the code uses it only in this file"
+        }
+      }
+    },
+    "extensions/recap/index.ts": {
+      "exports": {
+        "default": {
+          "why": "Pi loads the extension through this export; package.json names the file under pi.extensions"
+        },
+        "idleMs": {
+          "why": "tests/recap/index.test.mjs imports it; the code uses it only in this file"
+        }
+      }
+    },
+    "extensions/recap/summary.ts": {
+      "exports": {
+        "maxRecapLength": {
+          "why": "tests/recap/index.test.mjs imports it; the code uses it only in this file"
+        }
+      }
+    },
+    "extensions/subagent/model-config.ts": {
+      "exports": {
+        "parseModelChoice": {
+          "why": "tests/subagent/model-config.test.mjs imports it; the code uses it only in this file"
+        },
+        "parseModelConfig": {
+          "why": "tests/subagent/model-config.test.mjs imports it; the code uses it only in this file"
+        },
+        "parseRole": {
+          "why": "tests/subagent/model-config.test.mjs imports it; the code uses it only in this file"
+        }
+      }
+    },
+    "extensions/title/index.ts": {
+      "exports": {
+        "default": {
+          "why": "Pi loads the extension through this export; package.json names the file under pi.extensions"
+        },
+        "spinnerFrames": {
+          "why": "tests/title/index.test.mjs imports it; the code uses it only in this file"
+        },
+        "spinnerIntervalMs": {
+          "why": "tests/title/index.test.mjs imports it; the code uses it only in this file"
+        }
+      }
+    },
+    "extensions/title/naming.ts": {
+      "exports": {
+        "maxTitleLength": {
+          "why": "tests/title/index.test.mjs imports it; the code uses it only in this file"
+        },
+        "sanitizeTitle": {
+          "why": "tests/title/index.test.mjs imports it; the code uses it only in this file"
+        }
+      }
+    },
+    "runner/proof-media.ts": {
+      "exports": {
+        "proofMedia": {
+          "why": "runner/proof-media.test.ts imports it; the code uses it only in this file"
+        }
+      }
+    },
+    "runner/routines.ts": {
+      "exports": {
+        "lastDue": {
+          "why": "runner/routines.test.ts imports it; the code uses it only in this file"
+        }
+      }
+    },
+    "runner/runner.ts": {
+      "exports": {
+        "commands": {
+          "why": "runner/runner.test.ts imports it; the code uses it only in this file"
+        },
+        "deploy": {
+          "why": "runner/runner.test.ts imports it; the code uses it only in this file"
+        },
+        "main": {
+          "why": "runner/runner.test.ts imports it; the code uses it only in this file"
+        },
+        "nextMove": {
+          "why": "runner/runner.test.ts imports it; the code uses it only in this file"
+        },
+        "put": {
+          "why": "runner/runner.test.ts imports it; the code uses it only in this file"
+        },
+        "readState": {
+          "why": "runner/runner.test.ts imports it; the code uses it only in this file"
+        },
+        "renderStatus": {
+          "why": "runner/runner.test.ts imports it; the code uses it only in this file"
+        },
+        "serve": {
+          "why": "runner/runner.test.ts imports it; the code uses it only in this file"
+        },
+        "signed": {
+          "why": "runner/runner.test.ts imports it; the code uses it only in this file"
+        },
+        "startBlock": {
+          "why": "runner/runner.test.ts imports it; the code uses it only in this file"
+        }
+      }
+    },
+    "runner/slowdown.ts": {
+      "exports": {
+        "step": {
+          "why": "runner/slowdown.test.ts imports it; the code uses it only in this file"
+        }
+      }
+    },
+    "runner/ticket.ts": {
+      "exports": {
+        "ticket": {
+          "why": "runner/runner.test.ts imports it; the code uses it only in this file"
+        }
+      }
+    },
+    "scripts/check-content.mjs": {
+      "exports": {
+        "assertPackInventory": {
+          "why": "tests/content/additions.test.mjs, tests/content/content.test.mjs import it; the code uses it only in this file"
+        },
+        "assertPackageExposure": {
+          "why": "tests/content/content.test.mjs imports it; the code uses it only in this file"
+        },
+        "checkContent": {
+          "why": "tests/content/additions.test.mjs, tests/content/content.test.mjs, tests/content/production.test.mjs, tests/pi/runner.mjs, tests/pi/smoke.test.mjs, tests/pi/unit.test.mjs import it; the code uses it only in this file"
+        },
+        "checkPackedContent": {
+          "why": "tests/content/additions.test.mjs, tests/content/content.test.mjs, tests/pi/runner.mjs import it; the code uses it only in this file"
+        },
+        "contentInventory": {
+          "why": "tests/content/content.test.mjs imports it; the code uses it only in this file"
+        },
+        "expectedPackFiles": {
+          "why": "tests/content/additions.test.mjs, tests/content/content.test.mjs, tests/pi/runner.mjs, tests/pi/smoke.test.mjs, tests/pi/unit.test.mjs import it; the code uses it only in this file"
+        },
+        "isExecutable": {
+          "why": "tests/pi/runner.mjs imports it; the code uses it only in this file"
+        },
+        "parseSkill": {
+          "why": "tests/content/content.test.mjs imports it; the code uses it only in this file"
+        },
+        "recordOutput": {
+          "why": "tests/content/content.test.mjs imports it; the code uses it only in this file"
+        }
+      }
+    },
+    "scripts/run-tests.mjs": {
+      "exports": {
+        "PI_UNIT_TESTS": {
+          "why": "tests/pi/unit.test.mjs imports it; the code uses it only in this file"
+        },
+        "SUBTREE_TESTS": {
+          "why": "tests/pi/unit.test.mjs imports it; the code uses it only in this file"
+        },
+        "classifyTestFiles": {
+          "why": "tests/pi/unit.test.mjs imports it; the code uses it only in this file"
+        },
+        "listTestFiles": {
+          "why": "tests/pi/unit.test.mjs imports it; the code uses it only in this file"
+        }
+      }
+    },
+    "scripts/sync-upstream.mjs": {
+      "exports": {
+        "importUpstream": {
+          "why": "tests/sync/project-lock.test.mjs, tests/sync/snapshot.test.mjs import it; the code uses it only in this file"
+        },
+        "relockUpstream": {
+          "why": "tests/sync/project-lock.test.mjs, tests/sync/snapshot.test.mjs import it; the code uses it only in this file"
+        },
+        "serializeLock": {
+          "why": "tests/sync/snapshot.test.mjs imports it; the code uses it only in this file"
+        },
+        "syncUpstream": {
+          "why": "tests/sync/project-lock.test.mjs, tests/sync/render.test.mjs, tests/sync/snapshot.test.mjs, tests/sync/sync-upstream.test.mjs import it; the code uses it only in this file"
+        }
+      }
+    }
+  }
+}

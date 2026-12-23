@@ -1,7 +1,7 @@
 import type { Api, AssistantMessage, Model } from '@earendil-works/pi-ai';
 
 /** The small model to use on each provider. Other providers use the session model. */
-export const smallModels: Readonly<Record<string, string>> = { anthropic: 'claude-haiku-5-5' };
+const smallModels: Readonly<Record<string, string>> = { anthropic: 'claude-haiku-5-5' };
 
 type Registry = {
   find(provider: string, modelId: string): Model<Api> | undefined;
