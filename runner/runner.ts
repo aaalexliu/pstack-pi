@@ -1,6 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
-  appendFileSync,
   closeSync,
   existsSync,
   fsyncSync,
@@ -14,7 +13,7 @@ import {
   statSync,
   writeSync,
 } from 'node:fs';
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,8 +33,38 @@ import {
 import { checkouts, processes, reap, scratch } from './reap.ts';
 import { createDueRoutines, parseSchedule, ROUTINE_MARK, startHold, type Routine } from './routines.ts';
 import { agentDir, lastMessage, reviewers, sessionFolder } from './sessions.ts';
+import { exactSession, shQuote } from './shell.ts';
 import { sleep } from './timers.ts';
-import { must, run, tokenCommand } from './writes.ts';
+import {
+  excludeRunnerFolder,
+  gitAddWorktree,
+  gitCheckout,
+  gitDiff,
+  gitFetch,
+  gitGetOrigin,
+  gitOnBranch,
+  gitPruneWorktrees,
+  gitRevParse,
+  gitStatus,
+  heldPi,
+  investigatorPi,
+  leadPi,
+  makeCheckoutsFolder,
+  makeGitInfoFolder,
+  makeNoRepoFolder,
+  ping,
+  removeFailedCopy,
+  scriptTokenCommand,
+  swapUsage,
+  tmuxKillSession,
+  tmuxNewSession,
+  tmuxRead,
+  tmuxSendKeys,
+  tmuxSetEnvironment,
+  tmuxTagSession,
+  tokenCommand,
+  webhookServer,
+} from './writes.ts';
 
 export { linearClient };
 
@@ -114,16 +143,8 @@ export const repoLabels = (config: Config) =>
     .join(', ');
 export const configFile = () =>
   process.env.JOB_RUNNER_CONFIG ?? path.join(os.homedir(), '.config', 'job-runner', 'config.json');
-const bin = (name: 'pi' | 'tmux' | 'sysctl') => process.env[`JOB_RUNNER_${name.toUpperCase()}`] ?? name;
 const slowedDown = (f = process.env.JOB_RUNNER_BACKPRESSURE ?? '/tmp/runner-backpressure') =>
   existsSync(f) ? readFileSync(f, 'utf8').split('\n')[0]!.trim() || `${f} exists` : null;
-const shQuote = (value: string) =>
-  /^[\w@%+:,./-][\w@%+=:,./-]*$/.test(value)
-    ? value
-    : /^[^"$`\\!]*$/.test(value)
-      ? `"${value}"`
-      : `'${value.replaceAll("'", `'\\''`)}'`;
-const exactSession = (key: string) => `=${key}`;
 
 type Defaulted =
   | 'thinking'
@@ -327,8 +348,8 @@ async function typeIntoLead(ctx: Ctx, w: Work, ticket: Ticket, events: Event[]) 
   for (const e of advanceSeen(ctx, w, ticket, events)) {
     const text = eventText(w, ticket, e);
     if (Date.now() - (ctx.typedAt.get(text) ?? 0) < 60_000) continue;
-    await must(bin('tmux'), ['send-keys', '-t', target, '-l', text], w.dir);
-    await must(bin('tmux'), ['send-keys', '-t', target, 'Enter'], w.dir);
+    await tmuxSendKeys(target, w.dir, '-l', text);
+    await tmuxSendKeys(target, w.dir, 'Enter');
     ctx.typedAt.set(text, Date.now());
     typed = true;
   }
@@ -422,8 +443,8 @@ function checkout(ctx: Ctx, repo: Repo, w: Work) {
 async function makeCheckout({ config, linear }: Ctx, repo: Repo, w: Work): Promise<string | undefined> {
   let fellBack: string | undefined;
   if (existsSync(w.dir)) {
-    const origin = async (dir: string) => (await run('git', ['remote', 'get-url', 'origin'], dir)).out.trim();
-    const top = await run('git', ['rev-parse', '--show-toplevel'], w.dir);
+    const origin = async (dir: string) => (await gitGetOrigin('spawnResult', dir)).out.trim();
+    const top = await gitRevParse('spawnResult', w.dir, '--show-toplevel');
     const ours =
       top.code === 0 &&
       realpathSync(top.out.trim()) === realpathSync(w.dir) &&
@@ -436,30 +457,26 @@ async function makeCheckout({ config, linear }: Ctx, repo: Repo, w: Work): Promi
       await refreshSeed(repo, seed);
       await copyCheckout(seed, w.dir, w.branch, repo.base);
     } catch (error) {
-      rmSync(w.dir, { recursive: true, force: true });
+      removeFailedCopy(w.dir);
       fellBack = message(error);
     }
   }
   if (!existsSync(w.dir)) {
-    await must('git', ['fetch', 'origin', repo.base], repo.path);
-    await must('git', ['worktree', 'prune'], repo.path);
-    mkdirSync(path.dirname(w.dir), { recursive: true });
+    await gitFetch('spawn', repo.path, 'origin', repo.base);
+    await gitPruneWorktrees('spawn', repo.path);
+    makeCheckoutsFolder(w.dir);
     const known =
-      (await run('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${w.branch}`], repo.path)).code === 0;
-    await must(
-      'git',
-      ['worktree', 'add', ...(known ? [w.dir, w.branch] : ['-b', w.branch, w.dir, `origin/${repo.base}`])],
-      repo.path,
-    );
+      (await gitRevParse('spawnResult', repo.path, '--verify', '--quiet', `refs/heads/${w.branch}`)).code === 0;
+    await gitAddWorktree(repo.path, ...(known ? [w.dir, w.branch] : ['-b', w.branch, w.dir, `origin/${repo.base}`]));
   }
   const exclude = path.join(
-    path.resolve(w.dir, await must('git', ['rev-parse', '--git-common-dir'], w.dir)),
+    path.resolve(w.dir, await gitRevParse('spawn', w.dir, '--git-common-dir')),
     'info',
     'exclude',
   );
   if (!existsSync(exclude) || !readFileSync(exclude, 'utf8').split('\n').includes('.runner/')) {
-    mkdirSync(path.dirname(exclude), { recursive: true });
-    appendFileSync(exclude, '\n.runner/\n');
+    makeGitInfoFolder(exclude);
+    excludeRunnerFolder(exclude);
   }
   mkdirSync(path.join(w.dir, '.runner'), { recursive: true });
   return fellBack;
@@ -468,21 +485,18 @@ async function makeCheckout({ config, linear }: Ctx, repo: Repo, w: Work): Promi
 const CHECKOUT = fileURLToPath(new URL('..', import.meta.url));
 
 export async function deploy(dir = CHECKOUT): Promise<boolean> {
-  if ((await run('git', ['symbolic-ref', '-q', 'HEAD'], dir)).code === 0) return false;
-  await must('git', ['fetch', '--quiet', 'origin', 'main'], dir);
-  const [from, to] = [
-    await must('git', ['rev-parse', 'HEAD'], dir),
-    await must('git', ['rev-parse', 'origin/main'], dir),
-  ];
+  if (await gitOnBranch(dir)) return false;
+  await gitFetch('spawn', dir, '--quiet', 'origin', 'main');
+  const [from, to] = [await gitRevParse('spawn', dir, 'HEAD'), await gitRevParse('spawn', dir, 'origin/main')];
   if (from === to) return false;
-  const edits = await must('git', ['status', '--porcelain', '--untracked-files=no'], dir);
+  const edits = await gitStatus('spawn', dir, '--untracked-files=no');
   if (edits)
     throw new Error(
       `The runner checkout ${dir} has local edits, so it stays at ${from.slice(0, 7)}, not origin/main ${to.slice(0, 7)}:\n${edits}`,
     );
-  await must('git', ['checkout', '--quiet', '--detach', to], dir);
+  await gitCheckout('spawn', dir, '--quiet', '--detach', to);
   console.log(`Moved the runner checkout ${dir} from ${from.slice(0, 7)} to origin/main ${to.slice(0, 7)}`);
-  return (await run('git', ['diff', '--quiet', from, to, '--', 'runner/*.ts', ':!runner/*.test.ts'], dir)).code !== 0;
+  return (await gitDiff('spawnResult', dir, from, to, 'runner/*.ts', ':!runner/*.test.ts')).code !== 0;
 }
 
 async function redeploy(stop: () => Promise<unknown>) {
@@ -548,7 +562,7 @@ const REDACT =
 
 function envScript(ctx: Ctx, w: Work, name: string, failed: string) {
   const keep = KEEP_ENV.filter((env) => process.env[env]);
-  const tmuxEnv = `${shQuote(bin('tmux'))} set-environment -t ${shQuote(exactSession(name))}`;
+  const tmuxEnv = tmuxSetEnvironment(name);
   const tokens: [env: string, command: string][] = [
     ['LINEAR_TOKEN', ctx.config.linearTokenCommand],
     ...(ctx.config.ghTokenCommand ? [['GH_TOKEN', ctx.config.ghTokenCommand] satisfies [string, string]] : []),
@@ -562,10 +576,7 @@ function envScript(ctx: Ctx, w: Work, name: string, failed: string) {
     `for v in $(env | sed -n 's/^\\(PI_[A-Za-z0-9_]*\\)=.*/\\1/p; s/^\\(PSTACK_[A-Za-z0-9_]*\\)=.*/\\1/p; s/^\\(CMUX_[A-Za-z0-9_]*\\)=.*/\\1/p'); do unset "$v"; ${tmuxEnv} -r "$v"; done`,
     ...keep.map((env) => `export ${env}=${shQuote(process.env[env]!)}`),
     `failed() { s=$?; { printf '%s exited %s\\n' "$1" "$s"; sed -E ${shQuote(REDACT)} ${shQuote(stderr)} | tail -c 4000; } > ${shQuote(failed)}; rm -f ${shQuote(stderr)}; exit 1; }`,
-    ...tokens.flatMap(([env, command]) => [
-      `${env}=$(sh -c ${shQuote(command)} 2>${shQuote(stderr)}) || failed ${shQuote(`the ${env} command \`${command.replace(/\s*\n\s*/g, ' ')}\``)}`,
-      `export ${env}`,
-    ]),
+    ...tokens.flatMap(([env, command]) => scriptTokenCommand(env, command, stderr)),
     `rm -f ${shQuote(stderr)}`,
     ...[...keep, ...tokens.map(([env]) => env)].map((env) => `${tmuxEnv} ${env} "$${env}"`),
     alexMerges(ctx.config, w)
@@ -578,64 +589,46 @@ function envScript(ctx: Ctx, w: Work, name: string, failed: string) {
 async function launch(ctx: Ctx, w: Work, events: Event[], running: Work[], seen: string) {
   let fellBack: string | undefined;
   if (w.repo) fellBack = await checkout(ctx, ctx.config.repos[w.repo]!, w);
-  else mkdirSync(rf(w, ''), { recursive: true });
+  else makeNoRepoFolder(w.dir);
   if (!sessionId(w)) put(rf(w, 'session-id'), randomUUID());
   put(rf(w, 'input.md'), startMessage(ctx, w, events, running, fellBack));
   put(rf(w, 'work.json'), JSON.stringify(w));
   for (const file of ['takeover', 'held', 'passed', 'stall.json', START_FAILED]) rmSync(rf(w, file), { force: true });
-  const pi = (...extra: string[]) =>
-    [
-      bin('pi'),
-      '--session-id',
-      sessionId(w),
-      '-e',
-      SUBAGENT_DONE,
-      '--model',
-      w.models.lead,
-      '--thinking',
-      ctx.config.thinking,
-      '--append-system-prompt',
-      path.join(PROMPTS, 'lead.md'),
-      ...extra,
-    ]
-      .map(shQuote)
-      .join(' ');
+  const pi = [
+    '--session-id',
+    sessionId(w),
+    '-e',
+    SUBAGENT_DONE,
+    '--model',
+    w.models.lead,
+    '--thinking',
+    ctx.config.thinking,
+    '--append-system-prompt',
+    path.join(PROMPTS, 'lead.md'),
+  ];
   put(
     rf(w, 'lead.sh'),
     [
       ...envScript(ctx, w, w.key, rf(w, START_FAILED)),
-      `PI_SUBAGENT_ID=${shQuote(w.key)} ${pi(`@${rf(w, 'input.md')}`)}`,
+      `PI_SUBAGENT_ID=${shQuote(w.key)} ${leadPi(pi, rf(w, 'input.md'))}`,
       '# A person who touched .runner/takeover keeps the session, with no stall nudges, until they quit Pi.',
-      `if [ -f .runner/takeover ]; then mv .runner/takeover .runner/held; ${pi()}; rm -f .runner/held; fi`,
+      `if [ -f .runner/takeover ]; then mv .runner/takeover .runner/held; ${heldPi(pi)}; rm -f .runner/held; fi`,
       '',
     ].join('\n'),
   );
   writeState(ctx.config, w.key, { seen, dir: w.dir });
-  await run(bin('tmux'), ['kill-session', '-t', exactSession(w.key)], w.dir);
-  const pane = await must(
-    bin('tmux'),
-    [
-      'new-session',
-      '-d',
-      '-s',
-      w.key,
-      '-x',
-      '200',
-      '-y',
-      '50',
-      '-c',
-      w.dir,
-      '-P',
-      '-F',
-      '#{pane_id}',
-      `sh ${shQuote(rf(w, 'lead.sh'))}`,
-    ],
-    w.dir,
-  );
+  await tmuxKillSession(w.key, w.dir);
+  const pane = await tmuxNewSession({
+    name: w.key,
+    folder: w.dir,
+    script: rf(w, 'lead.sh'),
+    cwd: w.dir,
+    flags: ['-P', '-F', '#{pane_id}'],
+  });
   put(rf(w, 'pane'), pane);
-  const tagged = await run(bin('tmux'), ['set-option', '-t', `${exactSession(w.key)}:`, '@job-runner', w.key], w.dir);
+  const tagged = await tmuxTagSession(w.key, w.dir);
   if (tagged.code !== 0) {
-    const stopped = (await run(bin('tmux'), ['kill-session', '-t', exactSession(w.key)], w.dir)).code === 0;
+    const stopped = (await tmuxKillSession(w.key, w.dir)).code === 0;
     throw new Error(
       stopped
         ? `could not tag the tmux session, so it was stopped: ${tagged.out.trim()}`
@@ -645,11 +638,7 @@ async function launch(ctx: Ctx, w: Work, events: Event[], running: Work[], seen:
 }
 
 async function leadSessions() {
-  const { out } = await run(
-    bin('tmux'),
-    ['list-sessions', '-F', '#{session_name} #{@job-runner} #{session_path}'],
-    process.cwd(),
-  );
+  const { out } = await tmuxRead('list-sessions', '-F', '#{session_name} #{@job-runner} #{session_path}');
   return out
     .split('\n')
     .map((line) => line.split(' '))
@@ -657,14 +646,14 @@ async function leadSessions() {
     .map(([key, , ...dir]) => ({ key: key!, dir: dir.join(' ') }));
 }
 
-const live = async (w: Pick<Work, 'key'>) =>
-  (await run(bin('tmux'), ['has-session', '-t', exactSession(w.key)], process.cwd())).code === 0;
+const live = async (w: Pick<Work, 'key'>) => (await tmuxRead('has-session', '-t', exactSession(w.key))).code === 0;
 
 async function subLeads() {
-  const { out } = await run(
-    bin('tmux'),
-    ['list-panes', '-a', '-F', '#{session_name} #{@job-runner} #{session_path} #{pane_current_path}'],
-    process.cwd(),
+  const { out } = await tmuxRead(
+    'list-panes',
+    '-a',
+    '-F',
+    '#{session_name} #{@job-runner} #{session_path} #{pane_current_path}',
   );
   return new Set(out.split('\n').filter((line) => /^(\S+) \1 (.+) \2-[A-Za-z]+-\d+$/.test(line))).size;
 }
@@ -726,20 +715,15 @@ async function checkStall(ctx: Ctx, w: Work) {
     return;
   if (!stall) {
     const target = readOr(rf(w, 'pane'))?.trim() || `${exactSession(w.key)}:`;
-    await must(bin('tmux'), ['send-keys', '-t', target, 'Escape'], w.dir);
+    await tmuxSendKeys(target, w.dir, 'Escape');
     await sleep(500);
-    await must(
-      bin('tmux'),
-      [
-        'send-keys',
-        '-t',
-        target,
-        '-l',
-        `${NUDGE} ${quiet} minutes${busy ? ', so the runner pressed Escape to stop your tool or wait' : ''}. Check each subagent, take any finished result (from its pane, its session or the PR), close the ones that are done, then continue or end.`,
-      ],
+    await tmuxSendKeys(
+      target,
       w.dir,
+      '-l',
+      `${NUDGE} ${quiet} minutes${busy ? ', so the runner pressed Escape to stop your tool or wait' : ''}. Check each subagent, take any finished result (from its pane, its session or the PR), close the ones that are done, then continue or end.`,
     );
-    await must(bin('tmux'), ['send-keys', '-t', target, 'Enter'], w.dir);
+    await tmuxSendKeys(target, w.dir, 'Enter');
     writeState(ctx.config, w.key, { ...state, stall: { nudgedAt: Date.now() } });
     await status(
       ctx,
@@ -778,28 +762,22 @@ async function investigate(ctx: Ctx, w: Work, quiet: number) {
       ...envScript(ctx, w, `${w.key}-stall`, rf(w, 'stall-start-failed')),
       "# Run from .runner so this session logs to its own folder, never the lead's heartbeat.",
       `cd ${shQuote(rf(w, ''))} || exit 1`,
-      [
-        bin('pi'),
-        '-p',
-        '--model',
-        w.models.lead,
-        '--thinking',
-        ctx.config.thinking,
-        '--append-system-prompt',
-        path.join(PROMPTS, 'stall.md'),
-        `@${rf(w, 'stall-input.md')}`,
-      ]
-        .map(shQuote)
-        .join(' '),
+      investigatorPi(
+        [
+          '--model',
+          w.models.lead,
+          '--thinking',
+          ctx.config.thinking,
+          '--append-system-prompt',
+          path.join(PROMPTS, 'stall.md'),
+        ],
+        rf(w, 'stall-input.md'),
+      ),
       '',
     ].join('\n'),
   );
-  await run(bin('tmux'), ['kill-session', '-t', exactSession(`${w.key}-stall`)], w.dir);
-  await must(
-    bin('tmux'),
-    ['new-session', '-d', '-s', `${w.key}-stall`, '-x', '200', '-y', '50', '-c', rf(w, ''), `sh ${shQuote(script)}`],
-    w.dir,
-  );
+  await tmuxKillSession(`${w.key}-stall`, w.dir);
+  await tmuxNewSession({ name: `${w.key}-stall`, folder: rf(w, ''), script, cwd: w.dir });
 }
 
 const START_FAILED = 'start-failed';
@@ -862,7 +840,7 @@ function workFor(config: Config, issue: Issue): Work {
 
 async function swapUsedMB(): Promise<number> {
   if (process.platform !== 'darwin' && !process.env.JOB_RUNNER_SYSCTL) return 0;
-  const { out } = await run(bin('sysctl'), ['-n', 'vm.swapusage'], process.cwd()),
+  const out = await swapUsage(),
     used = /used = ([\d.]+)M/.exec(out);
   if (!used) throw new Error(`sysctl -n vm.swapusage printed no swap used: ${out.trim()}`);
   return Number(used[1]);
@@ -874,8 +852,7 @@ async function reapClosed(ctx: Ctx, open: Issue[], say: (line: string) => void) 
     if (keys.has(name) || ['takeover', 'held'].some((m) => existsSync(path.join(dir, '.runner', m)))) continue;
     try {
       const ticket = await ctx.linear.ticket(name);
-      if (ticket.closed || !ticket.delegated)
-        await run(bin('tmux'), ['kill-session', '-t', exactSession(name)], process.cwd());
+      if (ticket.closed || !ticket.delegated) await tmuxKillSession(name, process.cwd());
     } catch (error) {
       console.error(`${name}: could not confirm the ticket is closed, so its session stays`, error);
     }
@@ -1070,17 +1047,6 @@ async function poll(
     );
 }
 
-async function ping(config: Config, fetchFn: Fetch) {
-  if (!config.pingUrl) return;
-  try {
-    const res = await fetchFn(config.pingUrl, { signal: AbortSignal.timeout(10_000) });
-    if (!res.ok) console.error(`ping failed: HTTP ${res.status}`);
-  } catch (error) {
-    const e = error as Error & { cause?: { code?: string } };
-    console.error(`ping failed: ${e.name}${e.cause?.code ? ` ${e.cause.code}` : ''}`);
-  }
-}
-
 const newCtx = (config: Config, fetchFn: Fetch, webhook: boolean): Ctx => ({
   config,
   linear: linearClient(config, fetchFn),
@@ -1122,14 +1088,6 @@ export async function serve(config: Config, fetchFn: Fetch, secret: string, port
     );
     return (queue = done);
   };
-  const server = createServer((req, res) => {
-    res.on('error', () => {});
-    handle(req, res).catch(() => {
-      if (!res.headersSent) res.writeHead(400);
-      res.end();
-    });
-  });
-  server.on('clientError', (_error, socket) => socket.destroy());
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     if (req.method !== 'POST' || req.url !== '/linear') {
       res.writeHead(404).end();
@@ -1168,15 +1126,13 @@ export async function serve(config: Config, fetchFn: Fetch, secret: string, port
       void enqueue(`webhook ${payload.type} ${id}`, () => poll(ctx, false, say, { only: [id] }));
     }
   };
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, '127.0.0.1', resolve);
-  });
+  const server = await webhookServer(port, handle);
   return {
     port: (server.address() as { port: number }).port,
     audit: async () => {
       said = new Set();
-      if (await enqueue('backup poll', () => poll(ctx, false, say, { audit: true }))) await ping(config, fetchFn);
+      if (await enqueue('backup poll', () => poll(ctx, false, say, { audit: true })))
+        if (config.pingUrl) await ping(config.pingUrl, fetchFn);
     },
     heartbeat: () =>
       enqueue('heartbeat', async () => {
@@ -1241,7 +1197,7 @@ export async function main(argv: string[], config: Config, fetchFn: Fetch = fetc
     try {
       if (!dryRun) await createDueRoutines(config, fetchFn);
       await poll(ctx, dryRun, say);
-      if (!dryRun) await ping(config, fetchFn);
+      if (!dryRun && config.pingUrl) await ping(config.pingUrl, fetchFn);
     } catch (error) {
       console.error('poll failed', error);
     }

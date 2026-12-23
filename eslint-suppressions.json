@@ -155,7 +155,7 @@
       "count": 4
     },
     "max-lines-per-function": {
-      "count": 4
+      "count": 2
     }
   },
   "runner/sessions.ts": {

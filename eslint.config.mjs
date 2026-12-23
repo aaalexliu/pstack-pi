@@ -19,10 +19,29 @@ const notCounted = inRunner('*.test', 'ledger', 'proof-media', 'review', 'slowdo
 
 const bannedSyntax = [
   {
+    home: '',
+    message: 'Import at the top of the file, where the rules on imports see it.',
+    selectors: ['ImportExpression'],
+  },
+  {
     home: 'linear-writes',
     message: 'Make a Linear mutation an exported function of runner/linear-writes.ts, so the writes budget counts it.',
-    selectors: ['Literal[value=/\\bmutation\\b/]', 'TemplateElement[value.raw=/\\bmutation\\b/]'],
+    selectors: ['Literal', 'TemplateElement'].map(
+      (node) => `${node}[${node === 'Literal' ? 'value' : 'value.raw'}=/(^|\\n)\\s*mutation(\\s+\\w+)?\\s*[({]/]`,
+    ),
   },
+];
+
+const bannedImports = [
+  ...['node:child_process', 'child_process'].map((name) => ({
+    name,
+    message: 'Start a process from an exported function of runner/writes.ts, so the writes budget counts it.',
+  })),
+  ...['node:http', 'http'].map((name) => ({
+    name,
+    importNames: ['createServer', 'default'],
+    message: 'Start a server from an exported function of runner/writes.ts, so the writes budget counts it.',
+  })),
 ];
 
 /** @returns {import('eslint').Linter.RulesRecord} */
@@ -67,6 +86,7 @@ export default defineConfig([
     ignores: notCounted,
     rules: {
       ...banSyntaxOutside(undefined),
+      'no-restricted-imports': ['error', { paths: bannedImports }],
       'no-restricted-globals': [
         'error',
         {
@@ -76,6 +96,7 @@ export default defineConfig([
       ],
     },
   },
+  { files: inRunner('writes'), rules: { 'no-restricted-imports': 'off' } },
   { files: inRunner('linear'), rules: { 'no-restricted-globals': 'off' } },
   ...bannedSyntax.map(({ home }) => ({ files: inRunner(home), rules: banSyntaxOutside(home) })),
 ]);
