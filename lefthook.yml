@@ -19,6 +19,8 @@ pre-commit:
             run: cd "$(git rev-parse --absolute-git-dir)/staged" && npm run -s knip
           - name: knip:production
             run: cd "$(git rev-parse --absolute-git-dir)/staged" && npm run -s knip:production
+          - name: deslop
+            run: cd "$(git rev-parse --absolute-git-dir)/staged" && npm run -s deslop
           - name: format
             run: cd "$(git rev-parse --absolute-git-dir)/staged" && npm run -s format:check
           - name: secrets
