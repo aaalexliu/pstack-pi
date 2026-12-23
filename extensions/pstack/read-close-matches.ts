@@ -147,8 +147,6 @@ async function closeMatchNote(text: string, input: unknown, cwd: string): Promis
   if (segments.length === 0) return undefined;
   const listed = await listDirectory(directory);
   if (!listed) return undefined;
-  // Rank the first missing segment. Ranking the leaf against a higher folder
-  // suggests a different file, and misses a close folder name.
   const matches = rankNames(listed.names, segments[0]!);
   const leaf = segments[segments.length - 1]!;
   if (

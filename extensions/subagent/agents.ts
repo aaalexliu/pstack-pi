@@ -7,14 +7,12 @@ export type AgentDefinition = {
   description: string;
   tools?: string[] | undefined;
   model?: string | undefined;
-  /** A role from pstack-pi/models.json, tried before `model`. */
   role?: string | undefined;
   systemPrompt: string;
 };
 
 export const packageRoot = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
-// `agents/` holds agents generated from upstream pstack. `additions/agents/` holds Pi-owned agents.
 export const bundledAgentsDirectories = [
   path.join(packageRoot, 'agents'),
   path.join(packageRoot, 'additions', 'agents'),
@@ -22,7 +20,6 @@ export const bundledAgentsDirectories = [
 
 type AgentFrontmatter = { name?: unknown; description?: unknown; tools?: unknown; model?: unknown; role?: unknown };
 
-// Both `tools: read, bash` and `tools: [read, bash]` are in use.
 function parseToolList(value: unknown): string[] | undefined {
   const raw = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [];
   const tools = raw

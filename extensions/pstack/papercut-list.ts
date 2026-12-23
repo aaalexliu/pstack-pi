@@ -27,7 +27,6 @@ function formatTimestamp(timestamp: string): string {
   return timestamp.replace('T', ' ').replace(/\.\d{3}Z$/u, 'Z');
 }
 
-/** The impact of a version 3 record, or the evidence an older record carried. */
 function formatOutcome(record: PapercutRecord): string {
   if (record.version === papercutRecordVersion) return record.impact;
   if (!record.evidence) return '';

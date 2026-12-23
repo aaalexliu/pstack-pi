@@ -26,7 +26,6 @@ const heavySlotRefusal =
   "Blocked: nothing in this call ran, not even the steps before its test suite. pstack's bash guard ran the whole call inside the heavy slot, since it runs a full test suite, and heavy-slot did not start it, for the reason on the next line. Run the other steps in a call of their own, then run the suite alone, with a longer timeout if the slot was busy, or check the head's CI run instead. A run that names its test files or a filter, such as `npx vitest run src/a.test.ts` or `npx vitest run src/app`, skips the slot. This is a routine redirect, not a papercut.";
 export const prHint =
   "This is a runner lead's session, and `gh` runs as Alex here, so a PR it opens, or whose title or body it sets, links in Linear as Alex and assigns him the issue. Open the PR, and replace its title or body, with `<runner>/ticket.ts pr <title> <body file>`: it adds an `Ignore <key>` line per key so Linear's GitHub link skips the PR, then links it as the runner to each `Fixes` and `Part of` key. This is a routine redirect, not a papercut.";
-/** What a runner lead may not start while the Mac is slowed down, since each takes memory the Mac has run out of (ALE-1371). */
 export type Launch = '`next dev`' | 'Playwright' | '`ffmpeg`' | 'a sub-lead';
 export const slowdownHint = (launch: Launch, why: string, file: string): string =>
   `This call starts ${launch}, and the Mac is slowed down: ${why}. While \`${file}\` exists, a runner lead starts no \`next dev\`, Playwright, \`ffmpeg\` or sub-lead, since each takes memory the Mac does not have. Retry once that file is gone; steps that need none of them can run now. This is a routine redirect, not a papercut.`;
@@ -36,7 +35,6 @@ const nextDevStartingHint = (checkout: string, lock: string): string =>
   `Another call started a \`next dev\` in this checkout, \`${checkout}\`, and it still runs, though it may not show in \`ps\` yet: \`lsof ${lock}\` names it. A runner lead's checkout runs one at a time (ALE-1371). Use that one, or stop it and start yours again. This is a routine redirect, not a papercut.`;
 export const nextDevHint = (server: { pid: number; command: string }, checkout: string): string =>
   `A \`next dev\` server already runs in this checkout, \`${checkout}\`: pid ${server.pid}, \`${server.command}\`. A runner lead's checkout runs one at a time (ALE-1371). Use that one, as \`lsof -a -p ${server.pid} -iTCP -sTCP:LISTEN\` shows its port, or stop it with \`kill ${server.pid}\` and start yours again. This is a routine redirect, not a papercut.`;
-// `program` is the base name of the command's program, or of the script a shell runs, such as `migrate.sh` in `sh scripts/migrate.sh staging`.
 type SharedWrite = { program: string; target: string };
 
 export const sharedWriteHint = (writes: SharedWrite[]): string => {
@@ -46,7 +44,6 @@ export const sharedWriteHint = (writes: SharedWrite[]): string => {
 };
 
 const sharedTargets = new Set(['staging', 'prod', 'production']);
-// Local text and file tools and shell tests: `staging` in their words is a pattern, a file or a printed value, never a shared env they reach. `awk` and `sed` stay out, since each can run a command.
 const localTools = new Set([
   'rg',
   'grep',
@@ -70,19 +67,21 @@ const localTools = new Set([
   'test',
   '[',
 ]);
-// The value after one of these is a search pattern, as in `git log --grep prod` or `triage.py collect --grep production`.
 const patternFlags = new Set(['--grep', '--regexp', '--pattern']);
 
 const maxFindDepth = 3;
 
-// `quotedStart` means a quote or backslash opens the word, so the shell leaves a leading `~` alone.
 type Word = { text: string; quotedStart: boolean };
-// A child runs in its own shell: a subshell, substitution, pipeline member, or background job. Its `cd` stays inside it.
-// `follows` is the separator before the command's pipeline: '' at the start, or `;`, `&&`, a line break and the like.
-// `backgroundsList` marks the last command of an `&&` or `||` list that ends in `&`. `pipes` marks a command whose output goes into `|` or `|&`.
 type Item =
-  | { kind: 'command'; words: Word[]; child: boolean; follows: string; backgroundsList: boolean; pipes: boolean }
-  | { kind: 'child'; items: Item[] };
+  | {
+      kind: 'command';
+      words: Word[];
+      inChildShell: boolean;
+      separatorBefore: string;
+      backgroundsList: boolean;
+      pipesOutput: boolean;
+    }
+  | { kind: 'childShell'; items: Item[] };
 type Parsed = { items: Item[]; end: number };
 
 const prefixWords = new Set([
@@ -131,11 +130,8 @@ const gitArgOptions = new Set([
   '--config-env',
   '--super-prefix',
 ]);
-// These stash subcommands neither read nor change the shared stash list.
-const safeStashCommands = new Set(['list', 'show', 'create']);
-// A publishing step after one of these runs even when the step before it failed.
-const unconditional = new Set([';', '\n', '&']);
-// A command right after one of these runs only on the branch its condition picked.
+const stashCommandsLeavingListAlone = new Set(['list', 'show', 'create']);
+const separatorsIgnoringFailure = new Set([';', '\n', '&']);
 const blockOpeners = new Set(['then', 'do', 'else', 'elif']);
 
 function base(word: string): string {
@@ -159,7 +155,6 @@ function readHeredocDelimiter(
   return delimiter ? { delimiter, strip, end: index } : undefined;
 }
 
-// Parses until `closer` (`)` or a backtick) or the end, so each substitution and subshell becomes a child item.
 function parseScript(command: string, start: number, closer?: ')' | '`'): Parsed {
   const items: Item[] = [];
   let words: Word[] = [];
@@ -169,7 +164,7 @@ function parseScript(command: string, start: number, closer?: ')' | '`'): Parsed
   let started = false;
   let dropNext = false;
   let piped = false;
-  let follows = '';
+  let separatorBefore = '';
   let andOr = false;
   const heredocs: { delimiter: string; strip: boolean }[] = [];
 
@@ -186,27 +181,27 @@ function parseScript(command: string, start: number, closer?: ')' | '`'): Parsed
   const endCommand = (separator: string): void => {
     endWord();
     dropNext = false;
-    // A line break after `&&`, `||` or `|`, or on a line with no command, continues the list.
-    if (!words.length && (separator === '\n' || separator === '')) return;
+    const listContinues = !words.length && (separator === '\n' || separator === '');
+    if (listContinues) return;
     const pipes = separator === '|' || separator === '|&';
     if (words.length)
       items.push({
         kind: 'command',
         words,
-        child: piped || pipes || separator === '&',
-        follows,
+        inChildShell: piped || pipes || separator === '&',
+        separatorBefore,
         backgroundsList: separator === '&' && andOr,
-        pipes,
+        pipesOutput: pipes,
       });
     words = [];
     piped = pipes;
     if (pipes) return;
     andOr = separator === '&&' || separator === '||';
-    follows = separator;
+    separatorBefore = separator;
   };
   const child = (from: number, close: ')' | '`'): number => {
     const parsed = parseScript(command, from, close);
-    items.push({ kind: 'child', items: parsed.items });
+    items.push({ kind: 'childShell', items: parsed.items });
     return parsed.end;
   };
 
@@ -483,25 +478,20 @@ function changeDirectory(args: Word[], cwd: string | undefined, home: string): s
   return cwd === undefined ? undefined : resolve(cwd, expanded);
 }
 
-// The index of git's subcommand in `args`, past options such as `-C DIR`.
-function gitSubcommand(args: Word[]): number {
+function gitSubcommandIndex(args: Word[]): number {
   let index = 0;
   while (args[index]?.text.startsWith('-')) index += gitArgOptions.has(args[index]!.text) ? 2 : 1;
   return index;
 }
 
-// For a `git stash` that reads or changes the stash list, returns the git options before `stash`, such as `-C DIR`.
-function stashGitOptions(args: Word[], home: string): string[] | undefined {
-  const at = gitSubcommand(args);
-  if (args[at]?.text !== 'stash' || safeStashCommands.has(args[at + 1]?.text ?? '')) return undefined;
-  // The shell expands `~` and `$HOME` before git sees them; a quoted `~` stays literal.
-  return args
-    .slice(0, at)
-    .map((arg, index) =>
-      !gitArgOptions.has(args[index - 1]?.text ?? '') || (arg.quotedStart && arg.text.startsWith('~'))
-        ? arg.text
-        : (expandHome(arg.text, home) ?? arg.text),
-    );
+function gitOptionsBeforeSharedStash(args: Word[], home: string): string[] | undefined {
+  const at = gitSubcommandIndex(args);
+  if (args[at]?.text !== 'stash' || stashCommandsLeavingListAlone.has(args[at + 1]?.text ?? '')) return undefined;
+  return args.slice(0, at).map((arg, index) => {
+    const tildeStaysLiteral = arg.quotedStart && arg.text.startsWith('~');
+    const textFromShell = tildeStaysLiteral ? arg.text : (expandHome(arg.text, home) ?? arg.text);
+    return gitArgOptions.has(args[index - 1]?.text ?? '') ? textFromShell : arg.text;
+  });
 }
 
 function hasLinkedWorktrees(dir: string, gitOptions: string[] = []): boolean {
@@ -514,8 +504,6 @@ function hasLinkedWorktrees(dir: string, gitOptions: string[] = []): boolean {
   return result.stdout.split('\n').filter((line) => line.startsWith('worktree ')).length > 1;
 }
 
-// `gh pr merge`, or a `gh api` call that merges or queues a merge through REST or GraphQL. `-R`/`--repo` may sit before
-// or between the subcommands, so the check reads only the words that are not options or their values.
 function ghMerges(args: Word[]): boolean {
   const words = args
     .filter((arg, index) => !arg.text.startsWith('-') && !['-R', '--repo'].includes(args[index - 1]?.text ?? ''))
@@ -529,7 +517,6 @@ function ghMerges(args: Word[]): boolean {
   );
 }
 
-// `gh pr create`, or a `gh pr edit` that sets the title or body.
 function ghWritesPr(args: Word[]): boolean {
   const words = args
     .filter((arg, index) => !arg.text.startsWith('-') && !['-R', '--repo'].includes(args[index - 1]?.text ?? ''))
@@ -544,48 +531,39 @@ function ghWritesPr(args: Word[]): boolean {
 const backpressureFile = (env: NodeJS.ProcessEnv = process.env): string =>
   env.JOB_RUNNER_BACKPRESSURE ?? '/tmp/runner-backpressure';
 
-/**
- * Why the Mac is slowed down, or undefined while it is not. `runner/slowdown.ts` keeps the backpressure file only while
- * the Mac is slowed down, with the reason on its first line; an empty file still means slowed down, as in the runner.
- */
-function slowedDown(env: NodeJS.ProcessEnv = process.env): string | undefined {
+function slowdownReason(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const file = backpressureFile(env);
   return existsSync(file) ? readFileSync(file, 'utf8').split('\n')[0]!.trim() || `${file} exists` : undefined;
 }
 
-// The first word that is not an option, and the words from it on.
-const program = (args: Word[]): Word[] =>
+const fromFirstNonOption = (args: Word[]): Word[] =>
   args.slice(
     Math.max(
       0,
       args.findIndex((arg) => !arg.text.startsWith('-')),
     ),
   );
-// Playwright options and commands that only print, and start no browser.
-const playwrightInfo = /^(?:-V|--version|-h|--help|help)$/u;
+const playwrightPrintsOnly = /^(?:-V|--version|-h|--help|help)$/u;
+
+const maxNestedScripts = 3;
 
 type Launched = { launch: Launch; dir: string };
 
-/**
- * Each `next dev`, Playwright and `ffmpeg` that `items` start, with the folder each starts in: run as itself, through a
- * package runner such as `npx`, or as a package script in that folder's package.json, such as `npm run dev` for
- * `next dev`. A `cd` moves the commands after it, unless it runs in a child shell. `depth` stops a script that runs itself.
- */
-function launches(items: Item[], dir: string, home: string, depth = 0): Launched[] {
+function launches(items: Item[], dir: string, home: string, nestedScripts = 0): Launched[] {
   let current = dir;
   return items.flatMap((item) => {
-    if (item.kind === 'child') return launches(item.items, current, home, depth);
+    if (item.kind === 'childShell') return launches(item.items, current, home, nestedScripts);
     const words = stripPrefixes(item.words);
     const name = base(words[0]?.text ?? '');
-    if (name !== 'cd' && name !== 'pushd') return launch(words, current, home, depth);
-    if (!item.child) current = changeDirectory(words.slice(1), current, home) ?? current;
+    if (name !== 'cd' && name !== 'pushd') return launch(words, current, home, nestedScripts);
+    if (!item.inChildShell) current = changeDirectory(words.slice(1), current, home) ?? current;
     return [];
   });
 }
 
-function launch(words: Word[], dir: string, home: string, depth: number): Launched[] {
+function launch(words: Word[], dir: string, home: string, nestedScripts: number): Launched[] {
   const [head, ...args] = words;
-  if (!head || depth > 3) return [];
+  if (!head || nestedScripts > maxNestedScripts) return [];
   const name = base(head.text);
   const plain = args
     .filter((arg, index) => !arg.text.startsWith('-') && !packageValueFlags.has(args[index - 1]?.text ?? ''))
@@ -593,35 +571,36 @@ function launch(words: Word[], dir: string, home: string, depth: number): Launch
   const found = (what: Launch): Launched[] => [{ launch: what, dir }];
   if (name === 'ffmpeg') return found('`ffmpeg`');
   if (name === 'next') return plain[0] === 'dev' ? found('`next dev`') : [];
-  if (name === 'playwright') return args.every((arg) => playwrightInfo.test(arg.text)) ? [] : found('Playwright');
-  if (packageRunners.has(name)) return launch(program(args), dir, home, depth);
+  if (name === 'playwright') return args.every((arg) => playwrightPrintsOnly.test(arg.text)) ? [] : found('Playwright');
+  if (packageRunners.has(name)) return launch(fromFirstNonOption(args), dir, home, nestedScripts);
   if (shells.has(name)) {
     const flag = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/u.test(arg.text));
-    return flag === -1 ? [] : launches(parseScript(args[flag + 1]?.text ?? '', 0).items, dir, home, depth);
+    return flag === -1 ? [] : launches(parseScript(args[flag + 1]?.text ?? '', 0).items, dir, home, nestedScripts);
   }
   if (!packageManagers.has(name) || !plain[0]) return [];
   if (['exec', 'x', 'dlx'].includes(plain[0]))
-    return launch(program(args.slice(args.findIndex((arg) => arg.text === plain[0]) + 1)), dir, home, depth);
+    return launch(
+      fromFirstNonOption(args.slice(args.findIndex((arg) => arg.text === plain[0]) + 1)),
+      dir,
+      home,
+      nestedScripts,
+    );
   const named = ['run', 'run-script'].includes(plain[0]) ? plain[1] : plain[0] === 't' ? 'test' : plain[0];
-  let scripts: Record<string, unknown> = {};
+  let scripts: Record<string, unknown>;
   try {
     const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
       scripts?: Record<string, unknown>;
     };
     scripts = manifest.scripts ?? {};
   } catch {
-    /* no package.json here, so no script */
+    scripts = {};
   }
   const script = named === undefined ? undefined : scripts[named];
-  if (typeof script === 'string') return launches(parseScript(script, 0).items, dir, home, depth + 1);
-  // pnpm, yarn and bun run a package's own program when no script has its name, as in `pnpm next dev`.
-  return name !== 'npm' && named === plain[0] ? launch(program(args), dir, home, depth) : [];
+  if (typeof script === 'string') return launches(parseScript(script, 0).items, dir, home, nestedScripts + 1);
+  const runsPackagePrograms = name !== 'npm';
+  return runsPackagePrograms && named === plain[0] ? launch(fromFirstNonOption(args), dir, home, nestedScripts) : [];
 }
 
-/**
- * The checkout that holds `dir`, as a real path: its git worktree, or `dir` outside git. In git, `lock` is a file in the
- * worktree's own git folder, which goes when the worktree does.
- */
 function checkoutOf(dir: string): { checkout: string; lock: string | undefined } {
   const git = spawnSync('git', ['rev-parse', '--show-toplevel', '--git-path', 'next-dev.lock'], {
     cwd: dir,
@@ -633,13 +612,8 @@ function checkoutOf(dir: string): { checkout: string; lock: string | undefined }
   return { checkout: existsSync(checkout) ? realpathSync(checkout) : checkout, lock: lock && resolve(dir, lock) };
 }
 
-// A running `next dev`: the `next-server (vX)` process it starts, or its own `next dev` command line.
 const nextDevProcess = /(?:^|\/)next-server\b|(?:^|[\s/])next\s+dev\b/u;
 
-/**
- * A `next dev` server that runs in `checkout`: its working folder or a path on its command line is in it, found as
- * `runner/reap.ts` finds a closed ticket's leftovers.
- */
 function runningNextDev(checkout: string): { pid: number; command: string } | undefined {
   const ps =
     spawnSync('ps', ['-x', '-U', String(userInfo().uid), '-o', 'pid=,command='], {
@@ -652,15 +626,14 @@ function runningNextDev(checkout: string): { pid: number; command: string } | un
     return match && nextDevProcess.test(match[2]!) ? [{ pid: Number(match[1]), command: match[2]! }] : [];
   });
   if (!servers.length) return undefined;
-  // lsof exits 1 when it cannot read some process, and still prints the rest.
-  const lsof =
+  const lsofOutputEvenIfPartial =
     spawnSync('lsof', ['-a', '-d', 'cwd', '-p', servers.map((server) => server.pid).join(','), '-Fpn'], {
       encoding: 'utf8',
       timeout: 5000,
     }).stdout ?? '';
   const cwds = new Map<number, string>();
   let pid = 0;
-  for (const line of lsof.split('\n')) {
+  for (const line of lsofOutputEvenIfPartial.split('\n')) {
     if (line.startsWith('p')) pid = Number(line.slice(1));
     else if (line.startsWith('n')) cwds.set(pid, line.slice(1));
   }
@@ -672,13 +645,6 @@ function runningNextDev(checkout: string): { pid: number; command: string } | un
 
 const quote = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
 
-/**
- * What a runner lead's bash call may not start, or the command to run in its place. While the Mac is slowed down it
- * starts no `next dev`, Playwright or `ffmpeg`. A checkout runs one `next dev` at a time: a call may start one, and only
- * while none runs there. A server that started a moment ago may not show in `ps` yet, so the call runs holding a
- * `lockf` lock on `next-dev.lock` in the checkout's git folder, on fd 7, which the server inherits and holds while it runs, as
- * `heavy-slot` holds its slot; a second call that finds the lock held exits 75 before any of it runs.
- */
 export function launchGuard(
   command: string,
   cwd: string,
@@ -688,7 +654,7 @@ export function launchGuard(
   if (!env.JOB_RUNNER_HEAVY_SLOT) return undefined;
   const found = launches(parseScript(command, 0).items, cwd, home);
   if (!found.length) return undefined;
-  const why = slowedDown(env);
+  const why = slowdownReason(env);
   if (why) return { reason: slowdownHint(found[0]!.launch, why, backpressureFile(env)) };
   const servers = found.filter((entry) => entry.launch === '`next dev`');
   if (servers.length > 1) return { reason: nextDevTwiceHint };
@@ -709,17 +675,15 @@ export function searchGuardReason(
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
   const noMerge = env.JOB_RUNNER_NO_MERGE === '1';
-  // The runner sets JOB_RUNNER_HEAVY_SLOT for every lead, sub-lead and their subagents, and for nothing else.
-  const lead = !!env.JOB_RUNNER_HEAVY_SLOT;
+  const inLeadSession = !!env.JOB_RUNNER_HEAVY_SLOT;
   const visit = (items: Item[], start: string | undefined): string | undefined => {
     let current = start;
     let earlier = false;
     let opened = false;
     let pipedIn = false;
-    // A pipe earlier in this `&&` or `||` list hid the exit of the steps that fed it.
-    let hidden = false;
+    let pipeHidFailure = false;
     for (const item of items) {
-      if (item.kind === 'child') {
+      if (item.kind === 'childShell') {
         const reason = visit(item.items, current);
         if (reason) return reason;
         earlier = true;
@@ -729,18 +693,18 @@ export function searchGuardReason(
       const words = stripPrefixes(item.words);
       const head = words[0];
       const guarded = opened || blockOpeners.has(item.words[0]!.text);
-      const runsAfterFailure = earlier && unconditional.has(item.follows) && !guarded;
-      if (!pipedIn && item.follows !== '&&' && item.follows !== '||') hidden = false;
-      const runsAfterHiddenFailure = hidden && !pipedIn && item.follows === '&&';
-      pipedIn = item.pipes;
-      hidden ||= item.pipes;
+      const runsAfterFailure = earlier && separatorsIgnoringFailure.has(item.separatorBefore) && !guarded;
+      if (!pipedIn && item.separatorBefore !== '&&' && item.separatorBefore !== '||') pipeHidFailure = false;
+      const runsAfterHiddenFailure = pipeHidFailure && !pipedIn && item.separatorBefore === '&&';
+      pipedIn = item.pipesOutput;
+      pipeHidFailure ||= item.pipesOutput;
       earlier = true;
       opened = !head && blockOpeners.has(item.words[item.words.length - 1]!.text);
       if (!head) continue;
       const name = base(head.text);
       const args = words.slice(1);
       if (name === 'cd' || name === 'pushd') {
-        if (!item.child) current = changeDirectory(args, current, home);
+        if (!item.inChildShell) current = changeDirectory(args, current, home);
         continue;
       }
       if (shells.has(name)) {
@@ -760,13 +724,13 @@ export function searchGuardReason(
       if ((name === 'find' || name === 'gfind') && findIsHomeWide(args, current, home)) return findHint;
       if (name === 'osascript') return osascriptHint;
       if (noMerge && name === 'gh' && ghMerges(args)) return mergeHint;
-      if (lead && name === 'gh' && ghWritesPr(args)) return prHint;
+      if (inLeadSession && name === 'gh' && ghWritesPr(args)) return prHint;
       if (name === 'git') {
-        const gitOptions = stashGitOptions(args, home);
+        const gitOptions = gitOptionsBeforeSharedStash(args, home);
         if (gitOptions && hasLinkedWorktrees(current ?? cwd, gitOptions)) return stashHint;
       }
       const publishes =
-        (name === 'git' && args[gitSubcommand(args)]?.text === 'push') ||
+        (name === 'git' && args[gitSubcommandIndex(args)]?.text === 'push') ||
         (name === 'gh' && ghMerges(args)) ||
         (name === 'ticket.ts' && args[0]?.text === 'done');
       if (publishes && runsAfterFailure) return publishHint;
@@ -782,12 +746,8 @@ const packageManagers = new Set(['npm', 'pnpm', 'yarn', 'bun']);
 const packageRunners = new Set(['npx', 'pnpx', 'bunx']);
 const packageValueFlags = new Set(['--prefix', '-C', '--dir', '--cwd', '--workspace', '-w', '--filter', '-F']);
 
-// A test file named on the command line, such as `src/a.test.ts`: a run that names one runs those files, not the suite.
 const testFile = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
-// vitest flags that take no value: the `parseCLI` of vitest 3.2 and 5.1 keeps the word after each as the run's filter. After
-// any other option the word may be its value, as in `--exclude src/a.test.ts`, `-t name` or vitest 5's `-u src/a.test.ts`,
-// which start the whole suite, so it does not count.
-const noValueFlags = new Set([
+const vitestFlagsWithoutValue = new Set([
   '--run',
   '--watch',
   '-w',
@@ -806,35 +766,30 @@ const noValueFlags = new Set([
   '--expandSnapshotDiff',
   '--printConsoleTrace',
 ]);
-const option = (word: Word | undefined): boolean =>
+const optionThatMayTakeValue = (word: Word | undefined): boolean =>
   !!word &&
   word.text.startsWith('-') &&
   word.text !== '--' &&
   !word.text.includes('=') &&
-  !noValueFlags.has(word.text) &&
+  !vitestFlagsWithoutValue.has(word.text) &&
   !word.text.startsWith('--no-');
-// Words that pick no tests: a vitest subcommand, a flag's `false`, the whole folder, or a variable that may be empty.
-const notFilter = /^(?:run|watch|dev|related|bench|list|true|false|\.|\$.*)$/u;
+const wordsThatPickNoTests = /^(?:run|watch|dev|related|bench|list|true|false|\.|\$.*)$/u;
 
-// Whether a test run picks its tests: it names a test file, or gives vitest or jest any filter word. vitest ignores the
-// words after `--`. A jest option such as `--testPathIgnorePatterns a b` takes every word after it, so only the words before
-// jest's first option count.
 function picksTests(words: Word[]): boolean {
   const picks = (list: Word[], matches: (text: string) => boolean): boolean =>
     list.some(
-      (word, index) => index > 0 && !word.text.startsWith('-') && !option(list[index - 1]) && matches(word.text),
+      (word, index) =>
+        index > 0 && !word.text.startsWith('-') && !optionThatMayTakeValue(list[index - 1]) && matches(word.text),
     );
   if (picks(words, (text) => testFile.test(text))) return true;
   const runner = words.findLastIndex((word) => suiteRunners.has(base(word.text)));
   if (runner === -1) return false;
   const args = words.slice(runner);
-  const jest = base(args[0]!.text) === 'jest';
-  const end = args.findIndex((word) => (jest ? word.text.startsWith('-') : word.text === '--'));
-  return picks(end === -1 ? args : args.slice(0, end), (text) => !notFilter.test(text));
+  const isJest = base(args[0]!.text) === 'jest';
+  const filtersEnd = args.findIndex((word) => (isJest ? word.text.startsWith('-') : word.text === '--'));
+  return picks(filtersEnd === -1 ? args : args.slice(0, filtersEnd), (text) => !wordsThatPickNoTests.test(text));
 }
 
-// Whether a command runs tests: vitest or jest however started, the `check` script, or a package script whose name starts
-// with test. A `check:content` or a repo's `.agents/verify` does not count: they run fast static checks.
 function runsTests(words: Word[]): boolean {
   const [head, ...args] = words as [Word, ...Word[]];
   const name = base(head.text);
@@ -850,17 +805,6 @@ function runsTests(words: Word[]): boolean {
   return script === 't' || script === 'check' || suiteRunners.has(script) || script.startsWith('test');
 }
 
-/**
- * The command to run in place of a runner lead's full test suite, so that suite takes its turn on the Mac's one heavy
- * slot and waits in line while another run holds it. A run that names its test files or a filter is short and runs at
- * once (ALE-1318). `lead.sh` sets JOB_RUNNER_HEAVY_SLOT to `<runner>/heavy-slot run KEY` for the
- * lead, its subagents and the reviewers it starts. The wait is half the call's timeout, so the suite keeps the other half,
- * or 30 minutes with no timeout. A suite that is an argument of the call's own `heavy-slot` is not a command here, so
- * `heavy-slot run KEY -- npm test` stays as it is; a chain that also runs a suite outside it is wrapped whole, and the
- * inner `heavy-slot` then runs at once, since it sees HEAVY_SLOT. A call inside the slot already stays as it is. When the
- * slot stays busy, none of the call runs, so `heavy-slot` opens its refusal with `heavySlotRefusal`, from
- * HEAVY_SLOT_REFUSAL.
- */
 export function heavySlotCommand(
   command: string,
   timeout?: number,
@@ -871,7 +815,7 @@ export function heavySlotCommand(
   let suite = false;
   const visit = (items: Item[]): void => {
     for (const item of items) {
-      if (item.kind === 'child') {
+      if (item.kind === 'childShell') {
         visit(item.items);
         continue;
       }
@@ -889,7 +833,6 @@ export function heavySlotCommand(
   return `HEAVY_SLOT_REFUSAL=${quote(heavySlotRefusal)} ${run} --wait ${wait} -- bash -c ${quote(command)}`;
 }
 
-// The words of a command that may name a shared env: each one but a search pattern, as in `--grep prod` or `--pattern=prod`.
 function targetWords(words: Word[]): Word[] {
   return words.filter((word, index) => {
     const equals = word.text.indexOf('=');
@@ -905,7 +848,6 @@ function targetOf(word: Word): string | undefined {
   return sharedTargets.has(target) ? target : undefined;
 }
 
-// A `for` loop's variable and the shared envs in its list. `while` and `until` loops have neither, so each `done` closes its own loop.
 type Loop = { variable: string; targets: string[] };
 
 function mentions(words: Word[], variable: string): boolean {
@@ -914,13 +856,11 @@ function mentions(words: Word[], variable: string): boolean {
 
 export function sharedWrites(command: string): SharedWrite[] {
   const writes: SharedWrite[] = [];
-  // `inherited` holds the loops around these items. A program in a loop's body runs against the loop's shared envs, since it may
-  // reach them through another variable, as in `X=$PROD_URL`, unless it uses the loop's variable only as a search pattern.
-  const visit = (items: Item[], inherited: Loop[] = []): void => {
-    const loops: Loop[] = [];
+  const visit = (items: Item[], enclosingLoops: Loop[] = []): void => {
+    const openLoops: Loop[] = [];
     for (const item of items) {
-      const around = [...inherited, ...loops];
-      if (item.kind === 'child') {
+      const around = [...enclosingLoops, ...openLoops];
+      if (item.kind === 'childShell') {
         visit(item.items, around);
         continue;
       }
@@ -931,18 +871,18 @@ export function sharedWrites(command: string): SharedWrite[] {
           .slice(0, item.words.length - words.length)
           .some((word) => word.text === 'while' || word.text === 'until')
       )
-        loops.push({ variable: '', targets: [] });
+        openLoops.push({ variable: '', targets: [] });
       if (!head) continue;
       if (head.text === 'for') {
         const list = words.findIndex((word) => word.text === 'in');
-        loops.push({
+        openLoops.push({
           variable: /^[A-Za-z_]\w*$/u.test(words[1]?.text ?? '') ? words[1]!.text : '',
           targets: list === -1 ? [] : words.slice(list + 1).flatMap((word) => targetOf(word) ?? []),
         });
         continue;
       }
       if (head.text === 'done') {
-        loops.pop();
+        openLoops.pop();
         continue;
       }
       let program = base(head.text);
@@ -953,7 +893,6 @@ export function sharedWrites(command: string): SharedWrite[] {
           const file = words.slice(1).find((word) => !word.text.startsWith('-'));
           if (file) program = base(file.text);
         } else {
-          // A target on the shell itself, as in `DEPLOY_ENV=staging bash -c './deploy'`, belongs to the script's first program.
           script = words[flag + 1];
           const inner = parseScript(script?.text ?? '', 0).items;
           visit(inner, around);
@@ -980,8 +919,7 @@ export function sharedWrites(command: string): SharedWrite[] {
   return writes;
 }
 
-// The text of the assistant message that carries the current call. Pi syncs the session through that message before `tool_call`.
-function callingMessageText(ctx: ExtensionContext): string {
+function savedCallingMessageText(ctx: ExtensionContext): string {
   const branch = ctx.sessionManager.getBranch();
   for (let index = branch.length - 1; index >= 0; index--) {
     const entry = branch[index]!;
@@ -1002,13 +940,12 @@ function announces(text: string, { program, target }: SharedWrite): boolean {
 
 export function registerSearchGuard(pi: ExtensionAPI): void {
   pi.on('tool_call', (event, ctx) => {
-    // The interactive-subagents extension's `subagent` tool starts a sub-lead in its own Pi, which runs its own suites and servers.
     if (
       event.toolName === 'subagent' &&
       (event.input as { agent?: unknown }).agent === 'sub-lead' &&
       process.env.JOB_RUNNER_HEAVY_SLOT
     ) {
-      const why = slowedDown();
+      const why = slowdownReason();
       if (why)
         return {
           block: true,
@@ -1020,14 +957,13 @@ export function registerSearchGuard(pi: ExtensionAPI): void {
     if (reason) return { block: true, reason: `${notRunNote} ${reason}` };
     const writes = sharedWrites(event.input.command);
     if (writes.length) {
-      const text = callingMessageText(ctx);
+      const text = savedCallingMessageText(ctx);
       const unannounced = writes.filter((write) => !announces(text, write));
       if (unannounced.length) return { block: true, reason: `${notRunNote} ${sharedWriteHint(unannounced)}` };
     }
     const launched = launchGuard(event.input.command, ctx.cwd);
     if (launched && 'reason' in launched) return { block: true, reason: `${notRunNote} ${launched.reason}` };
     if (launched) event.input.command = launched.command;
-    // Pi runs the call as patched here: a runner lead's test suite waits for the heavy slot (ALE-1177).
     const slotted = heavySlotCommand(event.input.command, event.input.timeout);
     if (slotted) event.input.command = slotted;
   });

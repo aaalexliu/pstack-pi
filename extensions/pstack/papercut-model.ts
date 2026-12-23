@@ -13,7 +13,6 @@ const culpritName = Type.String({
   maxLength: 256,
   pattern: '\\S',
 });
-/** A culprit names its thing, unless it is the agent's own slip or unknown. */
 const culpritSchema = (options?: TSchemaOptions) =>
   Type.Union(
     [
@@ -136,13 +135,11 @@ export function normalizePapercutNote(note: string): string {
 
 type Labeled = Readonly<{ culprit: PapercutCulprit } | { kind: string }>;
 
-/** `type:name` for a version 3 record; the free-form `kind` for older ones. */
 export function papercutLabel(record: Labeled): string {
   if (!('culprit' in record)) return record.kind;
   return record.culprit.name ? `${record.culprit.type}:${record.culprit.name}` : record.culprit.type;
 }
 
-/** Records with the same key describe the same papercut. Writers refuse a second one and readers keep the earliest. */
 export function papercutKey(record: Labeled & Readonly<{ sessionId: string; note: string }>): string {
   return `${record.sessionId}\u0000${papercutLabel(record)}\u0000${normalizePapercutNote(record.note)}`;
 }

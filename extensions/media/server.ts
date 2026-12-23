@@ -8,7 +8,6 @@ import { mediaFormats, type MediaTurn } from './media.ts';
 
 export type Feed = Array<MediaTurn & { reply: string }>;
 
-/** cmux opens a remote machine's loopback links through `cmux-loopback.localtest.me`. */
 const loopbackHosts = ['127.0.0.1', 'localhost', 'cmux-loopback.localtest.me'];
 const pagePath = fileURLToPath(new URL('./page.html', import.meta.url));
 const headers = {

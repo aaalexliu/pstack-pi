@@ -20,7 +20,6 @@ function isContinuationByte(byte: number): boolean {
   return (byte & 0xc0) === 0x80;
 }
 
-// Move a cut back so it does not split a UTF-8 character.
 function charBoundaryAtOrBefore(buffer: Buffer, end: number): number {
   let cut = end;
   while (cut > 0 && cut < buffer.length && isContinuationByte(buffer[cut]!)) cut--;
@@ -51,12 +50,6 @@ function lineCount(buffer: Buffer): number {
   return count;
 }
 
-/**
- * Keep the first and last half of the output in the file at `path`, each within half of
- * `maxBytes` and half of `maxLines`. A cut lands on a line break unless whole lines would fill
- * less than half of its byte budget; then it splits a long line on a character boundary. The
- * marker between the halves names the file and the omitted lines and bytes.
- */
 async function headAndTail(
   path: string,
   totalLines: number,
@@ -76,46 +69,45 @@ async function headAndTail(
   const tailMaxLines = maxLines - headMaxLines;
   if (headMaxBytes < 1 || headMaxLines < 1) return undefined;
 
-  // Read one byte past the head so a cut can see whether it splits a character.
-  const headBuffer = await readRange(path, 0, Math.min(size, headMaxBytes + 1));
-  const headLimit = Math.min(headBuffer.length, headMaxBytes);
+  const headAndNextByte = await readRange(path, 0, Math.min(size, headMaxBytes + 1));
+  const headLimit = Math.min(headAndNextByte.length, headMaxBytes);
   let headEnd = 0;
   let headLines = 0;
   for (
-    let index = headBuffer.indexOf(newline);
+    let index = headAndNextByte.indexOf(newline);
     index !== -1 && index < headLimit && headLines < headMaxLines;
-    index = headBuffer.indexOf(newline, index + 1)
+    index = headAndNextByte.indexOf(newline, index + 1)
   ) {
     headEnd = index + 1;
     headLines++;
   }
   const headPartial = headLines < headMaxLines && headEnd * 2 < headLimit;
-  if (headPartial) headEnd = charBoundaryAtOrBefore(headBuffer, headLimit);
+  if (headPartial) headEnd = charBoundaryAtOrBefore(headAndNextByte, headLimit);
   if (headEnd === 0) return undefined;
 
-  // Read one byte before the tail window so a line break there marks a line start.
   const windowStart = Math.max(headEnd, size - tailMaxBytes);
   const bufferStart = windowStart - 1;
-  const tailBuffer = await readRange(path, bufferStart, size - bufferStart);
-  const lastIndex = tailBuffer.length - 1;
-  const searchFrom = tailBuffer[lastIndex] === newline ? lastIndex - 1 : lastIndex;
-  let tailOffset = tailBuffer.length;
+  const tailAndPreviousByte = await readRange(path, bufferStart, size - bufferStart);
+  const lastIndex = tailAndPreviousByte.length - 1;
+  const searchFrom = tailAndPreviousByte[lastIndex] === newline ? lastIndex - 1 : lastIndex;
+  let tailOffset = tailAndPreviousByte.length;
   let tailLines = 0;
   for (
-    let index = tailBuffer.lastIndexOf(newline, searchFrom);
+    let index = tailAndPreviousByte.lastIndexOf(newline, searchFrom);
     index !== -1 && tailLines < tailMaxLines;
-    index = index === 0 ? -1 : tailBuffer.lastIndexOf(newline, index - 1)
+    index = index === 0 ? -1 : tailAndPreviousByte.lastIndexOf(newline, index - 1)
   ) {
     tailOffset = index + 1;
     tailLines++;
   }
-  const tailPartial = tailLines < tailMaxLines && (tailBuffer.length - tailOffset) * 2 < tailBuffer.length - 1;
-  if (tailPartial) tailOffset = charBoundaryAtOrAfter(tailBuffer, 1);
+  const tailPartial =
+    tailLines < tailMaxLines && (tailAndPreviousByte.length - tailOffset) * 2 < tailAndPreviousByte.length - 1;
+  if (tailPartial) tailOffset = charBoundaryAtOrAfter(tailAndPreviousByte, 1);
   const tailStart = bufferStart + tailOffset;
   if (tailStart <= headEnd || tailStart >= size) return undefined;
 
-  const head = headBuffer.subarray(0, headEnd);
-  const tail = tailBuffer.subarray(tailOffset);
+  const head = headAndNextByte.subarray(0, headEnd);
+  const tail = tailAndPreviousByte.subarray(tailOffset);
   const firstOmittedLine = headLines + 1;
   const lastOmittedLine = totalLines - tailLines;
   const bytes = `bytes ${headEnd + 1}-${tailStart} of ${size}`;
@@ -142,11 +134,10 @@ export function registerBashHeadTail(pi: ExtensionAPI): void {
     const index = event.content.findIndex((item: Content) => item.type === 'text' && typeof item.text === 'string');
     if (index === -1) return;
     const text = (event.content[index] as Content).text ?? '';
-    // Pi ends its own notice with the path, then may add the exit status.
-    const notice = `Full output: ${path}]`;
-    const noticeEnd = text.lastIndexOf(notice);
-    if (noticeEnd === -1) return;
-    const status = text.slice(noticeEnd + notice.length);
+    const piNotice = `Full output: ${path}]`;
+    const piNoticeEnd = text.lastIndexOf(piNotice);
+    if (piNoticeEnd === -1) return;
+    const exitStatus = text.slice(piNoticeEnd + piNotice.length);
     try {
       const kept = await headAndTail(
         path,
@@ -156,7 +147,7 @@ export function registerBashHeadTail(pi: ExtensionAPI): void {
       );
       if (!kept) return;
       const content = event.content.map((item, position) =>
-        position === index ? { type: 'text' as const, text: `${kept.text}${status}` } : item,
+        position === index ? { type: 'text' as const, text: `${kept.text}${exitStatus}` } : item,
       );
       return {
         content,

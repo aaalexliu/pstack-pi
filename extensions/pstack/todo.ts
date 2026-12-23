@@ -3,13 +3,11 @@ import { Check } from 'typebox/value';
 
 export const todoEntryType = 'pstack-todo';
 const todoStateVersion = 1 as const;
-// Grok mis-samples arrays whose strings carry a pattern.
 const itemOptions = { minLength: 1, maxLength: 4096 };
 const itemSchema = Type.String(itemOptions);
 const itemsSchema = Type.Array(itemSchema, { maxItems: 128, description: 'Checklist items. Used by set.' });
 const storedItemSchema = Type.String({ minLength: 1, maxLength: 4103, pattern: '\\S' });
 
-// Anthropic copies properties and required only, so a root union drops every field.
 export const todoParameters = Type.Object(
   {
     action: Type.Union([Type.Literal('get'), Type.Literal('set'), Type.Literal('add'), Type.Literal('complete')]),
@@ -44,7 +42,6 @@ function invalidTodo(field: string, example: string): never {
   throw new Error(`pstack_todo ${field} is invalid. Example: ${example}`);
 }
 
-// Pi checks the flat schema before execute.
 export function parseTodoAction(value: Static<typeof todoParameters>): TodoAction {
   switch (value.action) {
     case 'get':

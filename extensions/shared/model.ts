@@ -1,6 +1,5 @@
 import type { Api, AssistantMessage, Model } from '@earendil-works/pi-ai';
 
-/** The small model to use on each provider. Other providers use the session model. */
 const smallModels: Readonly<Record<string, string>> = { anthropic: 'claude-haiku-5-5' };
 
 type Registry = {
@@ -19,7 +18,6 @@ export function replyText(message: Pick<AssistantMessage, 'content'>): string {
   return message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n');
 }
 
-/** Removes terminal escape sequences and turns control characters into spaces. */
 export function stripControls(text: string): string {
   return (
     text

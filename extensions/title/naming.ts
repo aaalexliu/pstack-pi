@@ -59,13 +59,11 @@ export function parseReply(text: string): TitleReply | undefined {
   return { newTask: value.newTask, title: value.title === null ? undefined : sanitizeTitle(value.title) };
 }
 
-/** Pi's own title is `π - <name> - <folder>`. This drops the `π - `. */
 export function terminalTitle(name: string | undefined, cwd: string): string {
   const folder = path.basename(cwd);
   return name ? `${name} - ${folder}` : folder;
 }
 
-/** The name to apply, or undefined to keep the current one. */
 export function nextTitle(current: string | undefined, reply: TitleReply | undefined): string | undefined {
   if (!reply?.title || reply.title === current) return undefined;
   return current === undefined || reply.newTask ? reply.title : undefined;
@@ -73,7 +71,6 @@ export function nextTitle(current: string | undefined, reply: TitleReply | undef
 
 type Entry = { type: string; customType?: string; data?: unknown; message?: unknown };
 
-/** The last name this extension applied in the session, so a resumed session keeps renaming. */
 export function restoreAutoTitle(entries: readonly Entry[]): string | undefined {
   for (let index = entries.length - 1; index >= 0; index--) {
     const entry = entries[index]!;

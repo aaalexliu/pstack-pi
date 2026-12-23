@@ -24,8 +24,6 @@ export const roles = [
 export const roleSchema = Type.Enum(roles);
 export type Role = Static<typeof roleSchema>;
 
-// Upstream dropped these roles. A models.json written before then still loads; the keys are ignored
-// and setup-pstack removes them on its next run.
 const retiredRoles = [
   'hardest',
   'how-explorer',
@@ -94,7 +92,6 @@ export function modelConfigPath(agentDir: string): string {
   return path.join(agentDir, 'pstack-pi', 'models.json');
 }
 
-// A missing file means no configured roles. A malformed file is an error the user can act on.
 export async function loadModelConfig(agentDir: string): Promise<RoleConfig> {
   let text: string;
   try {
@@ -114,9 +111,6 @@ export function parseRole(value: string): Role {
   return value as Role;
 }
 
-// Precedence: explicit model, then the call's role, then the agent file's role, then the agent file's model, then the parent.
-// An unconfigured role falls through. Pools rotate per role for the life of the extension instance.
-// The `subagent` tool and `pstack_config` resolve models here.
 export class ModelRouter {
   #cursors = new Map<Role, number>();
   select({

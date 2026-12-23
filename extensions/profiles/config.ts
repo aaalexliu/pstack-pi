@@ -10,7 +10,6 @@ export interface Profile {
   name: string;
   dirs: string[];
   providers: string[];
-  /** Provider id to the base URL its requests go to inside this profile. */
   baseUrls: Record<string, string>;
 }
 
@@ -86,7 +85,6 @@ export function parseProfileConfig(text: string, home = homedir()): ProfileConfi
       return { profiles: [], error: `profile "${name}" "baseUrls" must map provider ids to URLs` };
     }
     for (const [provider, url] of Object.entries(baseUrls)) {
-      // The login and the endpoint must come from the same profile, so a half-applied profile is refused upstream.
       if (!providers.includes(provider))
         return {
           profiles: [],
@@ -131,7 +129,6 @@ export function selectProfile(config: ProfileConfig, cwd: string, inherited: str
       if (contains(dir, path) && dir.length > (best?.length ?? -1)) best = { profile, length: dir.length };
     }
   }
-  // A folder's own profile beats one passed down, so a child Pi working in another profile's folder uses that folder's logins and endpoints.
   if (best) return { profile: best.profile, source: 'directory' };
   if (inherited === undefined) return { profile: undefined, source: 'none' };
   if (inherited === defaultProfileName) return { profile: undefined, source: 'inherited' };
@@ -146,11 +143,6 @@ export function selectProfile(config: ProfileConfig, cwd: string, inherited: str
 
 const launchKey = Symbol.for('pstack-pi.profiles.launch');
 
-/**
- * The profile a parent Pi passed down, read once per process. Later sessions in this
- * process re-select by folder, so the value must be captured before the first
- * session_start exports this process's own choice for its children.
- */
 export function launchProfile(env: NodeJS.ProcessEnv = process.env, holder: object = globalThis): string | undefined {
   const slot = holder as { [launchKey]?: { value: string | undefined } };
   slot[launchKey] ??= { value: env[profileVariable]?.trim() || undefined };
@@ -161,7 +153,6 @@ export function exportProfile(selection: ProfileSelection, env: NodeJS.ProcessEn
   env[profileVariable] = selection.profile?.name ?? defaultProfileName;
 }
 
-/** Footer text naming the provider and the login that serves it, such as "anthropic client-a" or "openai default". */
 export function profileStatus(
   profile: Profile | undefined,
   provider: string | undefined,

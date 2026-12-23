@@ -113,11 +113,9 @@ export default function pstack(pi: ExtensionAPI): void {
     },
   });
 
-  // Before papercuts, so its trailer measures the output the model gets.
   registerBashHeadTail(pi);
   registerCodemodeImages(pi);
   registerDeadLogins(pi);
-  // After the handlers that rewrite output from files, so what they put back is masked too.
   registerMaskCredentials(pi);
   registerPapercuts(pi);
   registerReadCloseMatches(pi);
@@ -131,7 +129,6 @@ export default function pstack(pi: ExtensionAPI): void {
     label: 'Pstack Config',
     description:
       'Read pstack model roles or list exact Pi model selectors. The setup-pstack skill writes the reviewed config.',
-    // Anthropic copies properties and required only, so a root union drops every field.
     parameters: Type.Object(
       {
         action: Type.Union([Type.Literal('get'), Type.Literal('list-models')]),
