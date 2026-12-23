@@ -17,6 +17,9 @@ export const notOurs = globalIgnores([
 const inRunner = (/** @type {string[]} */ ...names) => names.map((name) => `runner/${name}.ts`);
 const notCounted = inRunner('*.test', 'ledger', 'proof-media', 'review', 'slowdown', 'ticket');
 
+const countTimer =
+  'Use sleep, every or limit from runner/timers.ts, on an entry of timers, so the timers budget counts it.';
+
 const bannedSyntax = [
   {
     home: '',
@@ -33,9 +36,11 @@ const bannedSyntax = [
   {
     home: 'memory',
     message: 'Keep state in the object that newMemory in runner/memory.ts returns, so the facts budget counts it.',
-    selectors: ["VariableDeclaration[kind!='const']", 'NewExpression[callee.name=/^(Weak)?(Map|Set)$/]'].map(
-      (state) => `${state}:not(:function *)`,
-    ),
+    selectors: [
+      "VariableDeclaration[kind!='const']",
+      'NewExpression[callee.name=/^(Weak)?(Map|Set)$/]',
+      'NewExpression[callee.property.name=/^(Weak)?(Map|Set)$/]',
+    ].map((state) => `${state}:not(:function *)`),
   },
 ];
 
@@ -51,6 +56,8 @@ const bannedImports = [
   { homes: ['writes'], module: 'child_process', ban: { message: countProcess } },
   { homes: ['writes'], module: 'http', ban: { importNames: ['createServer', 'default'], message: countServer } },
   { homes: ['state-files', 'writes'], module: 'fs', ban: { allowImportNames: readsOfFs, message: countFile } },
+  { homes: ['timers'], module: 'timers', ban: { message: countTimer } },
+  { homes: ['timers'], module: 'timers/promises', ban: { message: countTimer } },
   { homes: ['state-files', 'writes'], module: 'fs/promises', ban: { message: countFile } },
 ];
 
@@ -69,6 +76,28 @@ const banSyntaxOutside = (/** @type {string | undefined} */ home) => {
     .flatMap(({ message, selectors }) => selectors.map((selector) => ({ selector, message })));
   return { 'no-restricted-syntax': bans.length ? ['error', ...bans] : 'off' };
 };
+
+const bannedGlobals = [
+  { home: 'linear', names: ['fetch'], message: 'Use the fetchFn that main passes in.' },
+  {
+    home: 'timers',
+    names: ['AbortSignal', 'setInterval', 'setTimeout'],
+    message: countTimer,
+  },
+];
+
+/** @returns {import('eslint').Linter.RulesRecord} */
+const banGlobalsOutside = (/** @type {string | undefined} */ home) => ({
+  'no-restricted-globals': [
+    'error',
+    {
+      checkGlobalObject: true,
+      globals: bannedGlobals
+        .filter((ban) => ban.home !== home)
+        .flatMap(({ names, message }) => names.map((name) => ({ name, message }))),
+    },
+  ],
+});
 
 export default defineConfig([
   notOurs,
@@ -105,16 +134,10 @@ export default defineConfig([
     rules: {
       ...banSyntaxOutside(undefined),
       ...banImportsOutside(undefined),
-      'no-restricted-globals': [
-        'error',
-        {
-          checkGlobalObject: true,
-          globals: [{ name: 'fetch', message: 'Use the fetchFn that main passes in.' }],
-        },
-      ],
+      ...banGlobalsOutside(undefined),
     },
   },
   ...['state-files', 'writes'].map((home) => ({ files: inRunner(home), rules: banImportsOutside(home) })),
-  { files: inRunner('linear'), rules: { 'no-restricted-globals': 'off' } },
+  ...bannedGlobals.map(({ home }) => ({ files: inRunner(home), rules: banGlobalsOutside(home) })),
   ...bannedSyntax.map(({ home }) => ({ files: inRunner(home), rules: banSyntaxOutside(home) })),
 ]);
