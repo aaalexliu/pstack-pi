@@ -16,7 +16,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 
 const VM_HOST = path.join(import.meta.dirname, 'vm-host');
-const ACCOUNT = `a b"c\\d'e$f\`g%h`;
+const ACCOUNT = ` a b"c\\d'e$f\`g%h `;
 const RUN_IN_A_TERMINAL = `
 import os, pty, sys, time
 pid, fd = pty.fork()
@@ -212,6 +212,16 @@ test('a setup killed right after it changed the keychain finishes on a rerun, wi
   assert.equal(t.keychain([]).ok, true);
   assert.equal(t.storedPassword(), t.password());
   t.assertNoPasswordSeen();
+});
+
+test('a setup killed before it changed the keychain gives the keychain the password it had written', () => {
+  const t = setup();
+  const written = 'ab'.repeat(32);
+  mkdirSync(path.dirname(t.stored), { recursive: true });
+  writeFileSync(`${t.stored}.new`, `${written}\n`);
+  assert.equal(t.keychain([], [ACCOUNT]).ok, true);
+  assert.equal(t.password(), written);
+  assert.equal(t.storedPassword(), written);
 });
 
 test('a rerun while macOS blocks every password keeps the one an interrupted setup gave the keychain', () => {

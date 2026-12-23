@@ -29,7 +29,7 @@ opens_with() {
 
 ask() {
   [ -t 0 ] || die 'it asks for a password, so it needs a terminal: use ssh -t'
-  read -rs -p "$1: " answer || die 'no password given'
+  IFS= read -rs -p "$1: " answer || die 'no password given'
   echo >&2
   [ -n "$answer" ] || die 'no password given'
 }
