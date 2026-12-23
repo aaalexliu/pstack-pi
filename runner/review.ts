@@ -15,6 +15,7 @@
 // The ticket's key, title, description and review model come from the .runner/work.json the runner writes, found as
 // `ticket.ts` finds it, so it works in a sub-lead's worktree, and in any folder from a session the runner started, too. When a `Fixes` line in the PR body names a sub-issue
 // of the ticket, that sub-issue is the reviewer's goal, and the ticket and its other sub-issues are context only.
+// It refuses a must-fix record whose blocking findings do not say, in `at_base`, what the same input did on the base commit.
 // After three must-fix rounds on a PR it starts no reviewer, except one `cut` round once the lead has taken the failing part out,
 // and a round on a PR whose latest record is clean, such as after a rebase.
 // The reviewer runs with this folder first on PATH, so a PR's proof that calls `vm-slot`, `screen-lock` or `heavy-slot` by bare name
@@ -64,6 +65,19 @@ function fields(body: string) {
     if (at > 0) out[line.slice(0, at)] = line.slice(at + 2).trim();
   }
   return out;
+}
+
+type Finding = { must_fix?: boolean; caused_by_change?: boolean; where?: string; at_base?: unknown };
+/** The blocking findings of a must-fix record that do not say what the same input did on the base commit, by place. */
+function withoutBase(body: string): string[] {
+  if (fields(body).verdict !== 'must-fix') return [];
+  try {
+    const json = body.slice(body.indexOf('\n\n'));
+    const findings = JSON.parse(json.slice(json.indexOf('['), json.lastIndexOf(']') + 1)) as Finding[];
+    const blocking = findings.filter((f) => f.must_fix && f.caused_by_change);
+    if (!blocking.length) return ['no blocking finding in its JSON'];
+    return blocking.filter((f) => typeof f.at_base !== 'string' || !f.at_base.trim()).map((f) => f.where ?? 'a finding with no place');
+  } catch { return ['its findings are not a JSON array']; }
 }
 
 const { pr, round, trigger } = parseArgs(process.argv.slice(2));
@@ -200,8 +214,11 @@ const earlier = existsSync(roundFile) ? JSON.parse(readFileSync(roundFile, 'utf8
 const joined = earlier && (running(earlier) || recordOf(earlier.sessionId)) ? earlier : undefined;
 
 const MUST_FIX_ROUNDS = 3;
+// The first record refused for a missing at_base is left out, so one careless review costs no round; a second one counts, so asking again cannot loop.
+const all = records();
+const refused = all.findIndex((body) => withoutBase(body).length > 0);
+const past = all.filter((_, i) => i !== refused).map(fields);
 if (!joined) {
-  const past = records().map(fields);
   const failed = past.filter((r) => r.verdict === 'must-fix').length;
   if (trigger === 'cut' && failed < MUST_FIX_ROUNDS) fail(`a cut round comes after ${MUST_FIX_ROUNDS} must-fix rounds; ${head.url} had ${failed}`, 64);
   const judge = path.join(import.meta.dirname, 'prompts', 'judge.md');
@@ -215,7 +232,8 @@ if (!joined) {
 const sessionId = joined?.sessionId ?? randomUUID();
 const name = `review ${work.key} PR ${head.number} round ${round}`;
 // The reviewer reads the diff file by file against the base, and a later round starts from the last head reviewed.
-const lastHead = round > 1 ? records().map((body) => fields(body).head).filter(Boolean).at(-1) : undefined;
+// A refused review does not move that start, or the next one would see an empty diff and pass a fix nobody read.
+const lastHead = round > 1 ? all.filter((body) => !withoutBase(body).length).map((body) => fields(body).head).filter(Boolean).at(-1) : undefined;
 const facts = `round ${round}, trigger ${fullTrigger}. Head commit: ${head.headRefOid}. asked_by: ${askedBy}. Base commit: ${head.baseRefOid}.${lastHead ? ` Last reviewed head: ${lastHead}.` : ''} ${repro}`;
 const task = (goals.length ? [
   `Review PR ${head.url} for ${goals.map((s) => s.identifier).join(' and ')}, part of ${work.key}, ${facts} Goal: ${goals.map((s) => `${s.title} (${s.url})`).join('; ')}. Follow ${REVIEW_PROMPT}.`,
@@ -265,6 +283,11 @@ if (wrong.length) {
   // A wrong record ends this reviewer's claim on the head, so asking again starts a new one.
   rmSync(roundFile, { force: true });
   fail(`the record does not match this round: ${wrong.map(([field, value]) => `${field} is ${got[field] ?? 'missing'}, not ${value}`).join('; ')}. Ask for a new round.\n\n${record}`);
+}
+const unproven = withoutBase(record);
+if (unproven.length) {
+  rmSync(roundFile, { force: true });
+  fail(`the review blocks without saying what the base does: ${unproven.join('; ')}. Each blocking finding needs at_base. Do not fix anything for it; run the same command again for a new review.\n\n${record}`);
 }
 console.log(record);
 process.exit(got.verdict === 'clean' ? 0 : 2);
