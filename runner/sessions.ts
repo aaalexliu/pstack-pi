@@ -9,6 +9,12 @@ export const agentDir = () => process.env.PI_CODING_AGENT_DIR ?? path.join(os.ho
 export const sessionFolder = (cwd: string) =>
   path.join(agentDir(), 'sessions', `--${cwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`);
 
+/** The fields the runner reads of one line of a Pi session log. */
+type LogEntry = {
+  type?: string;
+  message?: { role?: string; stopReason?: string; content?: string | { text?: string }[] };
+};
+
 /**
  * The last message in the last 1 MB of a session log, or null. A tail with no whole message, such as one huge
  * screenshot result, reads as `unknown`, which counts as busy so the longer limit applies.
@@ -23,7 +29,7 @@ export function lastMessage(
     readSync(fd, buffer, 0, buffer.length, size - buffer.length);
     for (const line of buffer.toString('utf8').trimEnd().split('\n').reverse()) {
       try {
-        const entry = JSON.parse(line);
+        const entry = JSON.parse(line) as LogEntry;
         if (entry.type !== 'message') continue;
         const content = entry.message?.content;
         return {
@@ -32,7 +38,7 @@ export function lastMessage(
             typeof content === 'string'
               ? content
               : Array.isArray(content)
-                ? content.map((c: { text?: string }) => c.text ?? '').join('')
+                ? content.map((c) => c.text ?? '').join('')
                 : '',
         };
       } catch {
@@ -60,9 +66,11 @@ export function reviewers(quietMs: number) {
     if (!name.endsWith('.json')) return false;
     // review.ts may be writing the file, or its reviewer may have just ended: any read that fails means no reviewer.
     try {
-      const round: { pid?: number; sessionId?: string; cwd?: string } = JSON.parse(
-        readFileSync(path.join(dir, name), 'utf8'),
-      );
+      const round = JSON.parse(readFileSync(path.join(dir, name), 'utf8')) as {
+        pid?: number;
+        sessionId?: string;
+        cwd?: string;
+      };
       if (!round.cwd || !round.sessionId || !(Number(round.pid) > 0)) return false;
       process.kill(Number(round.pid), 0);
       const folder = sessionFolder(round.cwd);

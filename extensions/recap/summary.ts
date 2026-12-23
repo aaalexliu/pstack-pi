@@ -80,7 +80,7 @@ export function needsRecap(branch: readonly Entry[]): boolean {
 /** The newest part of the conversation, as plain text for the recap model. */
 export function transcript(branch: readonly Entry[], sessionName: string | undefined): string {
   const body = branch
-    .flatMap((entry) => (entry.type === 'message' && entry.message ? lines(entry.message as Message) : []))
+    .flatMap((entry) => (entry.type === 'message' && entry.message ? lines(entry.message) : []))
     .join('\n\n');
   if (!body) return '';
   const start = body.length - maxTranscriptChars;

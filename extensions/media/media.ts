@@ -53,7 +53,7 @@ function markdownLinks(text: string): Array<{ index: number; end: number; captio
   for (const match of text.matchAll(linkText)) {
     let at = match.index + match[0].length;
     while (text[at] === ' ' || text[at] === '\t') at++;
-    let destination = '';
+    let destination: string;
     if (text[at] === '<') {
       const close = text.indexOf('>', at);
       if (close < 0 || text.slice(at, close).includes('\n')) continue;

@@ -7,14 +7,10 @@ import { parseJson } from './json.mjs';
 const FILE = 'eslint-suppressions.json';
 const base = process.argv[2] ?? 'origin/main';
 
-/** @param {string[]} args */
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
-
 /** @type {Suppressions} */
 const now = parseJson(readFileSync(FILE, 'utf8'));
-const isFirstList = git('ls-tree', '--name-only', base, '--', FILE) === '';
 /** @type {Suppressions} */
-const before = isFirstList ? now : parseJson(git('show', `${base}:${FILE}`));
+const before = parseJson(execFileSync('git', ['show', `${base}:${FILE}`], { encoding: 'utf8' }));
 for (const [file, rules] of Object.entries(now)) {
   for (const [rule, { count }] of Object.entries(rules)) {
     const allowed = before[file]?.[rule]?.count ?? 0;

@@ -411,6 +411,7 @@ export function runStockHtmlExport(
 export function registerExport(pi: ExtensionAPI): void {
   pi.registerCommand('pstack-export', {
     description: 'Export session HTML like /export, with a sticky token time series for the active branch',
+    // eslint-disable-next-line @typescript-eslint/require-await
     async handler(args, ctx) {
       const sessionFile = ctx.sessionManager.getSessionFile();
       if (!sessionFile) {

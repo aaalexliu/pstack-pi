@@ -60,7 +60,7 @@ const testEnvironment = Object.fromEntries(
   Object.entries(process.env).filter(([name]) => !name.startsWith('PI_SUBAGENT_') && name !== 'PI_DENY_TOOLS'),
 );
 
-/** @param {string[]} args @param {string[]} files */
+/** @param {string[]} args @param {string[]} files @returns {Promise<number>} */
 function runNodeTest(args, files) {
   return new Promise((resolve, reject) => {
     const child = spawn(nodeTest[0], [...nodeTest.slice(1), ...args, ...files], {
@@ -82,7 +82,7 @@ if (invokedAsCli) {
   const files = await listTestFiles();
   const { packed, nonpacked } = classifyTestFiles(files);
   /** @type {number} */
-  let code = 0;
+  let code;
   if (mode === 'fast') code = await runNodeTest([], nonpacked);
   else if (mode === 'full') {
     code = await runNodeTest([], nonpacked);

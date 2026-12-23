@@ -197,9 +197,7 @@ export default function profiles(pi: ExtensionAPI): void {
           `profile ${profile.name} has no ${provider} login, so ${provider} goes direct with the default login; run /login here to use ${baseUrl}`,
         );
     }
-    await ctx.modelRegistry.refresh({ allowNetwork: false, providers: profile.providers } as Parameters<
-      typeof ctx.modelRegistry.refresh
-    >[0]);
+    await ctx.modelRegistry.refresh({ allowNetwork: false, providers: profile.providers });
     await showStatus(ctx);
   });
 

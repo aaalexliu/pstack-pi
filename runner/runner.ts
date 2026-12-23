@@ -213,13 +213,33 @@ const session = (key: string) => `=${key}`;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** The config fields the file may leave out, since `loadConfig` fills them in. */
+type Defaulted =
+  | 'thinking'
+  | 'pollSeconds'
+  | 'webhookPort'
+  | 'maxLeads'
+  | 'maxSwapInsPerMinute'
+  | 'stallMinutes'
+  | 'toolQuietMinutes'
+  | 'host';
+type ConfigFile = Omit<Config, Defaulted> & Partial<Pick<Config, Defaulted>>;
+
 export function loadConfig(file: string): Config {
-  const raw = JSON.parse(readFileSync(file, 'utf8'));
-  for (const key of ['linearTokenCommand', 'team', 'runnerUser', 'askAssignee', 'repos', 'models', 'worktreeRoot']) {
+  const raw = JSON.parse(readFileSync(file, 'utf8')) as ConfigFile;
+  for (const key of [
+    'linearTokenCommand',
+    'team',
+    'runnerUser',
+    'askAssignee',
+    'repos',
+    'models',
+    'worktreeRoot',
+  ] as const) {
     if (!raw[key]) throw new Error(`${file}: missing "${key}"`);
   }
   if (!raw.models.lead || !raw.models.review) throw new Error(`${file}: "models" needs "lead" and "review"`);
-  for (const [label, r] of Object.entries<Record<string, unknown>>(raw.repos)) {
+  for (const [label, r] of Object.entries(raw.repos)) {
     if ('merge' in r && typeof r.merge !== 'boolean')
       throw new Error(`${file}: "repos.${label}.merge" must be true or false`);
     if ('worktreeRoot' in r && !(typeof r.worktreeRoot === 'string' && path.isAbsolute(r.worktreeRoot)))
@@ -591,7 +611,7 @@ export function readState(config: Config, w: Pick<Work, 'dir' | 'key'>): State |
   }
   let s: State | undefined;
   try {
-    s = JSON.parse(readFileSync(file, 'utf8'));
+    s = JSON.parse(readFileSync(file, 'utf8')) as State;
   } catch {
     /* corrupt */
   }
@@ -1175,7 +1195,7 @@ async function checkStall(ctx: Ctx, w: Work) {
     );
   } else {
     await investigate(ctx, w, quiet);
-    writeState(ctx.config, w.key, { ...state, stall: { ...stall!, investigatedAt: Date.now() } });
+    writeState(ctx.config, w.key, { ...state, stall: { ...stall, investigatedAt: Date.now() } });
     await status(
       ctx,
       w,
@@ -1565,11 +1585,13 @@ export function signed(secret: string, raw: Buffer, signature: string | undefine
   return got.length === want.length && timingSafeEqual(got, want);
 }
 
+/** The fields the runner reads of a Linear webhook delivery. */
+type Delivery = { type?: string; data?: { id?: string; issueId?: string }; webhookTimestamp?: number };
 /**
  * The issue a Linear webhook is about: an Issue event's own id, or a Comment's (or any other entity's) `issueId`.
  * The pass maps a sub-issue to its parent ticket from the list query's children.
  */
-function issueOf(payload: { type?: string; data?: { id?: string; issueId?: string } }) {
+function issueOf(payload: Delivery) {
   return payload.type === 'Issue' ? payload.data?.id : payload.data?.issueId;
 }
 
@@ -1613,7 +1635,7 @@ export async function serve(config: Config, fetchFn: typeof fetch, secret: strin
     }
     const chunks: Buffer[] = [];
     let size = 0;
-    for await (const chunk of req) {
+    for await (const chunk of req as AsyncIterable<Buffer>) {
       size += chunk.length;
       if (size > 1 << 20) {
         res.writeHead(413).end();
@@ -1626,9 +1648,9 @@ export async function serve(config: Config, fetchFn: typeof fetch, secret: strin
       res.writeHead(401).end();
       return;
     }
-    let payload: { type?: string; data?: { id?: string; issueId?: string }; webhookTimestamp?: number };
+    let payload: Delivery;
     try {
-      payload = JSON.parse(raw.toString('utf8'));
+      payload = JSON.parse(raw.toString('utf8')) as Delivery;
     } catch {
       res.writeHead(400).end();
       return;
@@ -1642,7 +1664,7 @@ export async function serve(config: Config, fetchFn: typeof fetch, secret: strin
     const id = issueOf(payload);
     if (id) {
       ctx.delivered.set(id, new Date().toISOString());
-      enqueue(`webhook ${payload.type} ${id}`, () => poll(ctx, false, say, { only: [id] }));
+      void enqueue(`webhook ${payload.type} ${id}`, () => poll(ctx, false, say, { only: [id] }));
     }
   };
   await new Promise<void>((resolve, reject) => {
@@ -1663,7 +1685,7 @@ export async function serve(config: Config, fetchFn: typeof fetch, secret: strin
         const leads: Work[] = [];
         for (const { dir } of await leadSessions()) {
           const saved = readOr(rf({ dir }, 'work.json'));
-          if (saved) leads.push(JSON.parse(saved));
+          if (saved) leads.push(JSON.parse(saved) as Work);
         }
         for (const w of leads) {
           try {

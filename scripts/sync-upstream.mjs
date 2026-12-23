@@ -50,6 +50,7 @@ function fields(value, keys) {
 /** @param {unknown} value @returns {asserts value is string} */
 function relativePath(value) {
   requireValue(typeof value === 'string' && value.length > 0, 'Expected a nonempty relative path');
+  // eslint-disable-next-line no-control-regex
   requireValue(!/[\\\x00-\x1f\x7f:*?"<>|]/u.test(value) && !path.posix.isAbsolute(value), `Unsafe path ${value}`);
   for (const part of value.split('/')) {
     requireValue(part !== '' && part !== '.' && part !== '..' && !/[. ]$/u.test(part), `Unsafe path ${value}`);
@@ -75,7 +76,7 @@ function digest(value) {
 }
 /** @param {unknown} value @returns {asserts value is FileMode} */
 function fileMode(value) {
-  requireValue(value === '100644' || value === '100755', `Unsupported file mode ${value}`);
+  requireValue(value === '100644' || value === '100755', `Unsupported file mode ${String(value)}`);
 }
 /** @param {unknown} value @returns {asserts value is string} */
 function repositoryIdentity(value) {
@@ -85,7 +86,7 @@ function repositoryIdentity(value) {
   );
 }
 
-/** @param {string[]} paths @param {string} label */
+/** @param {unknown[]} paths @param {string} label */
 function uniquePaths(paths, label) {
   /** @type {Map<string, {name: string, file: boolean}>} */
   const seen = new Map();
@@ -118,7 +119,7 @@ export function parseManifest(value) {
   }
   uniquePaths(value.managedRoots, 'managed roots');
   requireValue(Array.isArray(value.files) && value.files.length > 0, 'Expected exhaustive, nonempty file list');
-  for (const file of value.files) {
+  for (const file of /** @type {Record<string, unknown>[]} */ (value.files)) {
     requireValue(typeof file === 'object' && file !== null, 'Expected disposition');
     switch (file.kind) {
       case 'copy':
@@ -146,7 +147,7 @@ export function parseManifest(value) {
         }
         break;
       default:
-        throw new Error(`Unknown disposition ${file.kind}`);
+        throw new Error(`Unknown disposition ${String(file.kind)}`);
     }
     if (file.kind !== 'copy') {
       requireValue(
@@ -694,6 +695,7 @@ async function stagedPromotion(outputRoot, prepare, signal) {
       try {
         await rm(stage, { recursive: true, force: true });
       } catch (error) {
+        // eslint-disable-next-line no-unsafe-finally
         throw new RecoveryRequired(`Cleanup failed at ${stage}`, { cause: error });
       }
     }

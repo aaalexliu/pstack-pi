@@ -73,8 +73,10 @@ type Shown = {
  * lead and sub-lead in its own checkout, so a sub-lead finds its sub-issue, never the parent.
  */
 export function findWork(cwd: string, session?: string): Work & { sub?: string } {
-  const started: string | undefined =
-    session && existsSync(session) ? JSON.parse(readFileSync(session, 'utf8').split('\n')[0]).cwd : undefined;
+  const started =
+    session && existsSync(session)
+      ? (JSON.parse(readFileSync(session, 'utf8').split('\n')[0]) as { cwd?: string }).cwd
+      : undefined;
   for (const start of started ? [cwd, started] : [cwd]) {
     for (let dir = path.resolve(start); ; dir = path.dirname(dir)) {
       const name = path.basename(dir);
@@ -82,9 +84,9 @@ export function findWork(cwd: string, session?: string): Work & { sub?: string }
         existsSync(path.join(path.dirname(dir), name.slice(0, end), '.runner', 'work.json')),
       );
       if (found !== undefined) {
-        const work: Work = JSON.parse(
+        const work = JSON.parse(
           readFileSync(path.join(path.dirname(dir), name.slice(0, found), '.runner', 'work.json'), 'utf8'),
-        );
+        ) as Work;
         return found < name.length ? { ...work, sub: name.slice(found + 1) } : work;
       }
       if (dir === path.dirname(dir)) break;

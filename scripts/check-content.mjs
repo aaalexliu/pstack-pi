@@ -5,6 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseDocument } from 'yaml';
 import { parseAgent } from '../extensions/subagent/agents.ts';
+import { parseJson } from './json.mjs';
 import { parseLock, parseManifest, sha256, transformDigest } from './sync-upstream.mjs';
 
 /** @typedef {{disposition: import('./sync-upstream.mjs').Disposition, locked: import('./sync-upstream.mjs').LockedFile}} ContentRecord */
@@ -269,7 +270,7 @@ export function expectedPackFiles(inventory) {
   ].sort();
 }
 
-/** @param {string[]} actual @param {ContentInventory} inventory */
+/** @param {unknown[]} actual @param {ContentInventory} inventory */
 export function assertPackInventory(actual, inventory) {
   assert.deepEqual([...actual].sort(), expectedPackFiles(inventory), 'Packed file membership differs');
 }
@@ -453,7 +454,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       manifest: JSON.parse(await readFile('sync/manifest.json', 'utf8')),
       lock: JSON.parse(await readFile('sync/upstream.lock.json', 'utf8')),
     });
-    const packed = JSON.parse(
+    /** @type {{files: {path: string}[]}[]} */
+    const packed = parseJson(
       execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
         encoding: 'utf8',
         timeout: 15_000,
@@ -461,7 +463,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       }),
     );
     assertPackInventory(
-      packed[0].files.map(/** @param {{path: string}} file */ (file) => file.path),
+      packed[0].files.map((file) => file.path),
       inventory,
     );
     console.log(

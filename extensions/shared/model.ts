@@ -21,7 +21,10 @@ export function replyText(message: Pick<AssistantMessage, 'content'>): string {
 
 /** Removes terminal escape sequences and turns control characters into spaces. */
 export function stripControls(text: string): string {
-  return text
-    .replace(/\x1b(?:\][^\x07]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~])/gu, '')
-    .replace(/[\u0000-\u001f\u007f-\u009f]/gu, ' ');
+  return (
+    text
+      // eslint-disable-next-line no-control-regex
+      .replace(/\x1b(?:\][^\x07]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~])/gu, '')
+      .replace(/\p{Cc}/gu, ' ')
+  );
 }

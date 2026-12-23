@@ -1,7 +1,7 @@
 import { randomBytes, createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mediaFormats, type MediaTurn } from './media.ts';
@@ -30,7 +30,7 @@ export async function startMediaServer(
   const csp = `default-src 'none'; img-src 'self'; media-src 'self'; frame-src 'self'; script-src ${hash(script)}; style-src ${hash(style)}; connect-src 'self'; base-uri 'none'; form-action 'none'`;
   const token = randomBytes(24).toString('base64url');
   const prefix = `/${token}/`;
-  const server = createServer(async (req, res) => {
+  const respond = async (req: IncomingMessage, res: ServerResponse) => {
     const port = (server.address() as { port: number }).port;
     res.setHeader('X-Content-Type-Options', headers['X-Content-Type-Options']);
     res.setHeader('Referrer-Policy', headers['Referrer-Policy']);
@@ -148,7 +148,8 @@ export async function startMediaServer(
       if (res.headersSent) res.destroy();
       else res.writeHead(404).end();
     }
-  });
+  };
+  const server = createServer((req, res) => void respond(req, res));
   try {
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);

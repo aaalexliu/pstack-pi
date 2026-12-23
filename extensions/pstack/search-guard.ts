@@ -605,7 +605,10 @@ function launch(words: Word[], dir: string, home: string, depth: number): Launch
   const named = ['run', 'run-script'].includes(plain[0]) ? plain[1] : plain[0] === 't' ? 'test' : plain[0];
   let scripts: Record<string, unknown> = {};
   try {
-    scripts = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).scripts ?? {};
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+      scripts?: Record<string, unknown>;
+    };
+    scripts = manifest.scripts ?? {};
   } catch {
     /* no package.json here, so no script */
   }

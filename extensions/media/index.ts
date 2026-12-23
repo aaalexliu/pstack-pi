@@ -43,10 +43,13 @@ function replyText(branch: SessionEntry[], replyId: string): string {
     .flatMap((line) => {
       const clean = line
         .split('\t')
+        // eslint-disable-next-line no-control-regex
         .map((part) => stripControls(part.replace(/[\u0000-\u0008\u000b-\u001a\u001c-\u001f\u007f-\u009f]/gu, '')))
         .join('\t');
-      const prose = clean.replace(/( ?)(!?)\[([^\]]*)\]\(([^)\s]*)[^)]*\)/gu, (_link, space, image, caption, target) =>
-        image || Object.hasOwn(mediaFormats, extname(target).toLowerCase()) ? '' : `${space}${caption}`,
+      const prose = clean.replace(
+        /( ?)(!?)\[([^\]]*)\]\(([^)\s]*)[^)]*\)/gu,
+        (_link, space: string, image: string, caption: string, target: string) =>
+          image || Object.hasOwn(mediaFormats, extname(target).toLowerCase()) ? '' : `${space}${caption}`,
       );
       return prose.trim() || !clean.trim() ? [prose.trimEnd()] : [];
     })
@@ -108,7 +111,7 @@ export default function media(
       try {
         const result = await exec(cli, ['--json', 'browser', current, 'get-url'], { timeout: 5000 });
         if (result.code === 0) {
-          const currentUrl = JSON.parse(result.stdout).url;
+          const { url: currentUrl } = JSON.parse(result.stdout) as { url?: unknown };
           if (typeof currentUrl === 'string' && currentUrl.split(/[?#]/u)[0] === server.url) return;
         }
       } catch {
@@ -134,7 +137,7 @@ export default function media(
         pane = { kind: 'local' };
         return;
       }
-      const ref = JSON.parse(result.stdout).surface_ref;
+      const { surface_ref: ref } = JSON.parse(result.stdout) as { surface_ref?: unknown };
       pane = typeof ref === 'string' && ref ? { kind: 'local', surface: ref } : { kind: 'local' };
     } catch {
       pane = { kind: 'local' };
