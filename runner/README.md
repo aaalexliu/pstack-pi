@@ -414,7 +414,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | Memory: `queue`, one pass at a time | `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) |
 | Memory: `said`, lines already logged | `main`, `serve` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) |
 | Memory: `repoLocks`, one checkout setup per repo at a time, since starts share the seed | `checkout` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68): two starts fought over `.git/config.lock` |
-| Memory: `alexUrl`, your Linear profile link | `ask` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) |
+| Memory: `alex`, your Linear id and handle | `alexLookup` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) |
 
 ### Config fields
 
@@ -566,6 +566,7 @@ ESLint keeps raw calls in one place, so that a new one shows up there. It covers
 - a GraphQL `mutation` string belongs in [linear-writes.ts](linear-writes.ts), one exported function per mutation;
 - the global `fetch` belongs in [linear.ts](linear.ts), and in the line of `main` that passes it in;
 - `node:child_process` and `createServer` belong in [writes.ts](writes.ts): one named export per command, and per file or folder the runner makes or removes outside `.runner/`. The helpers there that run any command are private, so a new process needs a new export. `tmuxRead` is the one export that does not count: it takes only the tmux commands that change nothing;
-- a write through `node:fs` belongs in [state-files.ts](state-files.ts), one key per state file, or in `writes.ts` for any other file.
+- a write through `node:fs` belongs in [state-files.ts](state-files.ts), one key per state file, or in `writes.ts` for any other file;
+- a module-level `let`, `Map` or `Set` belongs in the object `newMemory` returns in [memory.ts](memory.ts). The marks the runner reads back from Linear and tmux are the keys of `marks` in [marks.ts](marks.ts); no rule finds a mark written elsewhere.
 
 What the count check cannot see: [ledger.test.ts](ledger.test.ts) checks the ledger against the code for config fields, state files, Linear mutations and tmux commands. It does not check timers or in-memory facts. Those two counts hold only while review keeps the ledger true.
