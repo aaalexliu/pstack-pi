@@ -14,6 +14,7 @@ const REPRO = '7'.repeat(40);
 // Commits GitHub knows outside the PR: one already on the base, behind its tip, and one on a branch that left the base.
 const ON_BASE = '5'.repeat(40);
 const OFF_BASE = '6'.repeat(40);
+const REVIEWED = '2026-12-22T10:00:00Z';
 const PR = {
   url: 'https://github.com/owner/repo/pull/7',
   number: 7,
@@ -51,7 +52,8 @@ const SUB_ISSUES = [
  * prompts/review.md says, built from its own --session-id and the facts in its task. STUB_REVIEW bends that record:
  * `must-fix`, `no-base` (a must-fix that does not say what the base does), `other-head` (it reviewed some other commit), `none` (it posted nothing), or `wait` (it posts only once the
  * test writes the `go` file). Each start appends its session id to pi.log. Linear, reached through a
- * fetch the command loads with --import, serves ALE-9's sub-issues, or a 500 with `linear: 'down'`. `reviews` seeds the PR's earlier reviews.
+ * fetch the command loads with --import, serves ALE-9's sub-issues, or a 500 with `linear: 'down'`. `reviews` seeds the PR's earlier reviews,
+ * all submitted at REVIEWED, and `edited` is when the PR body was last edited.
  * `slowPs` makes each `ps` take 0.3 s, as on a loaded Mac.
  * `git` makes the lead's worktree a git checkout with `origin` at that url, on the PR's branch, whose two commits are the PR's
  * (`tips`, oldest first), on a base commit that adds `git.base` and that GitHub's compare names as the merge base;
@@ -64,6 +66,7 @@ function setup(
     body?: string;
     linear?: 'down';
     reviews?: string[];
+    edited?: string;
     slowPs?: boolean;
     files?: Record<string, string>;
     git?: { origin: string; lag: number; base?: Record<string, string>; files?: Record<string, string> };
@@ -102,7 +105,10 @@ function setup(
   }
   writeFileSync(file('pr.json'), JSON.stringify(pr));
   writeFileSync(file('lag.json'), JSON.stringify({ left: o.git?.lag ?? 0, head: tips[0] }));
-  writeFileSync(file('reviews.json'), JSON.stringify((o.reviews ?? []).map((body) => ({ body }))));
+  writeFileSync(
+    file('reviews.json'),
+    JSON.stringify((o.reviews ?? []).map((body) => ({ body, submittedAt: REVIEWED }))),
+  );
   writeFileSync(
     file('job-ale-9-thing/.runner/work.json'),
     JSON.stringify({
@@ -149,6 +155,7 @@ else if (args[0] === 'pr') {
   fs.writeFileSync(${JSON.stringify(file('lag.json'))}, JSON.stringify({ ...lag, left: lag.left - 1 }));
   console.log(JSON.stringify(lag.left > 0 ? { ...pr, headRefOid: lag.head, commits: pr.commits.slice(0, -1) } : pr));
 }
+else if (args[0] === 'api' && args[1] === 'graphql' && args.some((arg) => arg.includes('lastEditedAt'))) console.log(${JSON.stringify(JSON.stringify({ data: { repository: { pullRequest: { lastEditedAt: o.edited ?? null } } } }))});
 else if (args[0] === 'api' && args[1].startsWith('repos/owner/repo/compare/${BASE_TIP}...') && !args[1].endsWith('...${BASE_TIP}')) console.log('${mergeBase}');
 else if (args[0] === 'api' && args[1].startsWith('repos/owner/repo/compare/') && args[1].endsWith('...${BASE_TIP}') && args[2] === '--jq') {
   // GitHub's compare of a commit with the base tip: identical, ahead (the commit is behind the tip), or diverged.
@@ -190,7 +197,7 @@ const record = ['runner-review v1', 'verdict: ' + (mode === 'must-fix' || mode =
   'session_title: ' + args[args.indexOf('--name') + 1], 'asked_by: ' + fact(/asked_by: ([\\w-]+)\\./), '',
   JSON.stringify(mode === 'must-fix' || mode === 'no-base' ? [{ must_fix: true, caused_by_change: true, where: 'a.ts:1', what: 'It breaks.', ...(mode === 'must-fix' ? { at_base: 'It works.' } : {}), done_when: 'It works.' }] : [])].join('\\n');
 const file = ${JSON.stringify(file('reviews.json'))};
-fs.writeFileSync(file, JSON.stringify([...JSON.parse(fs.readFileSync(file, 'utf8')), { body: record }]));
+fs.writeFileSync(file, JSON.stringify([...JSON.parse(fs.readFileSync(file, 'utf8')), { body: record, submittedAt: new Date().toISOString() }]));
 say({ role: 'assistant', stopReason: 'stop', content: record });
 console.log(record.split('\\n').slice(0, 4).join('\\n'));
 `,
@@ -326,11 +333,13 @@ test('the runner counts a reviewer against lead slots while it runs, and not onc
   assert.equal(reviewers(hour), 0, 'the reviewer answered and ended');
 });
 
-test("a higher round on the head an earlier round reviewed starts a new reviewer and prints that reviewer's record", () => {
+test("a fix round on the head the last round reviewed, asked for with --same-head, starts a new reviewer that gets the reason, and prints that reviewer's record", () => {
   const t = setup('must-fix');
   assert.equal(t.review(['7', '--round', '1', '--trigger', 'first']).code, 2);
-  const r = t.review(['7', '--round', '2', '--trigger', 'fix']);
+  const why = 'round 1 could not run the proof: no ffmpeg';
+  const r = t.review(['7', '--round', '2', '--trigger', 'fix', '--same-head', why]);
   assert.equal(t.starts().length, 2, 'round 2 started its own reviewer');
+  assert.ok(t.pi().at(-1)!.includes(why));
   assert.notEqual(t.starts()[0], t.starts()[1]);
   const [, record] = t.records();
   assert.equal(field(record, 'round'), '2');
@@ -371,6 +380,29 @@ const posted = (
     ),
   ].join('\n');
 const threeMustFix = [posted(1, 'must-fix', 'first'), posted(2, 'must-fix'), posted(3, 'must-fix')];
+
+const mustFixOnHead = posted(1, 'must-fix', 'first').replace('e'.repeat(40), HEAD);
+
+test('a fix round on the head the last round reviewed, with no PR body edit since, starts no reviewer and names that head', () => {
+  for (const edited of [undefined, '2026-12-22T09:59:59Z']) {
+    const t = setup('clean', { reviews: [mustFixOnHead], edited });
+    const r = t.review(['7', '--round', '2', '--trigger', 'fix']);
+    assert.equal(r.code, 1, r.err);
+    assert.match(r.err, new RegExp(HEAD));
+    assert.deepEqual(t.starts(), []);
+  }
+});
+
+test('a fix round on the head the last round reviewed starts a reviewer when the PR body was edited after that review', () => {
+  const t = setup('clean', { reviews: [mustFixOnHead], edited: '2026-12-22T10:00:01Z' });
+  const r = t.review(['7', '--round', '2', '--trigger', 'fix']);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(t.starts().length, 1);
+  const rerun = t.review(['7', '--round', '2', '--trigger', 'fix']);
+  assert.equal(rerun.out, r.out, 'the same round again prints its record');
+  assert.equal(rerun.code, 0, rerun.err);
+  assert.equal(t.starts().length, 1);
+});
 
 test('after three must-fix rounds on a PR, a fix or rebase round starts no reviewer and names what to do; one cut round runs', () => {
   const t = setup('clean', { reviews: threeMustFix });
@@ -807,6 +839,8 @@ test('bad use prints usage, and a missing PI_SESSION_ID is refused before any re
     ['7'],
     ['7', '--round', '0', '--trigger', 'first'],
     ['7', '--round', '1', '--trigger', 'later'],
+    ['7', '--round', '2', '--trigger', 'fix', '--same-head'],
+    ['7', '--round', '2', '--trigger', 'fix', '--same-head', ' '],
   ]) {
     const r = t.review(args);
     assert.equal(r.code, 64, args.join(' '));
