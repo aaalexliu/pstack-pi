@@ -13,8 +13,15 @@ if [ "$1" = exec ]; then
     case $a in -i | -it | -ti) in= ;; -*) ;; *) break ;; esac
   done
 fi
-awake=
+before=
 alive='-o ServerAliveInterval=5 -o ServerAliveCountMax=3'
-[ "$1" = run ] && awake='caffeinate -i' alive=
-# shellcheck disable=SC2086
-exec ssh $in -o BatchMode=yes -o ConnectTimeout=10 $alive "${VM_SLOT_HOST:-alex-m5-agent}" $awake tart "$(printf '%q ' "$@")"
+if [ "$1" = run ]; then
+  alive=
+  # shellcheck disable=SC2016,SC2089
+  before='p=~/.config/vm-host/login-keychain-password; if [ -e $p ]; then
+    printf '\''unlock-keychain -p %s "%s"\n'\'' "$(cat $p)" ~/Library/Keychains/login.keychain-db | security -i > /dev/null 2>&1 ||
+      echo "vm-host: the stored password did not unlock the login keychain" >&2
+  fi; exec caffeinate -i'
+fi
+# shellcheck disable=SC2086,SC2090
+exec ssh $in -o BatchMode=yes -o ConnectTimeout=10 $alive "${VM_SLOT_HOST:-alex-m5-agent}" ${before:+"$before"} tart "$(printf '%q ' "$@")"

@@ -1,0 +1,86 @@
+#!/bin/bash
+
+umask 077
+keychain=$HOME/Library/Keychains/login.keychain-db
+stored=$HOME/.config/vm-host/login-keychain-password
+pending=$stored.new
+blocked='after two wrong passwords in a row, macOS refuses the right one too for a minute'
+
+die() {
+  echo "agent-keychain: $1" >&2
+  exit 1
+}
+
+quote() {
+  quoted=${1//\\/\\\\}
+  quoted=\"${quoted//\"/\\\"}\"
+}
+
+change_password() {
+  quote "$1"
+  local old=$quoted
+  quote "$2"
+  printf 'set-keychain-password -o %s -p %s "%s"\n' "$old" "$quoted" "$keychain" | security -i > /dev/null 2>&1
+}
+
+opens_with() {
+  change_password "$1" "$1"
+}
+
+ask() {
+  [ -t 0 ] || die 'it asks for a password, so it needs a terminal: use ssh -t'
+  IFS= read -rs -p "$1: " answer || die 'no password given'
+  echo >&2
+  [ -n "$answer" ] || die 'no password given'
+}
+
+undo() {
+  if [ ! -e "$stored" ] && [ ! -e "$pending" ]; then
+    echo 'agent-keychain: no stored password, so there is nothing to undo'
+    return
+  fi
+  ask "agent's account password"
+  local account=$answer
+  ask 'The same password again'
+  [ "$answer" = "$account" ] || die 'the two passwords differ. Nothing changed'
+  [ ! -e "$stored" ] || mv "$stored" "$pending" || die "cannot rename $stored"
+  change_password "$(cat "$pending")" "$account"
+  opens_with "$account" || die "the login keychain did not change to that password. Run --undo again in a minute: $blocked"
+  rm "$pending" || die "cannot delete $pending"
+  echo "agent-keychain: undone. The login keychain opens with agent's account password"
+}
+
+setup() {
+  if [ -e "$stored" ]; then
+    echo 'agent-keychain: already set up'
+    return
+  fi
+  mkdir -p "${stored%/*}" || die "cannot make ${stored%/*}"
+  local whole='^[0-9a-f]{64}$'
+  local new
+  new=$(cat "$pending" 2> /dev/null)
+  local fresh=
+  if ! [[ $new =~ $whole ]]; then
+    openssl rand -hex 32 > "$pending" && new=$(cat "$pending") && [[ $new =~ $whole ]] || die "cannot write $pending"
+    sync
+    fresh=1
+  fi
+  if [ -n "$fresh" ] || ! opens_with "$new"; then
+    ask "agent's account password"
+    until change_password "$answer" "$new"; do
+      echo "agent-keychain: the login keychain refused that password. Try again, but $blocked" >&2
+      ask "agent's account password"
+    done
+    opens_with "$new" || die 'the login keychain does not open with the new password. Run this again'
+  fi
+  security set-keychain-settings "$keychain" > /dev/null 2>&1 || die 'cannot turn off auto-lock. Run this again'
+  mv "$pending" "$stored" || die "cannot rename $pending"
+  echo 'agent-keychain: set up. The login keychain opens with the stored password'
+}
+
+[ "$(id -un)" = agent ] && [ -O "$HOME" ] || die "run it as the user agent, with agent's home"
+case $#$1 in
+0) setup ;;
+1--undo) undo ;;
+*) echo 'usage: agent-keychain [--undo]' >&2; exit 64 ;;
+esac
