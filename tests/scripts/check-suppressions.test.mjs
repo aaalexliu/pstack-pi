@@ -66,14 +66,27 @@ it('passes a new finding of a lint when another of that lint is gone', () => {
   assert.equal(check(onMain, swapped).status, 0);
 });
 
-it('passes new findings in code that comes from upstream', () => {
+it('passes new findings in code that sync writes from upstream', () => {
   const upstream = [
-    'long-file extensions/interactive-subagents/test/test.ts',
     'shallow-module @aaalexliu/pstack-pi/vendor/cursor-pstack/skills/statechart/scripts/passes',
     'shallow-module @aaalexliu/pstack-pi/skills/statechart/scripts/passes',
     'time-in-test @aaalexliu/pstack-pi/agents/example.test/wait',
   ];
   assert.equal(check(onMain, [...onMain, ...upstream]).status, 0);
+});
+
+it('refuses a new finding in the subagents subtree, which we edit by hand', () => {
+  const { status, stderr } = check(onMain, [
+    ...onMain,
+    'time-in-test extensions/interactive-subagents/test/pstack.test.ts',
+  ]);
+  assert.equal(status, 1);
+  assert.match(stderr, /time-in-test in our code: 2, and HEAD has 1/);
+});
+
+it('counts a file with a comma in its name as one finding', () => {
+  const renamed = onMain.map((line) => line.replace('vm-slot.test/until', 'vm,slot.test/until'));
+  assert.equal(check(onMain, renamed).status, 0);
 });
 
 it('passes the first list, when main has none', () => {

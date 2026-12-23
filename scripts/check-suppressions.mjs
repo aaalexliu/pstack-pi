@@ -6,7 +6,8 @@ import { parseJson } from './json.mjs';
 
 const ESLINT = 'eslint-suppressions.json';
 const DESLOP = '.deslop-please.allow';
-const NOT_OURS = /^(?:@aaalexliu\/pstack-pi\/)?(?:vendor|skills|agents|extensions\/interactive-subagents)\//;
+const NOT_OURS = /^(?:@aaalexliu\/pstack-pi\/)?(?:vendor|skills|agents)\//;
+const NAMES_A_GROUP = new Set(['module-cycle', 'tangle']);
 const base = process.argv[2] ?? 'origin/main';
 
 /** @param {string[]} args */
@@ -27,10 +28,8 @@ function oursByLint(list) {
     if (line === '' || line.startsWith('#')) continue;
     const space = line.indexOf(' ');
     const lint = line.slice(0, space);
-    const ours = line
-      .slice(space + 1)
-      .split(',')
-      .filter((member) => !NOT_OURS.test(member));
+    const key = line.slice(space + 1);
+    const ours = (NAMES_A_GROUP.has(lint) ? key.split(',') : [key]).filter((member) => !NOT_OURS.test(member));
     named.set(lint, (named.get(lint) ?? 0) + ours.length);
   }
   return named;

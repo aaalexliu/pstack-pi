@@ -63,7 +63,11 @@ First try to drop an export only a test uses. If the test needs it, add it to `.
 
 Never add a finding to the list to get past the check. CI runs `scripts/check-suppressions.mjs`, which counts what the list names for each kind of finding, each module of a cycle or tangle counting as one, and fails a count above `main`'s. So a new finding passes only when you fix an old one of its kind in the same pull request. After you fix a listed finding, run `npm run deslop:allow` to drop it: `npm run deslop` fails while the list names a finding that is gone.
 
-Findings in `vendor/`, `skills/`, `agents/` and `extensions/interactive-subagents/` are not counted, because that code takes its shape from upstream. When a sync or a subtree pull brings one, add it with `npm run deslop:allow`.
+Findings in `vendor/`, `skills/` and `agents/` are not counted, because sync writes that code from upstream and nobody edits it by hand. When a sync brings one, add it with `npm run deslop:allow`. `extensions/interactive-subagents/` is counted, because we commit on top of it: a subtree pull that brings a finding has to fix it in a commit on top.
+
+deslop-please skips what a `.ignore` file names, so `npm run deslop` fails while the checkout holds one. To keep ripgrep out of a folder, use `.rgignore`.
+
+The count is per kind, not per finding, on purpose: a rename changes a finding's name, and one shared helper that replaces ten loops is itself a new name. Like every check here, it runs the pull request's own copy of its scripts, so a change to `scripts/deslop.sh` or `scripts/check-suppressions.mjs` needs a careful review.
 
 ## The pre-commit hook
 
