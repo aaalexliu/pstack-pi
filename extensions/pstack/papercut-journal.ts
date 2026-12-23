@@ -1,6 +1,11 @@
 import { appendFile, mkdir, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { decodePapercutRecord, papercutKey, type CurrentPapercutRecord, type PapercutRecord } from './papercut-model.ts';
+import {
+  decodePapercutRecord,
+  papercutKey,
+  type CurrentPapercutRecord,
+  type PapercutRecord,
+} from './papercut-model.ts';
 
 function safeFilenamePart(value: string): string {
   const safe = value.replace(/[^a-zA-Z0-9._-]+/gu, '-').replace(/^-+|-+$/gu, '');
@@ -33,7 +38,10 @@ export class PapercutJournal {
       await appendFile(file, `${JSON.stringify(record)}\n`, { encoding: 'utf8', mode: 0o600 });
       return file;
     });
-    this.pendingWrite = operation.then(() => undefined, () => undefined);
+    this.pendingWrite = operation.then(
+      () => undefined,
+      () => undefined,
+    );
     return operation;
   }
 
@@ -46,7 +54,9 @@ export class PapercutJournal {
       throw error;
     }
     const files = filenames.filter((filename) => filename.endsWith('.jsonl'));
-    const records = (await Promise.all(files.map((filename) => this.readJournalFile(join(this.journalDirectory, filename))))).flat();
+    const records = (
+      await Promise.all(files.map((filename) => this.readJournalFile(join(this.journalDirectory, filename))))
+    ).flat();
     records.sort((left, right) => left.at.localeCompare(right.at));
     const seen = new Set<string>();
     return records.filter((record) => {

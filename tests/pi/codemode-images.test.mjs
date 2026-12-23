@@ -23,7 +23,9 @@ function noisePng() {
   header.writeUInt32BE(side, 0);
   header.writeUInt32BE(side, 4);
   header.set([8, 2, 0, 0, 0], 8);
-  const rows = Buffer.concat(Array.from({ length: side }, () => Buffer.concat([Buffer.from([0]), randomBytes(side * 3)])));
+  const rows = Buffer.concat(
+    Array.from({ length: side }, () => Buffer.concat([Buffer.from([0]), randomBytes(side * 3)])),
+  );
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk('IHDR', header),
@@ -55,30 +57,52 @@ test('packed real Pi shows the read images a codemode script prints as text, wit
       await writeFile(settingsPath, JSON.stringify({ ...settings, defaultTools: ['+codemode'] }));
     },
     configureModels: async (paths, baseUrl) => {
-      await writeFile(join(paths.profile, 'models.json'), JSON.stringify({
-        providers: {
-          'pi-fixture': {
-            baseUrl,
-            api: 'openai-completions',
-            apiKey: FIXTURE_KEY,
-            models: [{ id: FIXTURE_MODEL, reasoning: false, input: ['text', 'image'], contextWindow: 128000, maxTokens: 128 }],
+      await writeFile(
+        join(paths.profile, 'models.json'),
+        JSON.stringify({
+          providers: {
+            'pi-fixture': {
+              baseUrl,
+              api: 'openai-completions',
+              apiKey: FIXTURE_KEY,
+              models: [
+                {
+                  id: FIXTURE_MODEL,
+                  reasoning: false,
+                  input: ['text', 'image'],
+                  contextWindow: 128000,
+                  maxTokens: 128,
+                },
+              ],
+            },
+          },
+        }),
+      );
+    },
+    fixture: {
+      script: [
+        { reply: { kind: 'tool', id: 'script', name: 'codemode', arguments: { code } } },
+        {
+          reply: { kind: 'text', text: expected },
+          check: (request) => {
+            assert.ok(Array.isArray(request.messages));
+            const after = request.messages.slice(
+              request.messages.findIndex((/** @type {any} */ message) => message.role === 'tool'),
+            );
+            const result = after[0];
+            assert.equal(result.tool_call_id, 'script');
+            const text = typeof result.content === 'string' ? result.content : JSON.stringify(result.content);
+            assert.doesNotMatch(text, /[A-Za-z0-9+/]{100}/u, 'the script output holds no base64');
+            for (const name of names) assert.ok(text.includes(`after ${name}`), `the output keeps "after ${name}"`);
+            const shown = JSON.stringify(after).match(/data:image\/png;base64,[A-Za-z0-9+/=]+/gu) ?? [];
+            assert.deepEqual(
+              shown,
+              pngs.map((png) => `data:image/png;base64,${png.toString('base64')}`),
+              'the model sees the three images, in order',
+            );
           },
         },
-      }));
+      ],
     },
-    fixture: { script: [
-      { reply: { kind: 'tool', id: 'script', name: 'codemode', arguments: { code } } },
-      { reply: { kind: 'text', text: expected }, check: (request) => {
-        assert.ok(Array.isArray(request.messages));
-        const after = request.messages.slice(request.messages.findIndex((/** @type {any} */ message) => message.role === 'tool'));
-        const result = after[0];
-        assert.equal(result.tool_call_id, 'script');
-        const text = typeof result.content === 'string' ? result.content : JSON.stringify(result.content);
-        assert.doesNotMatch(text, /[A-Za-z0-9+/]{100}/u, 'the script output holds no base64');
-        for (const name of names) assert.ok(text.includes(`after ${name}`), `the output keeps "after ${name}"`);
-        const shown = JSON.stringify(after).match(/data:image\/png;base64,[A-Za-z0-9+/=]+/gu) ?? [];
-        assert.deepEqual(shown, pngs.map((png) => `data:image/png;base64,${png.toString('base64')}`), 'the model sees the three images, in order');
-      } },
-    ] },
   });
 });

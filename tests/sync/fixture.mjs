@@ -10,25 +10,53 @@ import { sha256, transformDigest } from '../../scripts/sync-upstream.mjs';
 
 const OBJECT_ID = 'a'.repeat(40);
 const DIGEST = 'b'.repeat(64);
-const fixtureTransforms = () => [{ find: 'Cursor', replace: 'Pi', count: 2 }, { find: 'Pi Pi', replace: 'Pi host', count: 1 }];
+const fixtureTransforms = () => [
+  { find: 'Cursor', replace: 'Pi', count: 2 },
+  { find: 'Pi Pi', replace: 'Pi host', count: 1 },
+];
 
 /** @param {string} cwd @param {string[]} args */
 export function git(cwd, args) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
   return execFileSync('git', ['-C', cwd, ...args], {
-    env: { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_DATE: '2025-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2025-01-01T00:00:00Z' },
+    env: {
+      ...env,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_AUTHOR_DATE: '2025-01-01T00:00:00Z',
+      GIT_COMMITTER_DATE: '2025-01-01T00:00:00Z',
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
-  }).toString().trim();
+  })
+    .toString()
+    .trim();
 }
 
 /** @param {(source: string) => string} [blob] @param {Transform[]} [transforms] @returns {Manifest} */
 export function validManifest(blob = () => OBJECT_ID, transforms = fixtureTransforms()) {
   return {
-    version: 3, repository: 'https://example.invalid/upstream.git', sourceRoot: 'plugin', managedRoots: ['skills/shared', 'agents/shared'],
+    version: 3,
+    repository: 'https://example.invalid/upstream.git',
+    sourceRoot: 'plugin',
+    managedRoots: ['skills/shared', 'agents/shared'],
     files: [
       { kind: 'copy', source: 'copy.bin', destination: 'skills/shared/copy.bin' },
-      { kind: 'transform', source: 'transform.md', destination: 'skills/shared/transform.md', expectedBlob: blob('transform.md'), transforms, reason: 'Use Pi host names instead of Cursor names.' },
-      { kind: 'replace', source: 'replace.md', destination: 'agents/shared/policy.md', expectedBlob: blob('replace.md'), replacement: 'policy.md', reason: 'Replace upstream policy with the reviewed Pi policy.' },
+      {
+        kind: 'transform',
+        source: 'transform.md',
+        destination: 'skills/shared/transform.md',
+        expectedBlob: blob('transform.md'),
+        transforms,
+        reason: 'Use Pi host names instead of Cursor names.',
+      },
+      {
+        kind: 'replace',
+        source: 'replace.md',
+        destination: 'agents/shared/policy.md',
+        expectedBlob: blob('replace.md'),
+        replacement: 'policy.md',
+        reason: 'Replace upstream policy with the reviewed Pi policy.',
+      },
       { kind: 'omit', source: 'omit.md', reason: 'This file only applies to the upstream host.' },
       { kind: 'copy', source: 'run.sh', destination: 'agents/shared/run.sh' },
     ],
@@ -42,14 +70,28 @@ export function validManifest(blob = () => OBJECT_ID, transforms = fixtureTransf
 export function validLock(ids = {}) {
   const blob = ids.blob ?? (() => OBJECT_ID);
   const digestFor = ids.digest ?? (() => DIGEST);
-  const adaptation = ids.adaptation ?? ((source) => source === 'transform.md' || source === 'replace.md' ? DIGEST : null);
+  const adaptation =
+    ids.adaptation ?? ((source) => (source === 'transform.md' || source === 'replace.md' ? DIGEST : null));
   const manifest = validManifest(blob);
   return {
-    version: 3, repository: manifest.repository, commit: ids.commit ?? OBJECT_ID, sourceRoot: manifest.sourceRoot, sourceTree: ids.sourceTree ?? OBJECT_ID,
+    version: 3,
+    repository: manifest.repository,
+    commit: ids.commit ?? OBJECT_ID,
+    sourceRoot: manifest.sourceRoot,
+    sourceTree: ids.sourceTree ?? OBJECT_ID,
     files: manifest.files.map((file) => ({
-      source: file.source, blob: blob(file.source), mode: file.source === 'run.sh' ? '100755' : '100644',
+      source: file.source,
+      blob: blob(file.source),
+      mode: file.source === 'run.sh' ? '100755' : '100644',
       adaptationSha256: adaptation(file.source),
-      output: file.kind === 'omit' ? null : { destination: file.destination, sha256: digestFor(file.destination), mode: file.source === 'run.sh' ? '100755' : '100644' },
+      output:
+        file.kind === 'omit'
+          ? null
+          : {
+              destination: file.destination,
+              sha256: digestFor(file.destination),
+              mode: file.source === 'run.sh' ? '100755' : '100644',
+            },
     })),
   };
 }
@@ -66,7 +108,9 @@ export async function fixture(t, objectFormat = 'sha1') {
   await mkdir(replacementRoot);
   git(repositoryPath, ['init', '-q', `--object-format=${objectFormat}`]);
   const configPath = path.join(repositoryPath, '.git/config');
-  await writeFile(configPath, `${await readFile(configPath, 'utf8')}
+  await writeFile(
+    configPath,
+    `${await readFile(configPath, 'utf8')}
 [core]
 	fileMode = true
 [user]
@@ -75,7 +119,8 @@ export async function fixture(t, objectFormat = 'sha1') {
 [remote "origin"]
 	url = https://example.invalid/upstream.git
 	fetch = +refs/heads/*:refs/remotes/origin/*
-`);
+`,
+  );
   const original = new Map([
     ['copy.bin', Buffer.from([0, 255, 13, 10])],
     ['transform.md', Buffer.from('\uFEFFCursor Cursor\r\n')],
@@ -109,14 +154,23 @@ export async function fixture(t, objectFormat = 'sha1') {
     ['agents/shared/run.sh', original.get('run.sh') ?? Buffer.alloc(0)],
   ]);
   const lock = validLock({
-    blob, commit, sourceTree: git(repositoryPath, ['rev-parse', `${commit}:plugin`]),
+    blob,
+    commit,
+    sourceTree: git(repositoryPath, ['rev-parse', `${commit}:plugin`]),
     digest: (destination) => sha256(expected.get(destination) ?? Buffer.alloc(0)),
-    adaptation: (source) => source === 'transform.md' ? transformDigest(transforms) : source === 'replace.md' ? sha256(replacement) : null,
+    adaptation: (source) =>
+      source === 'transform.md' ? transformDigest(transforms) : source === 'replace.md' ? sha256(replacement) : null,
   });
   await mkdir(path.join(outputRoot, 'skills/native'), { recursive: true });
   await writeFile(path.join(outputRoot, 'skills/native/sentinel'), Buffer.from([0, 42, 255]));
   await writeFile(path.join(outputRoot, 'package.json'), 'native package\n');
-  const options = { source: { kind: /** @type {const} */ ('git'), repositoryPath }, outputRoot, replacementRoot, manifest, lock };
+  const options = {
+    source: { kind: /** @type {const} */ ('git'), repositoryPath },
+    outputRoot,
+    replacementRoot,
+    manifest,
+    lock,
+  };
   /** @param {string} message */
   function advance(message) {
     git(repositoryPath, ['add', '-A']);

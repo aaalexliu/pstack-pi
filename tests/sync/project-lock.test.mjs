@@ -16,15 +16,37 @@ const lockName = '.pstack-sync.lock';
 /** @param {import('node:test').TestContext} t */
 async function setup(t) {
   const f = await fixture(t);
-  const importOptions = { source: f.source, commit: f.lock.commit, projectRoot: f.outputRoot, manifest: f.manifest, replacementRoot: f.replacementRoot };
+  const importOptions = {
+    source: f.source,
+    commit: f.lock.commit,
+    projectRoot: f.outputRoot,
+    manifest: f.manifest,
+    replacementRoot: f.replacementRoot,
+  };
   await importUpstream(importOptions);
   const manifestPath = path.join(f.root, 'manifest.json');
   await writeFile(manifestPath, JSON.stringify(f.manifest));
   const args = {
     import: ['import', f.repositoryPath, f.lock.commit, f.outputRoot, manifestPath, f.replacementRoot],
     relock: ['relock', f.outputRoot, manifestPath, f.replacementRoot],
-    sync: ['sync', 'snapshot', path.join(f.outputRoot, 'vendor/cursor-pstack'), f.outputRoot, manifestPath, path.join(f.outputRoot, 'sync/upstream.lock.json'), f.replacementRoot],
-    check: ['check', 'snapshot', path.join(f.outputRoot, 'vendor/cursor-pstack'), f.outputRoot, manifestPath, path.join(f.outputRoot, 'sync/upstream.lock.json'), f.replacementRoot],
+    sync: [
+      'sync',
+      'snapshot',
+      path.join(f.outputRoot, 'vendor/cursor-pstack'),
+      f.outputRoot,
+      manifestPath,
+      path.join(f.outputRoot, 'sync/upstream.lock.json'),
+      f.replacementRoot,
+    ],
+    check: [
+      'check',
+      'snapshot',
+      path.join(f.outputRoot, 'vendor/cursor-pstack'),
+      f.outputRoot,
+      manifestPath,
+      path.join(f.outputRoot, 'sync/upstream.lock.json'),
+      f.replacementRoot,
+    ],
   };
   return { ...f, importOptions, manifestPath, args };
 }
@@ -38,7 +60,9 @@ function cli(args) {
 async function pausedChild(t, args, kind, suffix) {
   const child = fork(worker, [JSON.stringify(args), kind, suffix], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
   let stderr = '';
-  child.stderr?.on('data', (chunk) => { stderr += chunk; });
+  child.stderr?.on('data', (chunk) => {
+    stderr += chunk;
+  });
   const exited = once(child, 'exit');
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
@@ -46,7 +70,9 @@ async function pausedChild(t, args, kind, suffix) {
   });
   const message = await Promise.race([
     once(child, 'message'),
-    exited.then(() => { throw new Error(`Worker exited before pause: ${stderr}`); }),
+    exited.then(() => {
+      throw new Error(`Worker exited before pause: ${stderr}`);
+    }),
   ]);
   assert.equal(message[0], 'paused');
   return { child, exited, stderr: () => stderr };
@@ -58,8 +84,12 @@ for (const first of ['import', 'relock']) {
     await writeFile(path.join(f.repositoryPath, 'plugin/omit.md'), 'new source generation');
     f.advance('next generation');
     f.args.import[2] = f.lock.commit;
-    const held = await pausedChild(t, first === 'import' ? f.args.import : f.args.relock,
-      first === 'import' ? 'rename' : 'read', first === 'import' ? '/content/sync/upstream.lock.json' : '/sync/upstream.lock.json');
+    const held = await pausedChild(
+      t,
+      first === 'import' ? f.args.import : f.args.relock,
+      first === 'import' ? 'rename' : 'read',
+      first === 'import' ? '/content/sync/upstream.lock.json' : '/sync/upstream.lock.json',
+    );
     const before = await snapshot(f.outputRoot);
     for (const args of Object.values(f.args)) {
       const result = cli(args);
@@ -72,7 +102,10 @@ for (const first of ['import', 'relock']) {
     await assert.rejects(lstat(path.join(f.outputRoot, lockName)), { code: 'ENOENT' });
     const second = cli(first === 'import' ? f.args.relock : f.args.import);
     assert.equal(second.status, 0, second.stderr);
-    assert.equal(JSON.parse(await readFile(path.join(f.outputRoot, 'sync/upstream.lock.json'), 'utf8')).commit, f.lock.commit);
+    assert.equal(
+      JSON.parse(await readFile(path.join(f.outputRoot, 'sync/upstream.lock.json'), 'utf8')).commit,
+      f.lock.commit,
+    );
     assert.equal(cli(f.args.sync).status, 0);
     assert.equal(cli(f.args.check).status, 0);
   });
@@ -111,7 +144,10 @@ test('a symlinked project root cannot redirect lock creation', async (t) => {
   const f = await setup(t);
   const alias = path.join(f.root, 'alias');
   await symlink(f.outputRoot, alias);
-  await assert.rejects(importUpstream({ ...f.importOptions, projectRoot: alias }), /Project root must be a real directory/u);
+  await assert.rejects(
+    importUpstream({ ...f.importOptions, projectRoot: alias }),
+    /Project root must be a real directory/u,
+  );
   await assert.rejects(lstat(path.join(f.outputRoot, lockName)), { code: 'ENOENT' });
 });
 
@@ -122,7 +158,8 @@ for (const failure of ['rollback', 'cleanup']) {
     const originalRm = fs.rm;
     /** @type {typeof fs.rename} */
     const failRollback = async (source, destination) => {
-      if (String(source).includes('/content/sync/') || String(source).includes('/previous/')) throw new Error('fixture rename failure');
+      if (String(source).includes('/content/sync/') || String(source).includes('/previous/'))
+        throw new Error('fixture rename failure');
       return originalRename(source, destination);
     };
     /** @type {typeof fs.rm} */
@@ -130,7 +167,8 @@ for (const failure of ['rollback', 'cleanup']) {
       if (path.basename(String(filename)).startsWith('.pstack-sync-')) throw new Error('fixture cleanup failure');
       return originalRm(filename, options);
     };
-    const mocked = failure === 'rollback' ? t.mock.method(fs, 'rename', failRollback) : t.mock.method(fs, 'rm', failCleanup);
+    const mocked =
+      failure === 'rollback' ? t.mock.method(fs, 'rename', failRollback) : t.mock.method(fs, 'rm', failCleanup);
     syncBuiltinESMExports();
     try {
       await assert.rejects(importUpstream(f.importOptions), /failed.*manually remove/su);
@@ -167,7 +205,10 @@ test('a hard kill during import leaves a stale lock and a manual recovery path',
   await writeFile(path.join(f.outputRoot, 'vendor/cursor-pstack/omit.md'), 'not for Pi\n');
   const stage = (await readdir(f.outputRoot)).find((name) => name.startsWith('.pstack-sync-'));
   assert.ok(stage);
-  await writeFile(path.join(f.outputRoot, 'sync/upstream.lock.json'), await readFile(path.join(f.outputRoot, stage, 'previous/sync/upstream.lock.json')));
+  await writeFile(
+    path.join(f.outputRoot, 'sync/upstream.lock.json'),
+    await readFile(path.join(f.outputRoot, stage, 'previous/sync/upstream.lock.json')),
+  );
   await rm(path.join(f.outputRoot, stage), { recursive: true });
   await rm(path.join(f.outputRoot, lockName));
   assert.equal(cli(f.args.relock).status, 0);
@@ -180,17 +221,21 @@ for (const artifact of ['unknown owner', 'empty file', 'directory', 'symlink', '
     const outside = path.join(f.root, 'outside');
     await writeFile(outside, 'untouched');
     if (artifact === 'directory') await mkdir(lockPath);
-    else if (artifact === 'symlink' || artifact === 'dangling symlink') await symlink(artifact === 'symlink' ? outside : `${outside}-missing`, lockPath);
+    else if (artifact === 'symlink' || artifact === 'dangling symlink')
+      await symlink(artifact === 'symlink' ? outside : `${outside}-missing`, lockPath);
     else await writeFile(lockPath, artifact === 'empty file' ? '' : '{"pid":99999999}');
     const before = await lstat(lockPath);
     const operations = [
       () => importUpstream(f.importOptions),
       () => relockUpstream({ projectRoot: f.outputRoot, manifest: f.manifest, replacementRoot: f.replacementRoot }),
-      ...(['sync', 'check']).map((mode) => () => syncUpstream({ ...f.options, mode: /** @type {'sync' | 'check'} */ (mode) })),
+      ...['sync', 'check'].map(
+        (mode) => () => syncUpstream({ ...f.options, mode: /** @type {'sync' | 'check'} */ (mode) }),
+      ),
     ];
     for (const operation of operations) await assert.rejects(operation(), /Project is locked.*manually remove/su);
     assert.equal((await lstat(lockPath)).ino, before.ino);
     assert.equal(await readFile(outside, 'utf8'), 'untouched');
-    if (before.isFile()) assert.equal(await readFile(lockPath, 'utf8'), artifact === 'empty file' ? '' : '{"pid":99999999}');
+    if (before.isFile())
+      assert.equal(await readFile(lockPath, 'utf8'), artifact === 'empty file' ? '' : '{"pid":99999999}');
   });
 }

@@ -10,11 +10,17 @@ const MB = 1024 * 1024;
 function contextHandlers() {
   /** @type {((event: any, ctx: any) => any)[]} */
   const handlers = [];
-  const pi = new Proxy({}, {
-    get: (_target, name) => name === 'on'
-      ? (/** @type {string} */ event, /** @type {any} */ fn) => { if (event === 'context') handlers.push(fn); }
-      : () => ({}),
-  });
+  const pi = new Proxy(
+    {},
+    {
+      get: (_target, name) =>
+        name === 'on'
+          ? (/** @type {string} */ event, /** @type {any} */ fn) => {
+              if (event === 'context') handlers.push(fn);
+            }
+          : () => ({}),
+    },
+  );
   pstack(/** @type {any} */ (pi));
   /** @param {any[]} messages */
   return async (messages) => {
@@ -39,14 +45,31 @@ function session(shots) {
   const messages = [{ role: 'user', content: 'Prove the card in the VM.', timestamp: 0 }];
   shots.forEach((data, index) => {
     const id = `read-${index}`;
-    messages.push({ role: 'assistant', content: [{ type: 'toolCall', id, name: 'read', arguments: { path: `/tmp/shot-${index}.png` } }], timestamp: index });
-    messages.push({ role: 'toolResult', toolCallId: id, toolName: 'read', content: [{ type: 'text', text: 'Read image file [image/png]' }, { type: 'image', data, mimeType: 'image/png' }], isError: false, timestamp: index });
+    messages.push({
+      role: 'assistant',
+      content: [{ type: 'toolCall', id, name: 'read', arguments: { path: `/tmp/shot-${index}.png` } }],
+      timestamp: index,
+    });
+    messages.push({
+      role: 'toolResult',
+      toolCallId: id,
+      toolName: 'read',
+      content: [
+        { type: 'text', text: 'Read image file [image/png]' },
+        { type: 'image', data, mimeType: 'image/png' },
+      ],
+      isError: false,
+      timestamp: index,
+    });
   });
   return messages;
 }
 
 /** @param {any[]} messages */
-const images = (messages) => messages.flatMap((message) => Array.isArray(message.content) ? message.content.filter((/** @type {any} */ block) => block.type === 'image') : []);
+const images = (messages) =>
+  messages.flatMap((message) =>
+    Array.isArray(message.content) ? message.content.filter((/** @type {any} */ block) => block.type === 'image') : [],
+  );
 /** @param {any[]} messages */
 const requestBytes = (messages) => Buffer.byteLength(JSON.stringify(messages));
 
@@ -63,7 +86,9 @@ test('a session of 40 full-size screenshots sends a request under 32 MB that end
   assert.ok(requestBytes(sent) < requestLimit, `request is ${requestBytes(sent)} bytes`);
   assert.equal(sent.length, session(shots).length, 'every message and tool result is still sent');
   assert.equal(images(sent).at(-1)?.data, newest, 'the newest screenshot is sent whole');
-  const note = sent[2].content.find((/** @type {any} */ block) => block.type === 'text' && block.text !== 'Read image file [image/png]');
+  const note = sent[2].content.find(
+    (/** @type {any} */ block) => block.type === 'text' && block.text !== 'Read image file [image/png]',
+  );
   assert.match(note?.text ?? '', /Read the file again/, 'the oldest screenshot is replaced by a note');
 });
 
@@ -73,7 +98,10 @@ test('a session under the image budget sends every screenshot', async () => {
 
   const sent = await send(session(shots));
 
-  assert.deepEqual(images(sent).map((image) => image.data), shots);
+  assert.deepEqual(
+    images(sent).map((image) => image.data),
+    shots,
+  );
 });
 
 test('new screenshots past the budget change the earlier request only once every few shots', async () => {
@@ -91,5 +119,8 @@ test('new screenshots past the budget change the earlier request only once every
     previous = sent;
   }
   assert.ok(overBudget >= 20, `${overBudget} shots past the budget`);
-  assert.ok(prefixChanges * 4 <= overBudget, `${prefixChanges} prefix changes over ${overBudget} shots past the budget`);
+  assert.ok(
+    prefixChanges * 4 <= overBudget,
+    `${prefixChanges} prefix changes over ${overBudget} shots past the budget`,
+  );
 });

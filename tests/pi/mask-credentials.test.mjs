@@ -21,17 +21,23 @@ const ordinary = {
 const file = [
   JSON.stringify({ accounts: { personal: { oauth: { access_token: fake.access, token_type: 'Bearer' } } } }, null, 2),
   `aws_access_key_id = ${fake.aws}`,
-  `-----BEGIN ${'PRIVATE'} KEY-----`, fake.pemBody, `-----END ${'PRIVATE'} KEY-----`,
+  `-----BEGIN ${'PRIVATE'} KEY-----`,
+  fake.pemBody,
+  `-----END ${'PRIVATE'} KEY-----`,
   JSON.stringify({ login: { user: 'test', password: fake.password } }),
   `PASSWORD=${fake.dollar}`,
   JSON.stringify({ message: JSON.stringify({ password: `fake-start"${fake.quoteTail}` }) }),
-  `commit ${ordinary.sha}`, `request ${ordinary.uuid}`, `${ordinary.sha256}  empty.txt`,
+  `commit ${ordinary.sha}`,
+  `request ${ordinary.uuid}`,
+  `${ordinary.sha256}  empty.txt`,
 ].join('\n');
 
 /** @param {Record<string, unknown>} request @param {string} id */
 function toolText(request, id) {
   assert.ok(Array.isArray(request.messages));
-  const result = request.messages.find((/** @type {any} */ message) => message.role === 'tool' && message.tool_call_id === id);
+  const result = request.messages.find(
+    (/** @type {any} */ message) => message.role === 'tool' && message.tool_call_id === id,
+  );
   assert.ok(result, `the model gets the ${id} result`);
   return typeof result.content === 'string' ? result.content : JSON.stringify(result.content);
 }
@@ -60,21 +66,23 @@ test('packed real Pi masks credentials in bash and codemode results, for the mod
       const settings = JSON.parse(await readFile(settingsPath, 'utf8'));
       await writeFile(settingsPath, JSON.stringify({ ...settings, defaultTools: ['+codemode'] }));
     },
-    fixture: { script: [
-      { reply: { kind: 'tool', id: 'shell', name: 'bash', arguments: { command: 'cat creds.txt' } } },
-      {
-        reply: { kind: 'tool', id: 'script', name: 'codemode', arguments: { code } },
-        check: (request) => assertMasked(toolText(request, 'shell'), 'the bash result'),
-      },
-      {
-        reply: { kind: 'text', text: expected },
-        check: (request) => {
-          const text = toolText(request, 'script');
-          assertMasked(text, 'the codemode result');
-          assert.match(text, /nested call saw raw output: true/u);
+    fixture: {
+      script: [
+        { reply: { kind: 'tool', id: 'shell', name: 'bash', arguments: { command: 'cat creds.txt' } } },
+        {
+          reply: { kind: 'tool', id: 'script', name: 'codemode', arguments: { code } },
+          check: (request) => assertMasked(toolText(request, 'shell'), 'the bash result'),
         },
-      },
-    ] },
+        {
+          reply: { kind: 'text', text: expected },
+          check: (request) => {
+            const text = toolText(request, 'script');
+            assertMasked(text, 'the codemode result');
+            assert.match(text, /nested call saw raw output: true/u);
+          },
+        },
+      ],
+    },
     verify: async (run) => {
       const names = await readdir(run.paths.sessions, { recursive: true });
       const logs = names.filter((name) => name.endsWith('.jsonl'));

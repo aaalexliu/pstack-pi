@@ -34,7 +34,11 @@ function readEntries(file) {
   const entries = [];
   for (const line of readFileSync(file, 'utf8').split('\n')) {
     if (!line.trim()) continue;
-    try { entries.push(JSON.parse(line)); } catch { /* a torn last line */ }
+    try {
+      entries.push(JSON.parse(line));
+    } catch {
+      /* a torn last line */
+    }
   }
   return entries;
 }
@@ -49,14 +53,18 @@ function startsPoteto(entry) {
   if (entry.type === 'custom') return entry.customType === potetoEntryType && entry.data?.enabled === true;
   if (entry.type !== 'message' || entry.message?.role !== 'user') return false;
   const content = entry.message.content;
-  const text = typeof content === 'string' ? content : content?.find?.((/** @type {any} */ part) => part.type === 'text')?.text ?? '';
+  const text =
+    typeof content === 'string'
+      ? content
+      : (content?.find?.((/** @type {any} */ part) => part.type === 'text')?.text ?? '');
   return text.startsWith('<skill name="poteto-mode"');
 }
 
 /** @param {Entry[]} entries @param {string} name */
 function* toolCalls(entries, name) {
   for (const entry of entries) {
-    if (entry.type !== 'message' || entry.message?.role !== 'assistant' || !Array.isArray(entry.message.content)) continue;
+    if (entry.type !== 'message' || entry.message?.role !== 'assistant' || !Array.isArray(entry.message.content))
+      continue;
     for (const part of entry.message.content) {
       if (part.type === 'toolCall' && part.name === name) yield part;
     }
@@ -66,7 +74,11 @@ function* toolCalls(entries, name) {
 /** @param {string} file */
 function readChild(file) {
   let entries;
-  try { entries = readEntries(file); } catch { return null; }
+  try {
+    entries = readEntries(file);
+  } catch {
+    return null;
+  }
   return {
     subagent: [...toolCalls(entries, 'subagent')].length,
     print: [...toolCalls(entries, 'bash')].filter((call) => piPrint.test(String(call.arguments?.command ?? ''))).length,
@@ -81,8 +93,10 @@ function analyze(file, entries) {
 
   /** @type {Map<string, { kind: 'subagent' | 'resume', args: any }>} */
   const calls = new Map();
-  for (const call of toolCalls(counted, 'subagent')) calls.set(call.id, { kind: 'subagent', args: call.arguments ?? {} });
-  for (const call of toolCalls(counted, 'subagent_resume')) calls.set(call.id, { kind: 'resume', args: call.arguments ?? {} });
+  for (const call of toolCalls(counted, 'subagent'))
+    calls.set(call.id, { kind: 'subagent', args: call.arguments ?? {} });
+  for (const call of toolCalls(counted, 'subagent_resume'))
+    calls.set(call.id, { kind: 'resume', args: call.arguments ?? {} });
 
   /** @type {Map<string, number>} */
   const byKind = new Map();
@@ -108,14 +122,20 @@ function analyze(file, entries) {
         // The in-process subagent tool that interactive-subagents replaced took
         // `tasks` or `chain` lists and kept each child's messages inline.
         const legacy = Array.isArray(details.results);
-        const tasks = legacy ? call.args.tasks ?? call.args.chain ?? [call.args] : [call.args];
+        const tasks = legacy ? (call.args.tasks ?? call.args.chain ?? [call.args]) : [call.args];
         for (const task of tasks) {
           const key = `${task.agent ?? '-'}\t${task.role ?? '-'}`;
           byKind.set(key, (byKind.get(key) ?? 0) + 1);
         }
-        if (legacy) { inProcess += tasks.length; continue; }
+        if (legacy) {
+          inProcess += tasks.length;
+          continue;
+        }
         // A child that ran and failed still names its session file.
-        if (typeof session !== 'string') { refused += 1; continue; }
+        if (typeof session !== 'string') {
+          refused += 1;
+          continue;
+        }
         started += 1;
         children.set(session, String(call.args.name ?? details.name ?? ''));
       } else if (typeof session !== 'string') continue;
@@ -126,7 +146,10 @@ function analyze(file, entries) {
         runs.push(run);
         open.set(session, [...(open.get(session) ?? []), run]);
       }
-    } else if (entry.type === 'custom_message' && (entry.customType === 'subagent_result' || entry.customType === 'subagent_ping')) {
+    } else if (
+      entry.type === 'custom_message' &&
+      (entry.customType === 'subagent_result' || entry.customType === 'subagent_ping')
+    ) {
       const run = open.get(entry.details?.sessionFile)?.shift();
       if (run) Object.assign(run, { end: at, open: false });
     }
@@ -134,7 +157,17 @@ function analyze(file, entries) {
 
   const childFacts = new Map([...children].map(([path, name]) => [path, { name, read: readChild(path) }]));
 
-  return { file, potetoAt: potetoAt && time(potetoAt), byKind, started, refused, inProcess, childFacts, runs, peak: peak(runs) };
+  return {
+    file,
+    potetoAt: potetoAt && time(potetoAt),
+    byKind,
+    started,
+    refused,
+    inProcess,
+    childFacts,
+    runs,
+    peak: peak(runs),
+  };
 }
 
 /** @param {Run[]} runs */
@@ -142,53 +175,81 @@ function peak(runs) {
   // At one instant, ends of runs that began earlier come before starts, so
   // back-to-back runs do not overlap. A run that starts and ends at that
   // instant, or has no recorded end, ends after the starts, so it still counts.
-  const events = runs.flatMap((run) => [[run.start, 1, 1], [run.end, -1, run.open || run.end === run.start ? 2 : 0]]).sort((a, b) => a[0] - b[0] || a[2] - b[2]);
+  const events = runs
+    .flatMap((run) => [
+      [run.start, 1, 1],
+      [run.end, -1, run.open || run.end === run.start ? 2 : 0],
+    ])
+    .sort((a, b) => a[0] - b[0] || a[2] - b[2]);
   let running = 0;
   let most = 0;
   let at = NaN;
   for (const [when, step] of events) {
     running += step;
-    if (running > most) { most = running; at = when; }
+    if (running > most) {
+      most = running;
+      at = when;
+    }
   }
   return { most, at };
 }
 
 /** @param {number} ms */
-const clock = (ms) => new Date(ms).toLocaleString('en-US', {
-  year: 'numeric', month: '2-digit', day: '2-digit', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
-});
+const clock = (ms) =>
+  new Date(ms).toLocaleString('en-US', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  });
 
 /** @param {string} path */
-const tilde = (path) => path.startsWith(`${homedir()}/`) ? `~${path.slice(homedir().length)}` : path;
+const tilde = (path) => (path.startsWith(`${homedir()}/`) ? `~${path.slice(homedir().length)}` : path);
 
 /** @param {ReturnType<typeof analyze>} report */
 function print(report) {
   const out = [tilde(report.file)];
-  out.push(report.potetoAt === undefined
-    ? '  poteto-mode: not seen; counting the whole session'
-    : `  poteto-mode: on at ${clock(report.potetoAt)}; counting from then`);
+  out.push(
+    report.potetoAt === undefined
+      ? '  poteto-mode: not seen; counting the whole session'
+      : `  poteto-mode: on at ${clock(report.potetoAt)}; counting from then`,
+  );
   const total = report.started + report.refused + report.inProcess;
   const parts = [`${report.started} started`, `${report.refused} refused or aborted with no child session`];
-  if (report.inProcess) parts.push(`${report.inProcess} ran in the old in-process subagent tool, which kept no times or child sessions`);
+  if (report.inProcess)
+    parts.push(`${report.inProcess} ran in the old in-process subagent tool, which kept no times or child sessions`);
   out.push(`  subagents: ${total} (${parts.join(', ')})`);
   if (total) {
     const rows = [...report.byKind].map(([key, count]) => [String(count), ...key.split('\t')]);
     const width = Math.max(5, ...rows.map((row) => row[1].length));
     out.push(`    count  ${'agent'.padEnd(width)}  role`);
-    for (const [count, agent, role] of rows.sort((a, b) => Number(b[0]) - Number(a[0]))) out.push(`    ${count.padStart(5)}  ${agent.padEnd(width)}  ${role}`);
+    for (const [count, agent, role] of rows.sort((a, b) => Number(b[0]) - Number(a[0])))
+      out.push(`    ${count.padStart(5)}  ${agent.padEnd(width)}  ${role}`);
   }
   const openRuns = report.runs.filter((run) => run.open).length;
-  out.push(report.peak.most
-    ? `  most running at once: ${report.peak.most}, first at ${clock(report.peak.at)}${openRuns ? ` (${openRuns} run(s) had no recorded end)` : ''}`
-    : `  most running at once: ${report.inProcess ? 'not timed' : '0'}`);
+  out.push(
+    report.peak.most
+      ? `  most running at once: ${report.peak.most}, first at ${clock(report.peak.at)}${openRuns ? ` (${openRuns} run(s) had no recorded end)` : ''}`
+      : `  most running at once: ${report.inProcess ? 'not timed' : '0'}`,
+  );
   const tried = [];
   let missing = 0;
   for (const [child, { name, read }] of report.childFacts) {
-    if (!read) { missing += 1; continue; }
-    if (read.subagent || read.print) tried.push(`    ${name || '(unnamed)'}: ${read.subagent} subagent call(s), ${read.print} bash pi -p\n      ${tilde(child)}`);
+    if (!read) {
+      missing += 1;
+      continue;
+    }
+    if (read.subagent || read.print)
+      tried.push(
+        `    ${name || '(unnamed)'}: ${read.subagent} subagent call(s), ${read.print} bash pi -p\n      ${tilde(child)}`,
+      );
   }
   const checked = report.childFacts.size - missing;
-  out.push(`  children that tried a subagent or bash pi -p: ${tried.length ? `${tried.length} of ${checked} child sessions` : `none of ${checked} child sessions`}${missing ? ` (${missing} child session file(s) missing)` : ''}`);
+  out.push(
+    `  children that tried a subagent or bash pi -p: ${tried.length ? `${tried.length} of ${checked} child sessions` : `none of ${checked} child sessions`}${missing ? ` (${missing} child session file(s) missing)` : ''}`,
+  );
   out.push(...tried);
   console.log(out.join('\n') + '\n');
 }
@@ -211,7 +272,10 @@ function main() {
   const paths = [];
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
-    if (arg === '-h' || arg === '--help') { console.log(usage); return; }
+    if (arg === '-h' || arg === '--help') {
+      console.log(usage);
+      return;
+    }
     if (arg === '--since') {
       since = Date.parse(`${args[++index]}T00:00:00`);
       if (!Number.isFinite(since)) throw new UsageError('--since needs a date like 2026-11-01');
@@ -223,7 +287,10 @@ function main() {
   /** @type {ReturnType<typeof analyze>[]} */
   const reports = [];
   for (const path of paths) {
-    if (statSync(path).isFile()) { reports.push(analyze(path, readEntries(path))); continue; }
+    if (statSync(path).isFile()) {
+      reports.push(analyze(path, readEntries(path)));
+      continue;
+    }
     for (const file of sessionFiles(path, since)) {
       // Most sessions name poteto-mode in their skill list, so look for the
       // exact JSON of a marker before parsing a file.

@@ -20,7 +20,13 @@ async function snapshotFixture(t) {
 }
 
 /** @param {Awaited<ReturnType<typeof fixture>>} f */
-const importOptions = (f) => ({ source: f.source, commit: f.lock.commit, manifest: f.manifest, projectRoot: f.outputRoot, replacementRoot: f.replacementRoot });
+const importOptions = (f) => ({
+  source: f.source,
+  commit: f.lock.commit,
+  manifest: f.manifest,
+  projectRoot: f.outputRoot,
+  replacementRoot: f.replacementRoot,
+});
 
 /** @param {Awaited<ReturnType<typeof fixture>>} f */
 const relockOptions = (f) => ({ projectRoot: f.outputRoot, manifest: f.manifest, replacementRoot: f.replacementRoot });
@@ -36,12 +42,18 @@ async function rejectsSnapshot(f, message) {
 
 test('Git and independently copied snapshot adapters produce identical outputs and differences', async (t) => {
   const f = await snapshotFixture(t);
-  assert.deepEqual(await syncUpstream({ ...f.snapshotOptions, mode: 'check' }), await syncUpstream({ ...f.options, mode: 'check' }));
+  assert.deepEqual(
+    await syncUpstream({ ...f.snapshotOptions, mode: 'check' }),
+    await syncUpstream({ ...f.options, mode: 'check' }),
+  );
   await syncUpstream({ ...f.options, mode: 'sync' });
   const expected = await snapshot(f.outputRoot);
   assert.deepEqual(await syncUpstream({ ...f.snapshotOptions, mode: 'check' }), { clean: true, differences: [] });
   await writeFile(path.join(f.outputRoot, 'skills/shared/copy.bin'), 'drift');
-  assert.deepEqual(await syncUpstream({ ...f.snapshotOptions, mode: 'check' }), await syncUpstream({ ...f.options, mode: 'check' }));
+  assert.deepEqual(
+    await syncUpstream({ ...f.snapshotOptions, mode: 'check' }),
+    await syncUpstream({ ...f.options, mode: 'check' }),
+  );
   await syncUpstream({ ...f.snapshotOptions, mode: 'sync' });
   assert.deepEqual(await snapshot(f.outputRoot), expected);
   assert.equal((await lstat(path.join(f.outputRoot, 'agents/shared/run.sh'))).mode & 0o777, 0o755);
@@ -51,7 +63,9 @@ test('snapshot mode uses no Git process, even for omitted bytes or relock', asyn
   const f = await snapshotFixture(t);
   await importUpstream(importOptions(f));
   await rename(f.repositoryPath, `${f.repositoryPath}-unavailable`);
-  const mocked = t.mock.method(childProcess, 'execFileSync', () => { throw new Error('Git must not run'); });
+  const mocked = t.mock.method(childProcess, 'execFileSync', () => {
+    throw new Error('Git must not run');
+  });
   syncBuiltinESMExports();
   try {
     await syncUpstream({ ...f.snapshotOptions, mode: 'sync' });
@@ -162,14 +176,23 @@ test('import generates the independent fixture lock, exact bytes, and modes with
   const f = await fixture(t);
   const before = await snapshot(f.outputRoot);
   const imported = await importUpstream(importOptions(f));
-  assert.deepEqual(imported, { ...f.lock, files: [...f.lock.files].sort((a, b) => Buffer.compare(Buffer.from(a.source), Buffer.from(b.source))) });
+  assert.deepEqual(imported, {
+    ...f.lock,
+    files: [...f.lock.files].sort((a, b) => Buffer.compare(Buffer.from(a.source), Buffer.from(b.source))),
+  });
   const bytes = await readFile(path.join(f.outputRoot, 'sync/upstream.lock.json'), 'utf8');
   assert.equal(bytes, serializeLock(f.lock));
   assert.ok(bytes.endsWith('\n') && !bytes.endsWith('\n\n'));
   assert.ok(!bytes.includes(f.root));
-  assert.deepEqual(await snapshot(path.join(f.outputRoot, 'vendor/cursor-pstack')), await snapshot(path.join(f.repositoryPath, 'plugin')));
+  assert.deepEqual(
+    await snapshot(path.join(f.outputRoot, 'vendor/cursor-pstack')),
+    await snapshot(path.join(f.repositoryPath, 'plugin')),
+  );
   for (const file of f.lock.files) {
-    assert.equal((await lstat(path.join(f.outputRoot, 'vendor/cursor-pstack', file.source))).mode & 0o777, file.mode === '100755' ? 0o755 : 0o644);
+    assert.equal(
+      (await lstat(path.join(f.outputRoot, 'vendor/cursor-pstack', file.source))).mode & 0o777,
+      file.mode === '100755' ? 0o755 : 0o644,
+    );
   }
   for (const [name, content] of Object.entries(before)) assert.equal((await snapshot(f.outputRoot))[name], content);
   assert.deepEqual(await readdir(path.join(f.outputRoot, 'skills')), ['native']);
@@ -189,8 +212,14 @@ test('Git tree reconstruction handles nested directories, UTF-8 names, and Git s
   f.advance('nested fixture');
   const imported = await importUpstream(importOptions(f));
   assert.equal(imported.sourceTree, git(f.repositoryPath, ['rev-parse', 'HEAD:plugin']));
-  for (const file of imported.files) assert.equal(file.blob, git(f.repositoryPath, ['rev-parse', `HEAD:plugin/${file.source}`]));
-  await syncUpstream({ ...f.options, lock: imported, source: { kind: 'snapshot', snapshotRoot: path.join(f.outputRoot, 'vendor/cursor-pstack') }, mode: 'sync' });
+  for (const file of imported.files)
+    assert.equal(file.blob, git(f.repositoryPath, ['rev-parse', `HEAD:plugin/${file.source}`]));
+  await syncUpstream({
+    ...f.options,
+    lock: imported,
+    source: { kind: 'snapshot', snapshotRoot: path.join(f.outputRoot, 'vendor/cursor-pstack') },
+    mode: 'sync',
+  });
 });
 
 for (const name of ['\uFEFFfile.bin', '\uFEFFdirectory/file.bin']) {
@@ -203,8 +232,13 @@ for (const name of ['\uFEFFfile.bin', '\uFEFFdirectory/file.bin']) {
     }
     f.manifest.files.push({ kind: 'copy', source: name, destination: 'skills/shared/bom.bin' });
     f.advance('leading U+FEFF name');
-    f.lock.files.push({ source: name, blob: git(f.repositoryPath, ['rev-parse', `HEAD:plugin/${name}`]), mode: '100644', adaptationSha256: null,
-      output: { destination: 'skills/shared/bom.bin', sha256: sha256(bytes), mode: '100644' } });
+    f.lock.files.push({
+      source: name,
+      blob: git(f.repositoryPath, ['rev-parse', `HEAD:plugin/${name}`]),
+      mode: '100644',
+      adaptationSha256: null,
+      output: { destination: 'skills/shared/bom.bin', sha256: sha256(bytes), mode: '100644' },
+    });
     const expected = await syncUpstream({ ...f.options, mode: 'check' });
     assert.deepEqual(await syncUpstream({ ...f.snapshotOptions, mode: 'check' }), expected);
     await syncUpstream({ ...f.snapshotOptions, mode: 'sync' });
@@ -216,7 +250,10 @@ for (const name of ['\uFEFFfile.bin', '\uFEFFdirectory/file.bin']) {
 test('import requires full commit identity, reviewed coverage, and regular Git blobs', async (t) => {
   const f = await fixture(t);
   const before = await snapshot(f.outputRoot);
-  await assert.rejects(importUpstream({ ...importOptions(f), commit: f.lock.commit.slice(0, 8) }), /full Git object ID/u);
+  await assert.rejects(
+    importUpstream({ ...importOptions(f), commit: f.lock.commit.slice(0, 8) }),
+    /full Git object ID/u,
+  );
   await writeFile(path.join(f.repositoryPath, 'plugin/extra'), 'extra');
   f.advance('extra');
   await assert.rejects(importUpstream(importOptions(f)), /Unclassified source/u);
@@ -234,7 +271,8 @@ for (const existing of [false, true]) {
     const originalRename = fs.rename;
     /** @type {typeof fs.rename} */
     const failPromotion = async (source, destination) => {
-      if (String(source).includes('/content/sync/upstream.lock.json')) throw new Error('fixture lock promotion failure');
+      if (String(source).includes('/content/sync/upstream.lock.json'))
+        throw new Error('fixture lock promotion failure');
       return originalRename(source, destination);
     };
     const mocked = t.mock.method(fs, 'rename', failPromotion);
@@ -247,7 +285,8 @@ for (const existing of [false, true]) {
     }
     assert.deepEqual(await snapshot(f.outputRoot), before);
     assert.ok(!(await readdir(f.outputRoot)).some((name) => name.startsWith('.pstack-sync-')));
-    if (existing) assert.equal((await lstat(path.join(f.outputRoot, 'vendor/cursor-pstack/run.sh'))).mode & 0o777, 0o755);
+    if (existing)
+      assert.equal((await lstat(path.join(f.outputRoot, 'vendor/cursor-pstack/run.sh'))).mode & 0o777, 0o755);
     else await assert.rejects(lstat(path.join(f.outputRoot, 'vendor/cursor-pstack')), { code: 'ENOENT' });
   });
 }
@@ -258,8 +297,12 @@ test('import validates staged omitted bytes and lock bytes before promotion', as
   for (const suffix of ['/vendor/cursor-pstack/omit.md', '/sync/upstream.lock.json']) {
     const originalWrite = fs.writeFile;
     /** @type {typeof fs.writeFile} */
-    const corruptStage = async (filename, data, options) => originalWrite(filename,
-      String(filename).includes('/content/') && String(filename).endsWith(suffix) ? 'corrupt stage' : data, options);
+    const corruptStage = async (filename, data, options) =>
+      originalWrite(
+        filename,
+        String(filename).includes('/content/') && String(filename).endsWith(suffix) ? 'corrupt stage' : data,
+        options,
+      );
     const mocked = t.mock.method(fs, 'writeFile', corruptStage);
     syncBuiltinESMExports();
     try {
@@ -282,14 +325,26 @@ test('offline relock updates only reviewed adaptations after verifying the exist
   await writeFile(path.join(f.replacementRoot, 'policy.md'), 'new reviewed replacement\n');
   const updated = await relockUpstream(relockOptions(f));
   assert.notDeepEqual(updated, f.lock);
-  assert.deepEqual(updated.files.map(({ source, blob, mode }) => ({ source, blob, mode })), [...f.lock.files].sort((a, b) => a.source.localeCompare(b.source)).map(({ source, blob, mode }) => ({ source, blob, mode })));
+  assert.deepEqual(
+    updated.files.map(({ source, blob, mode }) => ({ source, blob, mode })),
+    [...f.lock.files]
+      .sort((a, b) => a.source.localeCompare(b.source))
+      .map(({ source, blob, mode }) => ({ source, blob, mode })),
+  );
   assert.equal(updated.commit, f.lock.commit);
   assert.equal(updated.sourceTree, f.lock.sourceTree);
   assert.deepEqual(await snapshot(path.join(f.outputRoot, 'vendor/cursor-pstack')), vendor);
-  const options = { ...f.options, source: { kind: /** @type {const} */ ('snapshot'), snapshotRoot: path.join(f.outputRoot, 'vendor/cursor-pstack') }, lock: updated };
+  const options = {
+    ...f.options,
+    source: { kind: /** @type {const} */ ('snapshot'), snapshotRoot: path.join(f.outputRoot, 'vendor/cursor-pstack') },
+    lock: updated,
+  };
   await syncUpstream({ ...options, mode: 'sync' });
   assert.equal(await readFile(path.join(f.outputRoot, 'skills/shared/transform.md'), 'utf8'), '\uFEFFPi runtime\r\n');
-  assert.equal(await readFile(path.join(f.outputRoot, 'agents/shared/policy.md'), 'utf8'), 'new reviewed replacement\n');
+  assert.equal(
+    await readFile(path.join(f.outputRoot, 'agents/shared/policy.md'), 'utf8'),
+    'new reviewed replacement\n',
+  );
   assert.equal(serializeLock(await relockUpstream(relockOptions(f))), serializeLock(updated));
 });
 
@@ -303,7 +358,10 @@ for (const mutation of ['bytes', 'addition', 'deletion', 'mode', 'tree']) {
     if (mutation === 'deletion') await rm(path.join(root, 'omit.md'));
     if (mutation === 'mode') await chmod(path.join(root, 'omit.md'), 0o755);
     if (mutation === 'tree') {
-      await writeFile(path.join(f.outputRoot, 'sync/upstream.lock.json'), serializeLock({ ...f.lock, sourceTree: 'a'.repeat(40) }));
+      await writeFile(
+        path.join(f.outputRoot, 'sync/upstream.lock.json'),
+        serializeLock({ ...f.lock, sourceTree: 'a'.repeat(40) }),
+      );
     }
     const before = await snapshot(f.outputRoot);
     await assert.rejects(relockUpstream(relockOptions(f)), /Source tree drift/u);
@@ -317,7 +375,11 @@ test('SHA-256 Git repositories retain exact object identities offline', async (t
   assert.equal(lock.commit.length, 64);
   assert.equal(lock.sourceTree, f.lock.sourceTree);
   assert.equal(serializeLock(lock), serializeLock(f.lock));
-  await syncUpstream({ ...f.options, source: { kind: 'snapshot', snapshotRoot: path.join(f.outputRoot, 'vendor/cursor-pstack') }, mode: 'sync' });
+  await syncUpstream({
+    ...f.options,
+    source: { kind: 'snapshot', snapshotRoot: path.join(f.outputRoot, 'vendor/cursor-pstack') },
+    mode: 'sync',
+  });
 });
 
 test('import rejects symlinked and wrong-type targets without replacing native files', async (t) => {
@@ -349,7 +411,10 @@ test('import abort during staging preserves the previous snapshot and lock', asy
   const mocked = t.mock.method(fs, 'writeFile', abortStage);
   syncBuiltinESMExports();
   try {
-    await assert.rejects(importUpstream({ ...importOptions(f), signal: controller.signal }), /fixture import interruption/u);
+    await assert.rejects(
+      importUpstream({ ...importOptions(f), signal: controller.signal }),
+      /fixture import interruption/u,
+    );
   } finally {
     mocked.mock.restore();
     syncBuiltinESMExports();
@@ -388,13 +453,27 @@ test('import and relock CLI feed the same offline sync contract', async (t) => {
   const f = await fixture(t);
   const manifestPath = path.join(f.root, 'manifest.json');
   await writeFile(manifestPath, JSON.stringify(f.manifest));
-  const imported = spawnSync(process.execPath, [script, 'import', f.repositoryPath, f.lock.commit, f.outputRoot, manifestPath, f.replacementRoot], { encoding: 'utf8' });
+  const imported = spawnSync(
+    process.execPath,
+    [script, 'import', f.repositoryPath, f.lock.commit, f.outputRoot, manifestPath, f.replacementRoot],
+    { encoding: 'utf8' },
+  );
   assert.equal(imported.status, 0, imported.stderr);
   await rename(f.repositoryPath, `${f.repositoryPath}-unavailable`);
   const env = { ...process.env, PATH: '' };
-  const relocked = spawnSync(process.execPath, [script, 'relock', f.outputRoot, manifestPath, f.replacementRoot], { env, encoding: 'utf8' });
+  const relocked = spawnSync(process.execPath, [script, 'relock', f.outputRoot, manifestPath, f.replacementRoot], {
+    env,
+    encoding: 'utf8',
+  });
   assert.equal(relocked.status, 0, relocked.stderr);
-  const args = ['snapshot', path.join(f.outputRoot, 'vendor/cursor-pstack'), f.outputRoot, manifestPath, path.join(f.outputRoot, 'sync/upstream.lock.json'), f.replacementRoot];
+  const args = [
+    'snapshot',
+    path.join(f.outputRoot, 'vendor/cursor-pstack'),
+    f.outputRoot,
+    manifestPath,
+    path.join(f.outputRoot, 'sync/upstream.lock.json'),
+    f.replacementRoot,
+  ];
   const missing = spawnSync(process.execPath, [script, 'check', ...args], { env, encoding: 'utf8' });
   assert.equal(missing.status, 1, missing.stderr);
   assert.match(missing.stdout, /missing skills\/shared\/copy.bin/u);

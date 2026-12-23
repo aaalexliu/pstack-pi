@@ -11,7 +11,8 @@ const budgetBytes = 16 * 1024 * 1024;
 // provider's cache of it, changes once every few screenshots instead of on every call.
 const stepBytes = 8 * 1024 * 1024;
 
-const droppedNote = '[image left out of this request: the session holds more than 16 MiB of images, so only the newest are sent. Read the file again if you need it.]';
+const droppedNote =
+  '[image left out of this request: the session holds more than 16 MiB of images, so only the newest are sent. Read the file again if you need it.]';
 
 function limitImages(messages: Messages): Messages | undefined {
   let total = 0;
@@ -35,7 +36,7 @@ function limitImages(messages: Messages): Messages | undefined {
       changed = true;
       return { type: 'text' as const, text: droppedNote };
     });
-    return changed ? { ...message, content } as typeof message : message;
+    return changed ? ({ ...message, content } as typeof message) : message;
   });
 }
 

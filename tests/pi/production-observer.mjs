@@ -3,7 +3,9 @@ import { processTable } from './process-observer.mjs';
 
 export class ProductionObserver {
   /** @param {{maxLivePi?: number}} [options] */
-  constructor({ maxLivePi = 2 } = {}) { this.maxLivePi = maxLivePi; }
+  constructor({ maxLivePi = 2 } = {}) {
+    this.maxLivePi = maxLivePi;
+  }
   root = 0;
   startedAt = 0;
   /** @type {Map<number, import('./process-observer.mjs').ProcessIdentity>} */
@@ -22,7 +24,13 @@ export class ProductionObserver {
     this.root = pid;
     this.startedAt = Date.now();
     this.sample();
-    this.timer = setInterval(() => { try { this.sample(); } catch (error) { this.errors.push(String(error)); } }, 100);
+    this.timer = setInterval(() => {
+      try {
+        this.sample();
+      } catch (error) {
+        this.errors.push(String(error));
+      }
+    }, 100);
   }
   sample() {
     assert.ok(this.samples.length < 512);
@@ -31,7 +39,11 @@ export class ProductionObserver {
     const groups = new Set([...this.identities.values()].filter((row) => row.pid === row.pgid).map((row) => row.pgid));
     for (let changed = true; changed;) {
       changed = false;
-      for (const row of table) if (!owned.has(row.pid) && (owned.has(row.ppid) || groups.has(row.pgid))) { owned.add(row.pid); changed = true; }
+      for (const row of table)
+        if (!owned.has(row.pid) && (owned.has(row.ppid) || groups.has(row.pgid))) {
+          owned.add(row.pid);
+          changed = true;
+        }
     }
     const rows = table.filter((row) => owned.has(row.pid));
     assert.ok(rows.length <= 128);
@@ -49,7 +61,8 @@ export class ProductionObserver {
       while (current.pid !== this.root) {
         const parent = rows.find((candidate) => candidate.pid === current.ppid);
         if (!parent) break;
-        assert.ok(!seen.has(parent.pid)); seen.add(parent.pid);
+        assert.ok(!seen.has(parent.pid));
+        seen.add(parent.pid);
         if (pi.includes(parent)) depth++;
         current = parent;
       }
@@ -57,10 +70,16 @@ export class ProductionObserver {
     }
     assert.ok(this.peakLivePi <= this.maxLivePi, 'Production exceeded its Pi process limit');
     assert.ok(this.maxDepth <= 1, 'Production exceeded one delegation edge');
-    this.samples.push({ atMs: Date.now() - this.startedAt, pids: rows.map((row) => row.pid), piPids: pi.map((row) => row.pid) });
+    this.samples.push({
+      atMs: Date.now() - this.startedAt,
+      pids: rows.map((row) => row.pid),
+      piPids: pi.map((row) => row.pid),
+    });
     return rows;
   }
-  stop() { clearInterval(this.timer); }
+  stop() {
+    clearInterval(this.timer);
+  }
   verifyGone() {
     this.stop();
     assert.deepEqual(this.errors, []);
@@ -76,11 +95,21 @@ export class ProductionObserver {
     const table = processTable();
     for (const row of this.identities.values()) {
       if (table.some((current) => current.pid === row.pid && current.start === row.start)) {
-        try { process.kill(row.pid, 'SIGKILL'); } catch {}
+        try {
+          process.kill(row.pid, 'SIGKILL');
+        } catch {}
       }
     }
   }
   report() {
-    return { root: this.root, maxDepth: this.maxDepth, peakLivePi: this.peakLivePi, verifiedBeforeRescue: this.verifiedBeforeRescue, identities: [...this.identities.values()], samples: this.samples, errors: this.errors };
+    return {
+      root: this.root,
+      maxDepth: this.maxDepth,
+      peakLivePi: this.peakLivePi,
+      verifiedBeforeRescue: this.verifiedBeforeRescue,
+      identities: [...this.identities.values()],
+      samples: this.samples,
+      errors: this.errors,
+    };
   }
 }

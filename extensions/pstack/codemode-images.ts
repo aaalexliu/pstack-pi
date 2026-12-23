@@ -46,11 +46,18 @@ export function registerCodemodeImages(pi: ExtensionAPI): void {
     if (!images) return;
 
     const printed = new Set<ReadImage>();
-    let content = event.content.map((item) => item.type === 'text' ? { ...item, text: stripImageData(item.text, images, printed) } : item);
+    let content = event.content.map((item) =>
+      item.type === 'text' ? { ...item, text: stripImageData(item.text, images, printed) } : item,
+    );
     // When Pi cut the output to its cap, it saved all of it to this file, where an image printed
     // in the cut middle still shows up.
     const fullOutputPath = (event.details as { fullOutputPath?: string } | undefined)?.fullOutputPath;
-    const full = fullOutputPath ? await readFile(fullOutputPath, 'utf8').then((text) => stripImageData(text, images, printed), () => undefined) : undefined;
+    const full = fullOutputPath
+      ? await readFile(fullOutputPath, 'utf8').then(
+          (text) => stripImageData(text, images, printed),
+          () => undefined,
+        )
+      : undefined;
     if (printed.size === 0) return;
 
     // Without the image data the full output may fit in the room the cut output took, so put it
@@ -62,19 +69,26 @@ export function registerCodemodeImages(pi: ExtensionAPI): void {
       const room = index === -1 ? -1 : (event.content[index] as TextContent).text.indexOf(notice) + notice.length;
       const item = content[index] as TextContent | undefined;
       if (item && full.length <= room) {
-        content = content.map((other, position) => position === index ? { ...item, text: full + item.text.slice(item.text.indexOf(notice) + notice.length) } : other);
+        content = content.map((other, position) =>
+          position === index
+            ? { ...item, text: full + item.text.slice(item.text.indexOf(notice) + notice.length) }
+            : other,
+        );
       } else {
         // On failure the cut output stays, without image data.
         await writeFile(fullOutputPath, full).catch(() => undefined);
       }
     }
 
-    const shown = new Set(content.flatMap((item) => item.type === 'image' ? [item.data] : []));
+    const shown = new Set(content.flatMap((item) => (item.type === 'image' ? [item.data] : [])));
     const missing = images.filter((read) => printed.has(read) && !shown.has(read.image.data));
     if (missing.length > 0) {
       content = [
         ...content,
-        { type: 'text', text: `\nNote: the script printed ${missing.length === 1 ? 'a read image' : `${missing.length} read images`} as text, so pstack-pi swapped the base64 for markers and shows ${missing.length === 1 ? 'it' : 'them'} here. Show a read image with image(block).` },
+        {
+          type: 'text',
+          text: `\nNote: the script printed ${missing.length === 1 ? 'a read image' : `${missing.length} read images`} as text, so pstack-pi swapped the base64 for markers and shows ${missing.length === 1 ? 'it' : 'them'} here. Show a read image with image(block).`,
+        },
         ...missing.flatMap(({ path, image }) => [{ type: 'text' as const, text: `[Image read from ${path}]` }, image]),
       ];
     }

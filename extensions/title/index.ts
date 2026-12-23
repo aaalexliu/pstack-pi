@@ -107,17 +107,26 @@ export default function title(pi: ExtensionAPI): void {
       timedOut = true;
       controller.abort();
     }, requestTimeoutMs);
-    const prompt = userPrompt({ current, assistant: lastAssistantText(ctx.sessionManager.getBranch()), user: event.text });
+    const prompt = userPrompt({
+      current,
+      assistant: lastAssistantText(ctx.sessionManager.getBranch()),
+      user: event.text,
+    });
 
     void (async () => {
       try {
-        const reply = await ctx.modelRegistry.complete(model, {
-          systemPrompt,
-          messages: [{ role: 'user', content: prompt, timestamp: Date.now() }],
-        }, { maxTokens: 1024, signal: controller.signal });
+        const reply = await ctx.modelRegistry.complete(
+          model,
+          {
+            systemPrompt,
+            messages: [{ role: 'user', content: prompt, timestamp: Date.now() }],
+          },
+          { maxTokens: 1024, signal: controller.signal },
+        );
         if (timedOut) throw new Error(`no reply within ${requestTimeoutMs / 1000}s`);
         if (controller.signal.aborted) return;
-        if (reply.stopReason === 'error' || reply.stopReason === 'aborted') throw new Error(reply.errorMessage ?? `the ${model.id} request failed`);
+        if (reply.stopReason === 'error' || reply.stopReason === 'aborted')
+          throw new Error(reply.errorMessage ?? `the ${model.id} request failed`);
         const next = nextTitle(current, parseReply(replyText(reply)));
         if (next === undefined || pi.getSessionName() !== current) return;
         autoTitle = next;
@@ -126,7 +135,10 @@ export default function title(pi: ExtensionAPI): void {
       } catch (error) {
         if ((controller.signal.aborted && !timedOut) || warned) return;
         warned = true;
-        ctx.ui.notify(`[title] could not name this session: ${error instanceof Error ? error.message : String(error)}`, 'warning');
+        ctx.ui.notify(
+          `[title] could not name this session: ${error instanceof Error ? error.message : String(error)}`,
+          'warning',
+        );
       } finally {
         clearTimeout(timeout);
         if (job === controller) job = undefined;

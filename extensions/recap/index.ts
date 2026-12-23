@@ -40,13 +40,24 @@ export default function recap(pi: ExtensionAPI): void {
     }, requestTimeoutMs);
     ctx.ui.setStatus(statusKey, ctx.ui.theme.fg('dim', '※ writing recap…'));
     try {
-      const reply = await ctx.modelRegistry.complete(model, {
-        systemPrompt,
-        messages: [{ role: 'user', content: `Recap this session.\n\n<transcript>\n${prompt}\n</transcript>`, timestamp: Date.now() }],
-      }, { maxTokens: 1024, signal: controller.signal });
+      const reply = await ctx.modelRegistry.complete(
+        model,
+        {
+          systemPrompt,
+          messages: [
+            {
+              role: 'user',
+              content: `Recap this session.\n\n<transcript>\n${prompt}\n</transcript>`,
+              timestamp: Date.now(),
+            },
+          ],
+        },
+        { maxTokens: 1024, signal: controller.signal },
+      );
       if (timedOut) return `no reply within ${requestTimeoutMs / 1000}s`;
       if (controller.signal.aborted) return undefined;
-      if (reply.stopReason === 'error' || reply.stopReason === 'aborted') return reply.errorMessage ?? `the ${model.id} request failed`;
+      if (reply.stopReason === 'error' || reply.stopReason === 'aborted')
+        return reply.errorMessage ?? `the ${model.id} request failed`;
       const text = cleanRecap(replyText(reply));
       if (!text) return `${model.id} returned an empty recap`;
       pi.appendEntry(recapEntryType, { text });
@@ -64,7 +75,11 @@ export default function recap(pi: ExtensionAPI): void {
   pi.registerEntryRenderer<RecapData>(recapEntryType, (entry, _options, theme) => {
     const text = entry.data?.text;
     if (typeof text !== 'string') return undefined;
-    return new Text(`${theme.fg('dim', '※ ')}${theme.fg('muted', theme.bold('recap:'))} ${theme.fg('dim', theme.italic(text))}`, 1, 0);
+    return new Text(
+      `${theme.fg('dim', '※ ')}${theme.fg('muted', theme.bold('recap:'))} ${theme.fg('dim', theme.italic(text))}`,
+      1,
+      0,
+    );
   });
 
   pi.on('session_start', () => {

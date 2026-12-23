@@ -35,7 +35,10 @@ export function isExportNavigableRole(role: string): boolean {
   return exportNavigableRoles.has(role);
 }
 
-export function pickJumpEntryId(entryIds: readonly string[], rolesById: ReadonlyMap<string, string>): string | undefined {
+export function pickJumpEntryId(
+  entryIds: readonly string[],
+  rolesById: ReadonlyMap<string, string>,
+): string | undefined {
   for (const id of entryIds) {
     const role = rolesById.get(id);
     if (role && isExportNavigableRole(role)) return id;
@@ -385,7 +388,11 @@ export function defaultExportPath(sessionFile: string, cwd: string): string {
   return resolve(cwd, `pi-session-${sessionBasename}.html`);
 }
 
-export function runStockHtmlExport(sessionFile: string, outputPath: string, env: NodeJS.ProcessEnv = process.env): string {
+export function runStockHtmlExport(
+  sessionFile: string,
+  outputPath: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
   const result = spawnSync('pi', ['--export', sessionFile, outputPath], {
     encoding: 'utf8',
     env,

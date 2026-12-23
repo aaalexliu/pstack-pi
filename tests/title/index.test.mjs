@@ -18,7 +18,16 @@ function reply(text, stopReason = 'stop') {
  * A fake Pi with one session. `answer(call)` returns the model's reply for a request.
  * @param {{ name?: string, entries?: any[], branch?: any[], model?: any, mode?: string, hasUI?: boolean, haikuAuth?: boolean, answer?: (call: any) => any }} options
  */
-function harness({ name, entries = [], branch = [], model = opus, mode = 'tui', hasUI = true, haikuAuth = true, answer = () => reply('{"newTask":true,"title":"Fixing login redirect"}') } = {}) {
+function harness({
+  name,
+  entries = [],
+  branch = [],
+  model = opus,
+  mode = 'tui',
+  hasUI = true,
+  haikuAuth = true,
+  answer = () => reply('{"newTask":true,"title":"Fixing login redirect"}'),
+} = {}) {
   /** @type {Map<string, Function[]>} */
   const handlers = new Map();
   /** @type {any[]} */
@@ -34,13 +43,21 @@ function harness({ name, entries = [], branch = [], model = opus, mode = 'tui', 
     for (const handler of handlers.get(type) ?? []) handler({ type, ...event }, ctx);
   };
   const pi = {
-    on(/** @type {string} */ type, /** @type {Function} */ handler) { handlers.set(type, [...(handlers.get(type) ?? []), handler]); },
+    on(/** @type {string} */ type, /** @type {Function} */ handler) {
+      handlers.set(type, [...(handlers.get(type) ?? []), handler]);
+    },
     getSessionName: () => sessionName,
-    setSessionName(/** @type {string} */ value) { sessionName = value; emit('session_info_changed', { name: value }); },
-    appendEntry(/** @type {string} */ customType, /** @type {any} */ data) { appended.push({ customType, data }); },
+    setSessionName(/** @type {string} */ value) {
+      sessionName = value;
+      emit('session_info_changed', { name: value });
+    },
+    appendEntry(/** @type {string} */ customType, /** @type {any} */ data) {
+      appended.push({ customType, data });
+    },
   };
   const registry = {
-    find: (/** @type {string} */ provider, /** @type {string} */ id) => [opus, haiku, sol].find((m) => m.provider === provider && m.id === id),
+    find: (/** @type {string} */ provider, /** @type {string} */ id) =>
+      [opus, haiku, sol].find((m) => m.provider === provider && m.id === id),
     hasConfiguredAuth: (/** @type {any} */ m) => m !== haiku || haikuAuth,
     async complete(/** @type {any} */ m, /** @type {any} */ context, /** @type {any} */ options) {
       const call = { model: m, context, options };
@@ -54,14 +71,23 @@ function harness({ name, entries = [], branch = [], model = opus, mode = 'tui', 
     model,
     modelRegistry: registry,
     sessionManager: { getEntries: () => entries, getBranch: () => branch, getCwd: () => '/Users/alex/dev/client-a' },
-    ui: { notify: (/** @type {string} */ message) => notes.push(message), setTitle: (/** @type {string} */ value) => titles.push(value) },
+    ui: {
+      notify: (/** @type {string} */ message) => notes.push(message),
+      setTitle: (/** @type {string} */ value) => titles.push(value),
+    },
   };
   title(/** @type {any} */ (pi));
   emit('session_start', { reason: 'startup' });
   return {
-    calls, appended, notes, titles,
+    calls,
+    appended,
+    notes,
+    titles,
     name: () => sessionName,
-    rename(/** @type {string | undefined} */ value) { sessionName = value; emit('session_info_changed', { name: value }); },
+    rename(/** @type {string | undefined} */ value) {
+      sessionName = value;
+      emit('session_info_changed', { name: value });
+    },
     async type(/** @type {string} */ text) {
       emit('input', { text, source: 'interactive' });
       await flush();
@@ -71,7 +97,9 @@ function harness({ name, entries = [], branch = [], model = opus, mode = 'tui', 
 }
 
 test('names an unnamed session from the first prompt with Haiku', async () => {
-  const pi = harness({ branch: [{ type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: 'Earlier answer' }] } }] });
+  const pi = harness({
+    branch: [{ type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: 'Earlier answer' }] } }],
+  });
   await pi.type('the login page redirects to /404 after sign in');
   assert.equal(pi.name(), 'Fixing login redirect');
   assert.deepEqual(pi.appended, [{ customType: titleEntryType, data: { title: 'Fixing login redirect' } }]);
@@ -84,7 +112,12 @@ test('names an unnamed session from the first prompt with Haiku', async () => {
 });
 
 test('keeps the title while the task continues and renames on a new task', async () => {
-  const answers = ['{"newTask":true,"title":"Fixing login redirect"}', '{"newTask":false,"title":null}', '{"newTask":false,"title":"Fixing the redirect"}', '{"newTask":true,"title":"Committing current changes"}'];
+  const answers = [
+    '{"newTask":true,"title":"Fixing login redirect"}',
+    '{"newTask":false,"title":null}',
+    '{"newTask":false,"title":"Fixing the redirect"}',
+    '{"newTask":true,"title":"Committing current changes"}',
+  ];
   const pi = harness({ answer: () => reply(answers.shift() ?? '') });
   await pi.type('fix the login redirect');
   await pi.type('yes do it');
@@ -107,7 +140,11 @@ test('leaves a hand-set name alone until it is cleared', async () => {
 });
 
 test('a resumed session keeps renaming the name it set before', async () => {
-  const pi = harness({ name: 'Fixing login redirect', entries: [{ type: 'custom', customType: titleEntryType, data: { title: 'Fixing login redirect' } }], answer: () => reply('{"newTask":true,"title":"Writing release notes"}') });
+  const pi = harness({
+    name: 'Fixing login redirect',
+    entries: [{ type: 'custom', customType: titleEntryType, data: { title: 'Fixing login redirect' } }],
+    answer: () => reply('{"newTask":true,"title":"Writing release notes"}'),
+  });
   await pi.type('now write the release notes');
   assert.equal(pi.name(), 'Writing release notes');
 });
@@ -115,10 +152,13 @@ test('a resumed session keeps renaming the name it set before', async () => {
 test('a newer prompt replaces a request still in flight', async () => {
   /** @type {Array<(value: any) => void>} */
   const pending = [];
-  const pi = harness({ answer: (call) => new Promise((resolve) => {
-    pending.push(resolve);
-    call.options.signal.addEventListener('abort', () => resolve(reply('', 'aborted')));
-  }) });
+  const pi = harness({
+    answer: (call) =>
+      new Promise((resolve) => {
+        pending.push(resolve);
+        call.options.signal.addEventListener('abort', () => resolve(reply('', 'aborted')));
+      }),
+  });
   await pi.type('first task');
   await pi.type('second task');
   assert.equal(pi.calls[0].options.signal.aborted, true);
@@ -131,7 +171,12 @@ test('a newer prompt replaces a request still in flight', async () => {
 test('a /name during a request wins', async () => {
   /** @type {(value: any) => void} */
   let resolve = () => {};
-  const pi = harness({ answer: () => new Promise((r) => { resolve = r; }) });
+  const pi = harness({
+    answer: () =>
+      new Promise((r) => {
+        resolve = r;
+      }),
+  });
   await pi.type('fix the login redirect');
   pi.rename('My name');
   resolve(reply('{"newTask":true,"title":"Fixing login redirect"}'));
@@ -149,7 +194,6 @@ test('does not name sessions without a UI or typed input', async () => {
   extension.emit('input', { text: 'from an extension', source: 'extension' });
   await flush();
   assert.equal(extension.calls.length, 0);
-
 });
 
 test('uses the session model when the provider has no small model or Haiku has no login', async () => {
@@ -174,7 +218,7 @@ test('warns once per session when naming fails and keeps the old name', async ()
   assert.deepEqual(garbled.notes, []);
 });
 
-test('the terminal title drops Pi\'s π prefix and follows the session name', async (t) => {
+test("the terminal title drops Pi's π prefix and follows the session name", async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const pi = harness();
   t.mock.timers.tick(0);
@@ -195,7 +239,11 @@ test('a braille spinner leads the title while the agent works, then the plain ti
   pi.titles.length = 0;
   pi.emit('agent_start', {});
   t.mock.timers.tick(spinnerIntervalMs * 2);
-  assert.deepEqual(pi.titles, [`${spinnerFrames[0]} Release prep - client-a`, `${spinnerFrames[1]} Release prep - client-a`, `${spinnerFrames[2]} Release prep - client-a`]);
+  assert.deepEqual(pi.titles, [
+    `${spinnerFrames[0]} Release prep - client-a`,
+    `${spinnerFrames[1]} Release prep - client-a`,
+    `${spinnerFrames[2]} Release prep - client-a`,
+  ]);
   pi.rename('Shipping');
   assert.equal(pi.titles.at(-1), `${spinnerFrames[2]} Shipping - client-a`);
   pi.emit('agent_settled', {});
@@ -211,7 +259,7 @@ test('a braille spinner leads the title while the agent works, then the plain ti
   assert.equal(pi.titles.length, afterShutdown, 'the spinner stops on shutdown');
 });
 
-test('the title is written again after Pi\'s own startup title, until shutdown', (t) => {
+test("the title is written again after Pi's own startup title, until shutdown", (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const pi = harness({ name: 'Release prep' });
   t.mock.timers.tick(2000);
@@ -234,7 +282,10 @@ test('leaves the terminal title alone outside the TUI', async (t) => {
 });
 
 test('parseReply reads JSON inside prose or fences and rejects other shapes', () => {
-  assert.deepEqual(parseReply('```json\n{"newTask": true, "title": "Fixing tests"}\n```'), { newTask: true, title: 'Fixing tests' });
+  assert.deepEqual(parseReply('```json\n{"newTask": true, "title": "Fixing tests"}\n```'), {
+    newTask: true,
+    title: 'Fixing tests',
+  });
   assert.deepEqual(parseReply('Sure: {"newTask": false, "title": null}'), { newTask: false, title: undefined });
   assert.equal(parseReply('{"newTask": "yes", "title": "x"}'), undefined);
   assert.equal(parseReply('{"title": "x"}'), undefined);

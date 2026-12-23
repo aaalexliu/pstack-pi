@@ -3,10 +3,13 @@ import { Check } from 'typebox/value';
 
 export const modeEntryType = 'pstack-poteto-mode';
 export const modeStateVersion = 1 as const;
-const modeStateSchema = Type.Object({
-  version: Type.Literal(modeStateVersion),
-  enabled: Type.Boolean(),
-}, { additionalProperties: false });
+const modeStateSchema = Type.Object(
+  {
+    version: Type.Literal(modeStateVersion),
+    enabled: Type.Boolean(),
+  },
+  { additionalProperties: false },
+);
 
 export type ModeState = Readonly<{ version: typeof modeStateVersion; enabled: boolean }>;
 export type ModeSessionEntry = Readonly<{ type: string; customType?: string; data?: unknown }>;

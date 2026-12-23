@@ -27,7 +27,10 @@ test('check reports missing output without creating files, and sync is idempoten
   assert.deepEqual(await syncUpstream({ ...f.options, mode: 'sync' }), { clean: true, differences: [] });
   assert.deepEqual(await snapshot(f.outputRoot), first);
   const rerunStats = await Promise.all([...f.expected.keys()].map((name) => lstat(path.join(f.outputRoot, name))));
-  assert.deepEqual(rerunStats.map(({ ino, mtimeMs, mode }) => ({ ino, mtimeMs, mode })), stats.map(({ ino, mtimeMs, mode }) => ({ ino, mtimeMs, mode })));
+  assert.deepEqual(
+    rerunStats.map(({ ino, mtimeMs, mode }) => ({ ino, mtimeMs, mode })),
+    stats.map(({ ino, mtimeMs, mode }) => ({ ino, mtimeMs, mode })),
+  );
   for (const [name, bytes] of Object.entries(before)) assert.equal(first[name], bytes);
 });
 
@@ -77,8 +80,12 @@ test('staging validation rejects corrupt bytes before any root promotion', async
   const before = await snapshot(f.outputRoot);
   const originalWrite = fs.writeFile;
   /** @type {typeof fs.writeFile} */
-  const corruptStage = async (filename, data, options) => originalWrite(filename,
-    String(filename).includes('/content/agents/shared/run.sh') ? 'corrupt staged bytes' : data, options);
+  const corruptStage = async (filename, data, options) =>
+    originalWrite(
+      filename,
+      String(filename).includes('/content/agents/shared/run.sh') ? 'corrupt staged bytes' : data,
+      options,
+    );
   const mocked = t.mock.method(fs, 'writeFile', corruptStage);
   syncBuiltinESMExports();
   try {
@@ -107,7 +114,10 @@ test('abort during staging leaves prior output and native files unchanged', asyn
   const mocked = t.mock.method(fs, 'writeFile', abortAfterStage);
   syncBuiltinESMExports();
   try {
-    await assert.rejects(syncUpstream({ ...f.options, mode: 'sync', signal: controller.signal }), /fixture interruption/u);
+    await assert.rejects(
+      syncUpstream({ ...f.options, mode: 'sync', signal: controller.signal }),
+      /fixture interruption/u,
+    );
   } finally {
     mocked.mock.restore();
     syncBuiltinESMExports();
@@ -174,17 +184,28 @@ test('CLI rejects an invalid review reason before writes', async (t) => {
   const lockPath = path.join(f.root, 'lock.json');
   await writeFile(lockPath, JSON.stringify(f.lock));
   await writeFile(manifestPath, JSON.stringify(f.manifest));
-  const valid = spawnSync(process.execPath, [script, 'sync', 'git', f.repositoryPath, f.outputRoot, manifestPath, lockPath, f.replacementRoot], { encoding: 'utf8' });
+  const valid = spawnSync(
+    process.execPath,
+    [script, 'sync', 'git', f.repositoryPath, f.outputRoot, manifestPath, lockPath, f.replacementRoot],
+    { encoding: 'utf8' },
+  );
   assert.equal(valid.status, 0, valid.stderr);
   const before = await snapshot(f.outputRoot);
   const omit = f.manifest.files.find((file) => file.kind === 'omit');
   assert.ok(omit);
-  await writeFile(manifestPath, JSON.stringify({
-    ...f.manifest,
-    files: f.manifest.files.map((file) => file.kind === 'omit' ? { ...omit, reason: '' } : file),
-  }));
+  await writeFile(
+    manifestPath,
+    JSON.stringify({
+      ...f.manifest,
+      files: f.manifest.files.map((file) => (file.kind === 'omit' ? { ...omit, reason: '' } : file)),
+    }),
+  );
   for (const mode of ['sync', 'check']) {
-    const result = spawnSync(process.execPath, [script, mode, 'git', f.repositoryPath, f.outputRoot, manifestPath, lockPath, f.replacementRoot], { encoding: 'utf8' });
+    const result = spawnSync(
+      process.execPath,
+      [script, mode, 'git', f.repositoryPath, f.outputRoot, manifestPath, lockPath, f.replacementRoot],
+      { encoding: 'utf8' },
+    );
     assert.equal(result.status, 1, `${mode}: ${result.stderr}`);
     assert.match(result.stderr, /nonempty review reason/u);
     assert.equal(result.stdout, '');
@@ -199,7 +220,12 @@ test('CLI sync and check share the API contract and exit codes', async (t) => {
   await writeFile(manifestPath, JSON.stringify(f.manifest));
   await writeFile(lockPath, JSON.stringify(f.lock));
   /** @param {string} mode */
-  const cli = (mode) => spawnSync(process.execPath, [script, mode, 'git', f.repositoryPath, f.outputRoot, manifestPath, lockPath, f.replacementRoot], { encoding: 'utf8' });
+  const cli = (mode) =>
+    spawnSync(
+      process.execPath,
+      [script, mode, 'git', f.repositoryPath, f.outputRoot, manifestPath, lockPath, f.replacementRoot],
+      { encoding: 'utf8' },
+    );
   const missing = cli('check');
   assert.equal(missing.status, 1, missing.stderr);
   assert.match(missing.stdout, /missing skills\/shared\/copy.bin/u);

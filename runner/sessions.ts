@@ -6,13 +6,16 @@ import path from 'node:path';
 
 export const agentDir = () => process.env.PI_CODING_AGENT_DIR ?? path.join(os.homedir(), '.pi', 'agent');
 /** Pi's session folder for a cwd, named the way Pi names it. */
-export const sessionFolder = (cwd: string) => path.join(agentDir(), 'sessions', `--${cwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`);
+export const sessionFolder = (cwd: string) =>
+  path.join(agentDir(), 'sessions', `--${cwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`);
 
 /**
  * The last message in the last 1 MB of a session log, or null. A tail with no whole message, such as one huge
  * screenshot result, reads as `unknown`, which counts as busy so the longer limit applies.
  */
-export function lastMessage(file: string): { role?: string; stopReason?: string; text?: string; unknown?: boolean } | null {
+export function lastMessage(
+  file: string,
+): { role?: string; stopReason?: string; text?: string; unknown?: boolean } | null {
   const fd = openSync(file, 'r');
   try {
     const size = fstatSync(fd).size;
@@ -23,11 +26,23 @@ export function lastMessage(file: string): { role?: string; stopReason?: string;
         const entry = JSON.parse(line);
         if (entry.type !== 'message') continue;
         const content = entry.message?.content;
-        return { ...entry.message, text: typeof content === 'string' ? content : Array.isArray(content) ? content.map((c: { text?: string }) => c.text ?? '').join('') : '' };
-      } catch { /* a partial first line */ }
+        return {
+          ...entry.message,
+          text:
+            typeof content === 'string'
+              ? content
+              : Array.isArray(content)
+                ? content.map((c: { text?: string }) => c.text ?? '').join('')
+                : '',
+        };
+      } catch {
+        /* a partial first line */
+      }
     }
     return buffer.length < size ? { unknown: true } : null;
-  } finally { closeSync(fd); }
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** `review.ts` writes one file here per PR head and round, naming its reviewer's pid, Pi session id and folder. */
@@ -45,7 +60,9 @@ export function reviewers(quietMs: number) {
     if (!name.endsWith('.json')) return false;
     // review.ts may be writing the file, or its reviewer may have just ended: any read that fails means no reviewer.
     try {
-      const round: { pid?: number; sessionId?: string; cwd?: string } = JSON.parse(readFileSync(path.join(dir, name), 'utf8'));
+      const round: { pid?: number; sessionId?: string; cwd?: string } = JSON.parse(
+        readFileSync(path.join(dir, name), 'utf8'),
+      );
       if (!round.cwd || !round.sessionId || !(Number(round.pid) > 0)) return false;
       process.kill(Number(round.pid), 0);
       const folder = sessionFolder(round.cwd);
@@ -53,6 +70,8 @@ export function reviewers(quietMs: number) {
       if (!log || Date.now() - statSync(path.join(folder, log)).mtimeMs > quietMs) return false;
       const last = lastMessage(path.join(folder, log));
       return !(last?.role === 'assistant' && last.stopReason !== 'toolUse');
-    } catch { return false; }
+    } catch {
+      return false;
+    }
   }).length;
 }

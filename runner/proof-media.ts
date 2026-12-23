@@ -17,8 +17,14 @@ const USAGE = 'usage: proof-media KEY FILE...\n       proof-media fetch PR_URL';
 class Usage extends Error {}
 /** Content types by extension, so Linear serves an image or video as one; anything else goes up as plain bytes. */
 const TYPES: Record<string, string> = {
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
-  '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
 };
 
 type Upload = { uploadFile: { uploadUrl: string; assetUrl: string; headers: { key: string; value: string }[] } };
@@ -31,7 +37,9 @@ export async function proofMedia(argv: string[], o: { config?: Config; fetchFn?:
   const config = o.config ?? loadConfig(configFile());
   const fetchFn = o.fetchFn ?? fetch;
   const linear = linearClient(config, fetchFn);
-  const { issue } = await linear.gql<{ issue: { id: string } }>('query Issue($id: String!) { issue(id: $id) { id } }', { id: key });
+  const { issue } = await linear.gql<{ issue: { id: string } }>('query Issue($id: String!) { issue(id: $id) { id } }', {
+    id: key,
+  });
   const lines: string[] = [];
   for (const { name, bytes } of media) {
     const contentType = TYPES[path.extname(name).toLowerCase()] ?? 'application/octet-stream';
@@ -42,11 +50,18 @@ export async function proofMedia(argv: string[], o: { config?: Config; fetchFn?:
     const { uploadUrl, assetUrl, headers } = fileUpload.uploadFile;
     const put = await fetchFn(uploadUrl, {
       method: 'PUT',
-      headers: { 'Content-Type': contentType, 'Cache-Control': 'public, max-age=31536000', ...Object.fromEntries(headers.map((h) => [h.key, h.value])) },
+      headers: {
+        'Content-Type': contentType,
+        'Cache-Control': 'public, max-age=31536000',
+        ...Object.fromEntries(headers.map((h) => [h.key, h.value])),
+      },
       body: bytes,
     });
     if (!put.ok) throw new Error(`uploading ${name} got HTTP ${put.status}: ${await put.text()}`);
-    await linear.gql('mutation Attach($input: AttachmentCreateInput!) { attachmentCreate(input: $input) { success } }', { input: { issueId: issue.id, title: name, url: assetUrl } });
+    await linear.gql(
+      'mutation Attach($input: AttachmentCreateInput!) { attachmentCreate(input: $input) { success } }',
+      { input: { issueId: issue.id, title: name, url: assetUrl } },
+    );
     lines.push(contentType.startsWith('image/') ? `![${name}](${assetUrl})` : `[${name}](${assetUrl})`);
   }
   return lines.join('\n');
@@ -56,12 +71,18 @@ async function fetchProof(argv: string[]): Promise<void> {
   const [prUrl] = argv;
   if (argv.length !== 1 || !/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(prUrl)) throw new Usage(USAGE);
   const body = execFileSync('gh', ['pr', 'view', prUrl, '--json', 'body', '--jq', '.body'], { encoding: 'utf8' });
-  const links = [...new Set((body.match(/https:\/\/uploads\.linear\.app\/[\w./%-]*[a-z0-9]/gi) ?? []).map((link) => new URL(link).href))];
+  const links = [
+    ...new Set(
+      (body.match(/https:\/\/uploads\.linear\.app\/[\w./%-]*[a-z0-9]/gi) ?? []).map((link) => new URL(link).href),
+    ),
+  ];
   if (!links.length) {
     console.log(`no uploads.linear.app links in the body of ${prUrl}`);
     return;
   }
-  const token = execFileSync('/bin/sh', ['-c', loadConfig(configFile()).linearTokenCommand], { encoding: 'utf8' }).trim();
+  const token = execFileSync('/bin/sh', ['-c', loadConfig(configFile()).linearTokenCommand], {
+    encoding: 'utf8',
+  }).trim();
   const dir = mkdtempSync(path.join(os.tmpdir(), 'proof-media-'));
   let failed = 0;
   for (const [i, link] of links.entries()) {
@@ -86,7 +107,9 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     if (argv[0] === 'fetch') await fetchProof(argv.slice(1));
     else console.log(await proofMedia(argv));
   } catch (error) {
-    console.error(error instanceof Usage ? error.message : `proof-media: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(
+      error instanceof Usage ? error.message : `proof-media: ${error instanceof Error ? error.message : String(error)}`,
+    );
     process.exitCode = error instanceof Usage ? 64 : 1;
   }
 }

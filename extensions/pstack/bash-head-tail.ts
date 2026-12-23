@@ -1,4 +1,9 @@
-import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, isBashToolResult, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import {
+  DEFAULT_MAX_BYTES,
+  DEFAULT_MAX_LINES,
+  isBashToolResult,
+  type ExtensionAPI,
+} from '@earendil-works/pi-coding-agent';
 import { open } from 'node:fs/promises';
 
 const newline = 0x0a;
@@ -52,7 +57,12 @@ function lineCount(buffer: Buffer): number {
  * less than half of its byte budget; then it splits a long line on a character boundary. The
  * marker between the halves names the file and the omitted lines and bytes.
  */
-export async function headAndTail(path: string, totalLines: number, maxLines: number, maxBytes: number): Promise<HeadTail | undefined> {
+export async function headAndTail(
+  path: string,
+  totalLines: number,
+  maxLines: number,
+  maxBytes: number,
+): Promise<HeadTail | undefined> {
   const file = await open(path, 'r');
   let size: number;
   try {
@@ -71,7 +81,11 @@ export async function headAndTail(path: string, totalLines: number, maxLines: nu
   const headLimit = Math.min(headBuffer.length, headMaxBytes);
   let headEnd = 0;
   let headLines = 0;
-  for (let index = headBuffer.indexOf(newline); index !== -1 && index < headLimit && headLines < headMaxLines; index = headBuffer.indexOf(newline, index + 1)) {
+  for (
+    let index = headBuffer.indexOf(newline);
+    index !== -1 && index < headLimit && headLines < headMaxLines;
+    index = headBuffer.indexOf(newline, index + 1)
+  ) {
     headEnd = index + 1;
     headLines++;
   }
@@ -87,7 +101,11 @@ export async function headAndTail(path: string, totalLines: number, maxLines: nu
   const searchFrom = tailBuffer[lastIndex] === newline ? lastIndex - 1 : lastIndex;
   let tailOffset = tailBuffer.length;
   let tailLines = 0;
-  for (let index = tailBuffer.lastIndexOf(newline, searchFrom); index !== -1 && tailLines < tailMaxLines; index = index === 0 ? -1 : tailBuffer.lastIndexOf(newline, index - 1)) {
+  for (
+    let index = tailBuffer.lastIndexOf(newline, searchFrom);
+    index !== -1 && tailLines < tailMaxLines;
+    index = index === 0 ? -1 : tailBuffer.lastIndexOf(newline, index - 1)
+  ) {
     tailOffset = index + 1;
     tailLines++;
   }
@@ -101,9 +119,10 @@ export async function headAndTail(path: string, totalLines: number, maxLines: nu
   const firstOmittedLine = headLines + 1;
   const lastOmittedLine = totalLines - tailLines;
   const bytes = `bytes ${headEnd + 1}-${tailStart} of ${size}`;
-  const omitted = headPartial || tailPartial || lastOmittedLine < firstOmittedLine
-    ? `${tailStart - headEnd} bytes omitted (${bytes})`
-    : `${lastOmittedLine - firstOmittedLine + 1} lines omitted (lines ${firstOmittedLine}-${lastOmittedLine}, ${bytes})`;
+  const omitted =
+    headPartial || tailPartial || lastOmittedLine < firstOmittedLine
+      ? `${tailStart - headEnd} bytes omitted (${bytes})`
+      : `${lastOmittedLine - firstOmittedLine + 1} lines omitted (lines ${firstOmittedLine}-${lastOmittedLine}, ${bytes})`;
   const headText = head.toString('utf8');
   const tailText = tail.toString('utf8').replace(/\n$/u, '');
   const marker = `[... ${omitted}. Full output: ${path}]`;
@@ -136,10 +155,15 @@ export function registerBashHeadTail(pi: ExtensionAPI): void {
         truncation.maxBytes ?? DEFAULT_MAX_BYTES,
       );
       if (!kept) return;
-      const content = event.content.map((item, position) => position === index ? { type: 'text' as const, text: `${kept.text}${status}` } : item);
+      const content = event.content.map((item, position) =>
+        position === index ? { type: 'text' as const, text: `${kept.text}${status}` } : item,
+      );
       return {
         content,
-        details: { ...event.details, truncation: { ...truncation, outputLines: kept.outputLines, outputBytes: kept.outputBytes } },
+        details: {
+          ...event.details,
+          truncation: { ...truncation, outputLines: kept.outputLines, outputBytes: kept.outputBytes },
+        },
         structuredContent: event.structuredContent,
       };
     } catch {

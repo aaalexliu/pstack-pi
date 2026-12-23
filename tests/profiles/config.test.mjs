@@ -15,18 +15,21 @@ import {
 
 async function tree() {
   const root = await mkdtemp(join(tmpdir(), 'pstack-profiles-'));
-  for (const dir of ['clients/client-a/repo', 'clients/client-a-old', 'clients/client-b', 'elsewhere']) await mkdir(join(root, dir), { recursive: true });
+  for (const dir of ['clients/client-a/repo', 'clients/client-a-old', 'clients/client-b', 'elsewhere'])
+    await mkdir(join(root, dir), { recursive: true });
   return root;
 }
 
 /** @param {string} root */
 function config(root) {
-  return parseProfileConfig(JSON.stringify({
-    profiles: {
-      clients: { dirs: [join(root, 'clients')], providers: ['openai'] },
-      'client-a': { dirs: [join(root, 'clients/client-a')], providers: ['anthropic', 'anthropic'] },
-    },
-  }));
+  return parseProfileConfig(
+    JSON.stringify({
+      profiles: {
+        clients: { dirs: [join(root, 'clients')], providers: ['openai'] },
+        'client-a': { dirs: [join(root, 'clients/client-a')], providers: ['anthropic', 'anthropic'] },
+      },
+    }),
+  );
 }
 
 test('the deepest configured folder wins, matched on real paths and whole segments', async () => {
@@ -47,7 +50,10 @@ test("a folder's own profile beats an inherited one, which still covers folders 
   const root = await tree();
   const profiles = config(root);
   assert.equal(selectProfile(profiles, join(root, 'elsewhere'), 'client-a').profile?.name, 'client-a');
-  assert.deepEqual(selectProfile(profiles, join(root, 'elsewhere'), 'default'), { profile: undefined, source: 'inherited' });
+  assert.deepEqual(selectProfile(profiles, join(root, 'elsewhere'), 'default'), {
+    profile: undefined,
+    source: 'inherited',
+  });
   assert.equal(selectProfile(profiles, join(root, 'clients/client-a/repo'), 'clients').profile?.name, 'client-a');
   assert.equal(selectProfile(profiles, join(root, 'clients/client-a/repo'), 'default').profile?.name, 'client-a');
   const unknown = selectProfile(profiles, join(root, 'elsewhere'), 'ghost');
@@ -56,15 +62,22 @@ test("a folder's own profile beats an inherited one, which still covers folders 
 });
 
 test('base URLs parse per provider and must belong to a provider the profile logs in to', () => {
-  const ok = parseProfileConfig('{"profiles": {"hub": {"dirs": ["/x"], "providers": ["anthropic"], "baseUrls": {"anthropic": "https://hub.example:8317"}}}}');
+  const ok = parseProfileConfig(
+    '{"profiles": {"hub": {"dirs": ["/x"], "providers": ["anthropic"], "baseUrls": {"anthropic": "https://hub.example:8317"}}}}',
+  );
   assert.deepEqual(ok.profiles[0]?.baseUrls, { anthropic: 'https://hub.example:8317' });
-  assert.deepEqual(parseProfileConfig('{"profiles": {"plain": {"dirs": ["/x"], "providers": ["anthropic"]}}}').profiles[0]?.baseUrls, {});
+  assert.deepEqual(
+    parseProfileConfig('{"profiles": {"plain": {"dirs": ["/x"], "providers": ["anthropic"]}}}').profiles[0]?.baseUrls,
+    {},
+  );
   for (const [baseUrls, pattern] of [
     ['{"openai": "https://hub.example"}', /not in its "providers"/u],
     ['{"anthropic": "hub.example"}', /http/u],
     ['["https://hub.example"]', /map provider ids/u],
   ]) {
-    const parsed = parseProfileConfig(`{"profiles": {"hub": {"dirs": ["/x"], "providers": ["anthropic"], "baseUrls": ${baseUrls}}}}`);
+    const parsed = parseProfileConfig(
+      `{"profiles": {"hub": {"dirs": ["/x"], "providers": ["anthropic"], "baseUrls": ${baseUrls}}}}`,
+    );
     assert.deepEqual(parsed.profiles, []);
     assert.match(parsed.error ?? '', /** @type {RegExp} */ (pattern));
   }
@@ -87,12 +100,18 @@ test('bad config disables every profile and says why', () => {
 
 test('home-relative dirs expand and a missing file means no profiles', async () => {
   const home = await tree();
-  const parsed = parseProfileConfig('{"profiles": {"client-a": {"dirs": ["~/clients/client-a"], "providers": ["anthropic"]}}}', home);
+  const parsed = parseProfileConfig(
+    '{"profiles": {"client-a": {"dirs": ["~/clients/client-a"], "providers": ["anthropic"]}}}',
+    home,
+  );
   assert.equal(selectProfile(parsed, join(home, 'clients/client-a/repo'), undefined).profile?.name, 'client-a');
   const agentDir = await mkdtemp(join(tmpdir(), 'pstack-profiles-agent-'));
   assert.deepEqual(loadProfileConfig(agentDir), { profiles: [] });
   await mkdir(join(agentDir, 'pstack-pi'));
-  await writeFile(profileConfigPath(agentDir), '{"profiles": {"client-a": {"dirs": ["~/clients/client-a"], "providers": ["anthropic"]}}}');
+  await writeFile(
+    profileConfigPath(agentDir),
+    '{"profiles": {"client-a": {"dirs": ["~/clients/client-a"], "providers": ["anthropic"]}}}',
+  );
   assert.equal(loadProfileConfig(agentDir, home).profiles[0]?.name, 'client-a');
 });
 

@@ -62,12 +62,16 @@ export function routeCredentials(
     async modify(providerId, fn, options) {
       if (!owned.has(providerId)) return base.modify(providerId, fn, options);
       let declined = false;
-      const result = await profile.open().modify(providerId, async (current) => {
-        if (current) return fn(current);
-        const next = await fn(undefined);
-        declined = next === undefined;
-        return next;
-      }, options);
+      const result = await profile.open().modify(
+        providerId,
+        async (current) => {
+          if (current) return fn(current);
+          const next = await fn(undefined);
+          declined = next === undefined;
+          return next;
+        },
+        options,
+      );
       pair(providerId, !declined && result !== undefined);
       return declined ? base.modify(providerId, fn, options) : result;
     },
@@ -99,7 +103,8 @@ type RuntimeCredentials = { store: CredentialStore };
 
 /** Pi 1.x keeps the auth.json store on a private field; this is the one internal the prototype touches. */
 export function runtimeCredentials(ctx: ExtensionContext): RuntimeCredentials | undefined {
-  const credentials = (ctx.modelRegistry as unknown as { runtime?: { credentials?: Partial<RuntimeCredentials> } }).runtime?.credentials;
+  const credentials = (ctx.modelRegistry as unknown as { runtime?: { credentials?: Partial<RuntimeCredentials> } })
+    .runtime?.credentials;
   const store = credentials?.store;
   if (!store || typeof store.read !== 'function' || typeof store.modify !== 'function') return undefined;
   return credentials as RuntimeCredentials;
@@ -110,10 +115,10 @@ function storeFactory(store: CredentialStore): StoreFactory | undefined {
   return typeof factory?.create === 'function' ? (factory as StoreFactory) : undefined;
 }
 
-
 export default function profiles(pi: ExtensionAPI): void {
   const inherited = launchProfile();
-  let installed: { credentials: RuntimeCredentials; base: CredentialStore; profile: Profile; file: ProfileFile } | undefined;
+  let installed:
+    { credentials: RuntimeCredentials; base: CredentialStore; profile: Profile; file: ProfileFile } | undefined;
   /** Providers whose base URL this process overrode. */
   const overridden = new Set<string>();
   const release = (provider: string) => {
@@ -135,7 +140,10 @@ export default function profiles(pi: ExtensionAPI): void {
   const showStatus = async (ctx: ExtensionContext, provider = ctx.model?.provider) => {
     if (!installed || !ctx.hasUI) return;
     const { profile, file } = installed;
-    const ownLogin = provider !== undefined && profile.providers.includes(provider) && (await file.existing()?.read(provider)) !== undefined;
+    const ownLogin =
+      provider !== undefined &&
+      profile.providers.includes(provider) &&
+      (await file.existing()?.read(provider)) !== undefined;
     ctx.ui.setStatus(profileStatusKey, profileStatus(profile, provider, ownLogin));
   };
 
@@ -143,7 +151,9 @@ export default function profiles(pi: ExtensionAPI): void {
     uninstall(ctx);
     const agentDir = getAgentDir();
     const config = loadProfileConfig(agentDir);
-    const notify = (message: string) => { if (ctx.hasUI) ctx.ui.notify(`[profiles] ${message}`, 'warning'); };
+    const notify = (message: string) => {
+      if (ctx.hasUI) ctx.ui.notify(`[profiles] ${message}`, 'warning');
+    };
     if (config.error) notify(`ignoring ${agentDir}/pstack-pi/profiles.json: ${config.error}`);
     if (config.profiles.length === 0) {
       // Children read the same empty config, so a profile name passed down means nothing; clear it.
@@ -177,13 +187,19 @@ export default function profiles(pi: ExtensionAPI): void {
     credentials.store = routeCredentials(base, file, new Set(profile.providers), pair);
     installed = { credentials, base, profile, file };
     syncBaseUrls = async () => {
-      for (const provider of Object.keys(profile.baseUrls)) pair(provider, (await file.existing()?.read(provider)) !== undefined);
+      for (const provider of Object.keys(profile.baseUrls))
+        pair(provider, (await file.existing()?.read(provider)) !== undefined);
     };
     await syncBaseUrls();
     for (const [provider, baseUrl] of Object.entries(profile.baseUrls)) {
-      if (!overridden.has(provider)) notify(`profile ${profile.name} has no ${provider} login, so ${provider} goes direct with the default login; run /login here to use ${baseUrl}`);
+      if (!overridden.has(provider))
+        notify(
+          `profile ${profile.name} has no ${provider} login, so ${provider} goes direct with the default login; run /login here to use ${baseUrl}`,
+        );
     }
-    await ctx.modelRegistry.refresh({ allowNetwork: false, providers: profile.providers } as Parameters<typeof ctx.modelRegistry.refresh>[0]);
+    await ctx.modelRegistry.refresh({ allowNetwork: false, providers: profile.providers } as Parameters<
+      typeof ctx.modelRegistry.refresh
+    >[0]);
     await showStatus(ctx);
   });
 
@@ -195,7 +211,8 @@ export default function profiles(pi: ExtensionAPI): void {
    */
   const repairModel = (model: ExtensionContext['model']) => {
     const baseUrl = model && installed?.profile.baseUrls[model.provider];
-    if (model && baseUrl !== undefined && overridden.has(model.provider) && model.baseUrl !== baseUrl) pi.registerProvider(model.provider, { baseUrl });
+    if (model && baseUrl !== undefined && overridden.has(model.provider) && model.baseUrl !== baseUrl)
+      pi.registerProvider(model.provider, { baseUrl });
   };
 
   pi.on('turn_start', async (_event, ctx) => {

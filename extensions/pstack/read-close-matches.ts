@@ -40,12 +40,14 @@ function editDistanceAtMost(left: string, right: string, max: number): number | 
 function rankNames(names: readonly string[], wanted: string): string[] {
   const wantedStem = stem(wanted);
   const sameStem = names.filter((name) => name !== wanted && stem(name) === wantedStem).sort(byName);
-  const near = names.flatMap((name) => {
-    if (stem(name) === wantedStem && name !== wanted) return [];
-    if (Math.abs(name.length - wanted.length) > maxEditDistance) return [];
-    const distance = editDistanceAtMost(name, wanted, maxEditDistance);
-    return distance === undefined ? [] : [{ name, distance }];
-  }).sort((left, right) => left.distance - right.distance || byName(left.name, right.name));
+  const near = names
+    .flatMap((name) => {
+      if (stem(name) === wantedStem && name !== wanted) return [];
+      if (Math.abs(name.length - wanted.length) > maxEditDistance) return [];
+      const distance = editDistanceAtMost(name, wanted, maxEditDistance);
+      return distance === undefined ? [] : [{ name, distance }];
+    })
+    .sort((left, right) => left.distance - right.distance || byName(left.name, right.name));
   return [...sameStem, ...near.map((item) => item.name)].slice(0, maxCloseMatches);
 }
 
@@ -86,7 +88,9 @@ async function nearestDirectory(start: string): Promise<string | undefined> {
   }
 }
 
-async function listDirectory(directory: string): Promise<{ names: string[]; directories: ReadonlySet<string> } | undefined> {
+async function listDirectory(
+  directory: string,
+): Promise<{ names: string[]; directories: ReadonlySet<string> } | undefined> {
   let handle;
   try {
     handle = await opendir(directory);
@@ -148,10 +152,10 @@ async function closeMatchNote(text: string, input: unknown, cwd: string): Promis
   const matches = rankNames(listed.names, segments[0]);
   const leaf = segments[segments.length - 1];
   if (
-    segments.length > 1
-    && listed.directories.has(leaf)
-    && !matches.includes(leaf)
-    && matches.length < maxCloseMatches
+    segments.length > 1 &&
+    listed.directories.has(leaf) &&
+    !matches.includes(leaf) &&
+    matches.length < maxCloseMatches
   ) {
     matches.push(leaf);
   }

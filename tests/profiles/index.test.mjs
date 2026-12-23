@@ -22,8 +22,12 @@ class MemoryStore {
     this.data = { ...data };
   }
   /** @param {string} id */
-  async read(id) { return this.data[id]; }
-  async list() { return Object.entries(this.data).map(([providerId, credential]) => ({ providerId, type: credential.type })); }
+  async read(id) {
+    return this.data[id];
+  }
+  async list() {
+    return Object.entries(this.data).map(([providerId, credential]) => ({ providerId, type: credential.type }));
+  }
   /** @param {string} id @param {(current: any) => Promise<any>} fn */
   async modify(id, fn) {
     const next = await fn(this.data[id]);
@@ -32,7 +36,9 @@ class MemoryStore {
     return next;
   }
   /** @param {string} id */
-  async delete(id) { delete this.data[id]; }
+  async delete(id) {
+    delete this.data[id];
+  }
 }
 
 const personal = { type: 'oauth', access: 'personal', refresh: 'r1', expires: 1 };
@@ -46,11 +52,16 @@ function file(existing) {
 }
 
 /** Pi's OAuth refresh: only an existing OAuth entry is refreshed; anything else declines. */
-const refresh = async (/** @type {any} */ current) => (current?.type === 'oauth' ? { ...current, access: `${current.access}+` } : undefined);
+const refresh = async (/** @type {any} */ current) =>
+  current?.type === 'oauth' ? { ...current, access: `${current.access}+` } : undefined;
 
 test('owned providers read the profile file, others and missing logins read the default file', async () => {
   const base = new MemoryStore({ anthropic: personal, xai: { type: 'oauth', access: 'grok' } });
-  const routed = routeCredentials(base, file(new MemoryStore({ anthropic: clientA, xai: { type: 'oauth', access: 'ignored' } })), owned);
+  const routed = routeCredentials(
+    base,
+    file(new MemoryStore({ anthropic: clientA, xai: { type: 'oauth', access: 'ignored' } })),
+    owned,
+  );
   assert.equal((await routed.read('anthropic'))?.access, 'client-a');
   assert.equal((await routed.read('xai'))?.access, 'grok');
   const borrowed = routeCredentials(base, file(undefined), owned);
@@ -106,7 +117,18 @@ test('session_start swaps the store and base URLs inside the profile, exports it
   const repo = join(work, 'client-a/repo');
   await mkdir(repo, { recursive: true });
   await mkdir(join(agentDir, 'pstack-pi'));
-  await writeFile(join(agentDir, 'pstack-pi/profiles.json'), JSON.stringify({ profiles: { 'client-a': { dirs: [join(work, 'client-a')], providers: ['anthropic'], baseUrls: { anthropic: 'https://hub.example:8317' } } } }));
+  await writeFile(
+    join(agentDir, 'pstack-pi/profiles.json'),
+    JSON.stringify({
+      profiles: {
+        'client-a': {
+          dirs: [join(work, 'client-a')],
+          providers: ['anthropic'],
+          baseUrls: { anthropic: 'https://hub.example:8317' },
+        },
+      },
+    }),
+  );
   process.env.PI_CODING_AGENT_DIR = agentDir;
   delete process.env[profileVariable];
 
@@ -114,11 +136,14 @@ test('session_start swaps the store and base URLs inside the profile, exports it
   const handlers = new Map();
   /** @type {string[]} */
   const providerCalls = [];
-  profiles(/** @type {any} */ ({
-    on: (/** @type {string} */ name, /** @type {any} */ handler) => handlers.set(name, handler),
-    registerProvider: (/** @type {string} */ name, /** @type {any} */ config) => providerCalls.push(`register ${name} ${config.baseUrl}`),
-    unregisterProvider: (/** @type {string} */ name) => providerCalls.push(`unregister ${name}`),
-  }));
+  profiles(
+    /** @type {any} */ ({
+      on: (/** @type {string} */ name, /** @type {any} */ handler) => handlers.set(name, handler),
+      registerProvider: (/** @type {string} */ name, /** @type {any} */ config) =>
+        providerCalls.push(`register ${name} ${config.baseUrl}`),
+      unregisterProvider: (/** @type {string} */ name) => providerCalls.push(`unregister ${name}`),
+    }),
+  );
   const original = new MemoryStore({ anthropic: personal });
   const credentials = { store: /** @type {any} */ (original) };
   /** @type {any[]} */
@@ -127,12 +152,23 @@ test('session_start swaps the store and base URLs inside the profile, exports it
   const statuses = [];
   /** @type {string[]} */
   const warnings = [];
-  const ctx = (/** @type {string} */ cwd, model = { provider: 'anthropic', id: 'claude-opus-5-5', baseUrl: 'https://hub.example:8317' }) => ({
+  const ctx = (
+    /** @type {string} */ cwd,
+    model = { provider: 'anthropic', id: 'claude-opus-5-5', baseUrl: 'https://hub.example:8317' },
+  ) => ({
     cwd,
     model,
     hasUI: true,
-    ui: { notify: (/** @type {string} */ text) => warnings.push(text), setStatus: (/** @type {string} */ _key, /** @type {string | undefined} */ text) => statuses.push(text) },
-    modelRegistry: { runtime: { credentials }, refresh: async (/** @type {any} */ options) => { refreshed.push(options); } },
+    ui: {
+      notify: (/** @type {string} */ text) => warnings.push(text),
+      setStatus: (/** @type {string} */ _key, /** @type {string | undefined} */ text) => statuses.push(text),
+    },
+    modelRegistry: {
+      runtime: { credentials },
+      refresh: async (/** @type {any} */ options) => {
+        refreshed.push(options);
+      },
+    },
   });
   const start = (/** @type {string} */ cwd) => handlers.get('session_start')({}, ctx(cwd));
 
@@ -153,7 +189,11 @@ test('session_start swaps the store and base URLs inside the profile, exports it
   // Pi's store writes the file on login; the in-memory stand-in does not.
   await mkdir(join(agentDir, 'pstack-pi/profiles/client-a'), { recursive: true });
   await writeFile(join(agentDir, 'pstack-pi/profiles/client-a/auth.json'), '{}');
-  assert.deepEqual(providerCalls, ['register anthropic https://hub.example:8317'], 'logging in turns the base URL on without a restart');
+  assert.deepEqual(
+    providerCalls,
+    ['register anthropic https://hub.example:8317'],
+    'logging in turns the base URL on without a restart',
+  );
   await handlers.get('turn_start')({}, ctx(repo));
   assert.equal(statuses.at(-1), 'anthropic client-a');
   await handlers.get('model_select')({ model: { provider: 'openai', id: 'gpt-6-astra' } }, ctx(repo));
@@ -164,7 +204,11 @@ test('session_start swaps the store and base URLs inside the profile, exports it
   await start(work);
   assert.equal(credentials.store, original);
   assert.equal(process.env[profileVariable], 'default');
-  assert.deepEqual(providerCalls, ['register anthropic https://hub.example:8317', 'unregister anthropic'], 'shutdown drops the base URL and a session outside the profile registers none');
+  assert.deepEqual(
+    providerCalls,
+    ['register anthropic https://hub.example:8317', 'unregister anthropic'],
+    'shutdown drops the base URL and a session outside the profile registers none',
+  );
 
   // With its own login at start, the profile sends anthropic to its base URL.
   await start(repo);
@@ -172,11 +216,21 @@ test('session_start swaps the store and base URLs inside the profile, exports it
   assert.equal(statuses.at(-1), 'anthropic client-a');
   // Ctrl+P and /model can leave Pi on a model it built before session_start set the base URL.
   const calls = providerCalls.length;
-  await handlers.get('turn_start')({}, ctx(repo, { provider: 'anthropic', id: 'claude-fable-5', baseUrl: 'https://api.anthropic.com' }));
-  assert.deepEqual(providerCalls.slice(calls), ['register anthropic https://hub.example:8317'], 'a model from the startup list gets the profile base URL before the request');
+  await handlers.get('turn_start')(
+    {},
+    ctx(repo, { provider: 'anthropic', id: 'claude-fable-5', baseUrl: 'https://api.anthropic.com' }),
+  );
+  assert.deepEqual(
+    providerCalls.slice(calls),
+    ['register anthropic https://hub.example:8317'],
+    'a model from the startup list gets the profile base URL before the request',
+  );
   await handlers.get('turn_start')({}, ctx(repo));
   assert.equal(providerCalls.length, calls + 1, 'a model that already has the base URL is left alone');
-  await handlers.get('model_select')({ model: { provider: 'anthropic', id: 'claude-fable-5', baseUrl: 'https://api.anthropic.com' } }, ctx(repo));
+  await handlers.get('model_select')(
+    { model: { provider: 'anthropic', id: 'claude-fable-5', baseUrl: 'https://api.anthropic.com' } },
+    ctx(repo),
+  );
   assert.equal(providerCalls.length, calls + 2, 'a switch is repaired at once, before /compact can use it');
   assert.equal(providerCalls.at(-1), 'register anthropic https://hub.example:8317');
   await credentials.store.delete('anthropic');
@@ -185,11 +239,19 @@ test('session_start swaps the store and base URLs inside the profile, exports it
   assert.equal(original.data.anthropic, personal);
 
   await credentials.store.modify('anthropic', async () => clientA);
-  assert.equal(providerCalls.at(-1), 'register anthropic https://hub.example:8317', 'logging in turns the base URL on without a restart');
+  assert.equal(
+    providerCalls.at(-1),
+    'register anthropic https://hub.example:8317',
+    'logging in turns the base URL on without a restart',
+  );
   await rm(join(agentDir, 'pstack-pi/profiles/client-a/auth.json'));
   MemoryStore.byPath[join(agentDir, 'pstack-pi/profiles/client-a/auth.json')].data = {}; // Pi's file store rereads the file
   await handlers.get('turn_start')({}, ctx(repo));
-  assert.equal(providerCalls.at(-1), 'unregister anthropic', 'a profile file deleted outside Pi turns the base URL off before the next turn');
+  assert.equal(
+    providerCalls.at(-1),
+    'unregister anthropic',
+    'a profile file deleted outside Pi turns the base URL off before the next turn',
+  );
   await writeFile(join(agentDir, 'pstack-pi/profiles.json'), '{"profiles": {}}');
   await start(repo);
   assert.equal(providerCalls.at(-1), 'unregister anthropic', 'emptying the config drops the base URL');
@@ -209,6 +271,12 @@ test('every read, login and logout reports whether the profile has its own login
   assert.equal((await routed.read('anthropic'))?.access, 'client-a');
   await routed.delete('anthropic');
   await routed.read('xai');
-  assert.deepEqual(pairs, ['anthropic false', 'anthropic false', 'anthropic true', 'anthropic true', 'anthropic false']);
+  assert.deepEqual(pairs, [
+    'anthropic false',
+    'anthropic false',
+    'anthropic true',
+    'anthropic true',
+    'anthropic false',
+  ]);
   assert.equal(base.data.anthropic.access, 'personal+', 'a declined profile refresh still refreshes the default login');
 });

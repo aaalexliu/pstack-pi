@@ -67,7 +67,11 @@ export function parseProfileConfig(text: string, home = homedir()): ProfileConfi
   }
   const profiles: Profile[] = [];
   for (const [name, value] of Object.entries(entries)) {
-    const { dirs, providers, baseUrls = {} } = (value ?? {}) as { dirs?: unknown; providers?: unknown; baseUrls?: unknown };
+    const {
+      dirs,
+      providers,
+      baseUrls = {},
+    } = (value ?? {}) as { dirs?: unknown; providers?: unknown; baseUrls?: unknown };
     if (!profileName.test(name) || name === defaultProfileName) {
       return { profiles: [], error: `profile "${name}" must be a lowercase slug other than "${defaultProfileName}"` };
     }
@@ -76,16 +80,30 @@ export function parseProfileConfig(text: string, home = homedir()): ProfileConfi
     }
     const expanded = dirs.map((dir) => expandHome(dir, home));
     const relative = expanded.find((dir) => !isAbsolute(dir));
-    if (relative !== undefined) return { profiles: [], error: `profile "${name}" dir "${relative}" must be absolute or start with ~/` };
+    if (relative !== undefined)
+      return { profiles: [], error: `profile "${name}" dir "${relative}" must be absolute or start with ~/` };
     if (typeof baseUrls !== 'object' || baseUrls === null || Array.isArray(baseUrls)) {
       return { profiles: [], error: `profile "${name}" "baseUrls" must map provider ids to URLs` };
     }
     for (const [provider, url] of Object.entries(baseUrls)) {
       // The login and the endpoint must come from the same profile, so a half-applied profile is refused upstream.
-      if (!providers.includes(provider)) return { profiles: [], error: `profile "${name}" sets a base URL for "${provider}", which is not in its "providers"` };
-      if (typeof url !== 'string' || !/^https?:\/\//u.test(url)) return { profiles: [], error: `profile "${name}" base URL for "${provider}" must start with http:// or https://` };
+      if (!providers.includes(provider))
+        return {
+          profiles: [],
+          error: `profile "${name}" sets a base URL for "${provider}", which is not in its "providers"`,
+        };
+      if (typeof url !== 'string' || !/^https?:\/\//u.test(url))
+        return {
+          profiles: [],
+          error: `profile "${name}" base URL for "${provider}" must start with http:// or https://`,
+        };
     }
-    profiles.push({ name, dirs: expanded.map(canonical), providers: [...new Set(providers)], baseUrls: baseUrls as Record<string, string> });
+    profiles.push({
+      name,
+      dirs: expanded.map(canonical),
+      providers: [...new Set(providers)],
+      baseUrls: baseUrls as Record<string, string>,
+    });
   }
   return { profiles };
 }
@@ -119,7 +137,11 @@ export function selectProfile(config: ProfileConfig, cwd: string, inherited: str
   if (inherited === defaultProfileName) return { profile: undefined, source: 'inherited' };
   const profile = config.profiles.find((candidate) => candidate.name === inherited);
   if (profile) return { profile, source: 'inherited' };
-  return { profile: undefined, source: 'inherited', warning: `${profileVariable}=${inherited} names no configured profile; using the default logins` };
+  return {
+    profile: undefined,
+    source: 'inherited',
+    warning: `${profileVariable}=${inherited} names no configured profile; using the default logins`,
+  };
 }
 
 const launchKey = Symbol.for('pstack-pi.profiles.launch');
@@ -140,7 +162,11 @@ export function exportProfile(selection: ProfileSelection, env: NodeJS.ProcessEn
 }
 
 /** Footer text naming the provider and the login that serves it, such as "anthropic client-a" or "openai default". */
-export function profileStatus(profile: Profile | undefined, provider: string | undefined, ownLogin: boolean): string | undefined {
+export function profileStatus(
+  profile: Profile | undefined,
+  provider: string | undefined,
+  ownLogin: boolean,
+): string | undefined {
   if (!profile) return undefined;
   if (provider === undefined) return `profile ${profile.name}`;
   return `${provider} ${ownLogin ? profile.name : defaultProfileName}`;

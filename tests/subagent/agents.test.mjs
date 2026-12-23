@@ -9,7 +9,8 @@ const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const installedSkill = path.join(repoRoot, 'skills/poteto-mode/SKILL.md');
 
 /** @param {string} name @param {string} [extra] @param {string} [body] */
-const agentFile = (name, extra = '', body = `Prompt for ${name}.`) => `---\nname: ${name}\ndescription: ${name} agent.\n${extra}---\n${body}\n`;
+const agentFile = (name, extra = '', body = `Prompt for ${name}.`) =>
+  `---\nname: ${name}\ndescription: ${name} agent.\n${extra}---\n${body}\n`;
 
 async function bundledAgents() {
   const agents = [];
@@ -23,10 +24,27 @@ async function bundledAgents() {
 
 test('bundled agents parse with their tool lists and prompts', async () => {
   const agents = await bundledAgents();
-  assert.deepEqual(agents.map((a) => a.name).sort(), ['comment-sicko', 'general-purpose', 'poteto-agent', 'pr-reviewer', 'sub-lead']);
+  assert.deepEqual(agents.map((a) => a.name).sort(), [
+    'comment-sicko',
+    'general-purpose',
+    'poteto-agent',
+    'pr-reviewer',
+    'sub-lead',
+  ]);
   assert.ok(agents.every((a) => a.systemPrompt.trim()));
-  assert.deepEqual(agents.find((a) => a.name === 'poteto-agent')?.tools, ['read', 'grep', 'find', 'ls', 'bash', 'edit', 'write']);
-  assert.equal(agents.find((a) => a.name === 'general-purpose')?.filePath, path.join(repoRoot, 'additions/agents/general-purpose.md'));
+  assert.deepEqual(agents.find((a) => a.name === 'poteto-agent')?.tools, [
+    'read',
+    'grep',
+    'find',
+    'ls',
+    'bash',
+    'edit',
+    'write',
+  ]);
+  assert.equal(
+    agents.find((a) => a.name === 'general-purpose')?.filePath,
+    path.join(repoRoot, 'additions/agents/general-purpose.md'),
+  );
 });
 
 test('bundled poteto-agent names the installed poteto-mode skill', async () => {
