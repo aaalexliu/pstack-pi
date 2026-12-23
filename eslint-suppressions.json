@@ -145,20 +145,17 @@
   "runner/routines.ts": {
     "complexity": {
       "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 1
     }
   },
   "runner/runner.ts": {
     "complexity": {
-      "count": 10
+      "count": 9
     },
     "max-depth": {
       "count": 4
     },
     "max-lines-per-function": {
-      "count": 5
+      "count": 4
     }
   },
   "runner/sessions.ts": {

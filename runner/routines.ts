@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process';
+import { routineTransport, type Fetch } from './linear.ts';
+import { issueCreate } from './linear-writes.ts';
 
 export type Routine = { name: string; schedule: string; repo: string; title: string; prompt: string };
 type Setup = { linearTokenCommand: string; team: string; runnerUser: string; routines?: Routine[] };
@@ -37,24 +38,9 @@ export function startHold(description: string, now: Date): string | null {
 export const ROUTINE_MARK = 'runner-routine ';
 const pad = (n: number) => String(n).padStart(2, '0');
 
-export async function createDueRoutines(config: Setup, fetchFn: typeof fetch, now = new Date(), timeoutMs = 30_000) {
+export async function createDueRoutines(config: Setup, fetchFn: Fetch, now = new Date(), timeoutMs = 30_000) {
   const routines = config.routines ?? [];
-  const gql = async <T>(query: string, variables: Record<string, unknown>): Promise<T> => {
-    const token = execFileSync('/bin/sh', ['-c', config.linearTokenCommand], {
-      encoding: 'utf8',
-      timeout: timeoutMs,
-    }).trim();
-    const res = await fetchFn('https://api.linear.app/graphql', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, variables }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const body = (await res.json()) as { data?: T; errors?: unknown };
-    if (!res.ok || body.errors || !body.data)
-      throw new Error(`Linear ${res.status}: ${JSON.stringify(body.errors ?? body)}`);
-    return body.data;
-  };
+  const gql = routineTransport(config.linearTokenCommand, fetchFn, timeoutMs);
   for (const r of routines) {
     try {
       const due = lastDue(r.schedule, now);
@@ -79,20 +65,15 @@ export async function createDueRoutines(config: Setup, fetchFn: typeof fetch, no
           `Linear lacks team ${config.team}, its Todo state, user ${config.runnerUser}, or label ${r.repo}`,
         );
       const date = `${due.getFullYear()}-${pad(due.getMonth() + 1)}-${pad(due.getDate())}`;
-      const created = await gql<{ issueCreate: { success: boolean } }>(
-        'mutation Create($input: IssueCreateInput!) { issueCreate(input: $input) { success } }',
-        {
-          input: {
-            teamId: team.id,
-            stateId: state.id,
-            delegateId: ids.users.nodes[0].id,
-            labelIds: [ids.issueLabels.nodes[0].id],
-            title: `${r.title} (${date})`,
-            description: `${r.prompt}\n\n${mark}`,
-          },
-        },
-      );
-      if (!created.issueCreate.success) throw new Error('Linear refused to create the issue');
+      const created = await issueCreate(gql, {
+        teamId: team.id,
+        stateId: state.id,
+        delegateId: ids.users.nodes[0].id,
+        labelIds: [ids.issueLabels.nodes[0].id],
+        title: `${r.title} (${date})`,
+        description: `${r.prompt}\n\n${mark}`,
+      });
+      if (!created) throw new Error('Linear refused to create the issue');
       console.log(`Routine ${r.name}: created the ${date} run`);
     } catch (error) {
       console.error(`Routine ${r.name}: failed; the next poll tries again`, error);

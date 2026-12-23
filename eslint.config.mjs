@@ -14,6 +14,25 @@ export const notOurs = globalIgnores([
   'extensions/interactive-subagents/',
 ]);
 
+const inRunner = (/** @type {string[]} */ ...names) => names.map((name) => `runner/${name}.ts`);
+const notCounted = inRunner('*.test', 'ledger', 'proof-media', 'review', 'slowdown', 'ticket');
+
+const bannedSyntax = [
+  {
+    home: 'linear-writes',
+    message: 'Make a Linear mutation an exported function of runner/linear-writes.ts, so the writes budget counts it.',
+    selectors: ['Literal[value=/\\bmutation\\b/]', 'TemplateElement[value.raw=/\\bmutation\\b/]'],
+  },
+];
+
+/** @returns {import('eslint').Linter.RulesRecord} */
+const banSyntaxOutside = (/** @type {string | undefined} */ home) => {
+  const bans = bannedSyntax
+    .filter((ban) => ban.home !== home)
+    .flatMap(({ message, selectors }) => selectors.map((selector) => ({ selector, message })));
+  return { 'no-restricted-syntax': bans.length ? ['error', ...bans] : 'off' };
+};
+
 export default defineConfig([
   notOurs,
   {
@@ -43,4 +62,20 @@ export default defineConfig([
       'max-depth': ['error', 3],
     },
   },
+  {
+    files: inRunner('*'),
+    ignores: notCounted,
+    rules: {
+      ...banSyntaxOutside(undefined),
+      'no-restricted-globals': [
+        'error',
+        {
+          checkGlobalObject: true,
+          globals: [{ name: 'fetch', message: 'Use the fetchFn that main passes in.' }],
+        },
+      ],
+    },
+  },
+  { files: inRunner('linear'), rules: { 'no-restricted-globals': 'off' } },
+  ...bannedSyntax.map(({ home }) => ({ files: inRunner(home), rules: banSyntaxOutside(home) })),
 ]);
