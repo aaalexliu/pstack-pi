@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { test } from 'node:test';
-import { configFields, read, tables } from './ledger.ts';
+import { entries, read } from './ledger.ts';
 
 const budget = JSON.parse(read('./budget.json')) as {
   counts: Record<string, number>;
@@ -10,15 +10,14 @@ const budget = JSON.parse(read('./budget.json')) as {
 const wayOut =
   'get Alex to raise it in the decision log of ~/dev/agent-memory/orchestration/README.md, then raise it in runner/budget.json';
 
-const counts: Record<string, { one: string; many: string; count: number }> = {
-  writes: { one: 'write or process', many: 'writes and processes in the ledger', count: tables.writes.length },
-  facts: { one: 'remembered fact', many: 'remembered facts in the ledger', count: tables.facts.length },
-  timers: { one: 'timer or schedule', many: 'timers and schedules in the ledger', count: tables.timers.length },
-  configFields: {
-    one: 'config field',
-    many: 'fields in the Config type of runner/runner.ts',
-    count: configFields().length,
+const counts: Record<keyof typeof entries, { one: string; many: string }> = {
+  writes: { one: 'write or process', many: 'writes and processes in runner/linear-writes.ts and runner/writes.ts' },
+  facts: {
+    one: 'remembered fact',
+    many: 'remembered facts in runner/state-files.ts, runner/memory.ts and runner/marks.ts',
   },
+  timers: { one: 'timer or schedule', many: 'timers and schedules in runner/timers.ts' },
+  configFields: { one: 'config field', many: 'fields in the Config type of runner/runner.ts' },
 };
 
 const prompts = readdirSync(new URL('./prompts/', import.meta.url)).map((name) => read(`./prompts/${name}`));
@@ -36,10 +35,11 @@ test('budget.json names exactly the counts and sizes this test measures', () => 
 });
 
 test('config.example.json shows every field of the Config type, so the field count is the real one', () => {
-  assert.deepEqual(Object.keys(JSON.parse(read('./config.example.json')) as object), configFields());
+  assert.deepEqual(Object.keys(JSON.parse(read('./config.example.json')) as object), entries.configFields);
 });
 
-for (const [key, { one, many, count }] of Object.entries(counts)) {
+for (const [key, { one, many }] of Object.entries(counts) as [keyof typeof entries, { one: string; many: string }][]) {
+  const count = entries[key].length;
   test(`${many} stay within the ${key} budget`, () => {
     assert.ok(
       count > 0,

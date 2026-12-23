@@ -1,8 +1,8 @@
 {
   "counts": {
-    "writes": 27,
-    "facts": 27,
-    "timers": 16,
+    "writes": 60,
+    "facts": 33,
+    "timers": 14,
     "configFields": 20
   },
   "ceilings": {

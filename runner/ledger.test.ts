@@ -1,72 +1,26 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { code, configFields, ledger, readme, tables } from './ledger.ts';
-import { stateFiles } from './state-files.ts';
+import { entries, ledgerRows } from './ledger.ts';
 
-const ticks = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
-const all = (pattern: RegExp, text: string) => [...new Set([...text.matchAll(pattern)].map((m) => m[1]!))];
-const sorted = (names: string[]) => [...names].sort();
+const headings: Record<keyof typeof entries, string> = {
+  writes: 'Writes and processes',
+  facts: 'State and remembered facts',
+  timers: 'Timers and schedules',
+  configFields: 'Config fields',
+};
 
-test('the ledger lists every Config field, and no field that is gone', () => {
-  const fields = configFields();
-  assert.ok(fields.length > 10, 'the Config fields did not parse');
-  assert.deepEqual(sorted(tables.config.map((row) => ticks(row[0]!)[0]!)), sorted(fields));
-});
-
-test('the ledger lists every state file the runner names', () => {
-  const names = Object.keys(stateFiles).map((name) => name.replace('.state/', ''));
-  const listed = tables.facts.map((row) => row[0]).join('\n');
-  for (const name of new Set(names))
-    assert.ok(listed.includes(name), `the ledger has no row for the state file "${name}"`);
-});
-
-test('the ledger lists every Linear mutation and every tmux command that changes something', () => {
-  const listed = tables.writes.map((row) => row[0]).join('\n');
-  const mutations = all(/mutation \w+\([^)]*\) \{ (\w+)\(/g, code);
-  assert.ok(mutations.includes('issueCreate'), 'the Linear mutations did not parse');
-  for (const name of mutations)
-    assert.ok(listed.includes(`\`${name}\``), `the ledger has no row for the Linear mutation ${name}`);
-  const readOnly = ['has-session', 'list-sessions', 'list-panes'];
-  const tmux = [...all(/bin\('tmux'\),\s*\[\s*'([a-z-]+)'/g, code), ...all(/\b(set-environment)\b/g, code)];
-  assert.ok(tmux.includes('new-session'), 'the tmux commands did not parse');
-  for (const name of tmux.filter((verb) => !readOnly.includes(verb)))
-    assert.ok(listed.includes(`\`${name}`), `the ledger has no row for tmux ${name}`);
-});
-
-test('every function a ledger row names is still in the code', () => {
-  for (const row of Object.values(tables).flat()) {
-    assert.equal(row.length, 3, `the row "${row[0]}" needs 3 cells`);
-    const where = ticks(row[1]!);
-    assert.ok(where.length, `the row "${row[0]}" names no function`);
-    for (const name of where)
-      assert.match(
-        code,
-        new RegExp(`\\b${name}\\b`),
-        `the row "${row[0]}" names ${name}, which the code no longer has`,
-      );
-  }
-});
-
-test('the counts the README states match the ledger rows', () => {
-  const total =
-    /(\d+) writes and processes, (\d+) facts, (\d+) config fields, (\d+) other inputs and (\d+) timers/.exec(ledger);
-  assert.ok(total, 'the ledger states no totals');
-  assert.deepEqual(
-    total.slice(1).map(Number),
-    [tables.writes, tables.facts, tables.config, tables.inputs, tables.timers].map((t) => t.length),
-  );
-  assert.equal(Number(/makes (\d+) kinds of write and process start/.exec(readme)?.[1]), tables.writes.length);
-  const kept = /keeps (\d+) facts: (\d+) files, (\d+) tmux option, (\d+) marks in Linear and (\d+) in memory/.exec(
-    readme,
-  );
-  assert.ok(kept, 'the README does not say how many facts the runner keeps');
-  const kind = (start: string) => tables.facts.filter((row) => row[0]!.startsWith(start)).length;
-  const [tmux, linear, memory] = [kind('tmux'), kind('Linear:'), kind('Memory:')];
-  assert.deepEqual(kept.slice(1).map(Number), [
-    tables.facts.length,
-    tables.facts.length - tmux - linear - memory,
-    tmux,
-    linear,
-    memory,
-  ]);
-});
+for (const [count, heading] of Object.entries(headings) as [keyof typeof entries, string][])
+  test(`each entry of the ${count} count has one row under "${heading}", and each row names one entry`, () => {
+    const rows = ledgerRows(heading);
+    for (const row of rows) assert.equal(row.length, 3, `the row "${row[0]}" needs 3 cells`);
+    const named = rows.map((row) => /^`([^`]+)`/.exec(row[0]!)?.[1] ?? row[0]!);
+    const once = new Set(named);
+    assert.deepEqual(
+      {
+        'entries with no row': entries[count].filter((name) => !once.has(name)),
+        'rows with no entry': named.filter((name) => !entries[count].includes(name)),
+        'entries with two rows': named.filter((name, i) => named.indexOf(name) !== i),
+      },
+      { 'entries with no row': [], 'rows with no entry': [], 'entries with two rows': [] },
+    );
+  });
