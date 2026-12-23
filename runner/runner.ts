@@ -49,8 +49,9 @@ import {
   heldPi,
   investigatorPi,
   leadPi,
+  makeCheckoutsFolder,
+  makeGitInfoFolder,
   makeNoRepoFolder,
-  makeParentFolder,
   ping,
   removeFailedCopy,
   scriptTokenCommand,
@@ -463,7 +464,7 @@ async function makeCheckout({ config, linear }: Ctx, repo: Repo, w: Work): Promi
   if (!existsSync(w.dir)) {
     await gitFetch('spawn', repo.path, 'origin', repo.base);
     await gitPruneWorktrees('spawn', repo.path);
-    makeParentFolder(w.dir);
+    makeCheckoutsFolder(w.dir);
     const known =
       (await gitRevParse('spawnResult', repo.path, '--verify', '--quiet', `refs/heads/${w.branch}`)).code === 0;
     await gitAddWorktree(repo.path, ...(known ? [w.dir, w.branch] : ['-b', w.branch, w.dir, `origin/${repo.base}`]));
@@ -474,7 +475,7 @@ async function makeCheckout({ config, linear }: Ctx, repo: Repo, w: Work): Promi
     'exclude',
   );
   if (!existsSync(exclude) || !readFileSync(exclude, 'utf8').split('\n').includes('.runner/')) {
-    makeParentFolder(exclude);
+    makeGitInfoFolder(exclude);
     excludeRunnerFolder(exclude);
   }
   mkdirSync(path.join(w.dir, '.runner'), { recursive: true });

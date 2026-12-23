@@ -16,10 +16,14 @@ import {
   gitResetBisect,
   gitRevParse,
   gitSetOrigin,
-  makeParentFolder,
+  makeCheckoutsFolder,
+  makeSeedsFolder,
   npmCi,
   removeCopiedRunnerFolder,
-  removeCopiedGitState,
+  removeCopiedSequence,
+  removeCopiedWorktrees,
+  removeCopiedPatches,
+  removeCopiedRebase,
   removeFailedInstall,
   removeStaleSeed,
 } from './writes.ts';
@@ -61,7 +65,7 @@ export async function refreshSeed(repo: Repo, seed: string) {
   const origin = await gitGetOrigin('execFile', repo.path);
   if (!existsSync(path.join(seed, '.git')) || (await gitGetOrigin('execFile', seed).catch(() => '')) !== origin) {
     removeStaleSeed(seed);
-    makeParentFolder(seed);
+    makeSeedsFolder(seed);
     await gitClone(repo.base, repo.path, seed);
     await gitConfig(seed, 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*');
     await gitSetOrigin(seed, origin);
@@ -85,11 +89,13 @@ export async function refreshSeed(repo: Repo, seed: string) {
 }
 
 export async function copyCheckout(src: string, dir: string, branch: string, base: string) {
-  makeParentFolder(dir);
+  makeCheckoutsFolder(dir);
   await copyFolder(src, dir);
   removeCopiedRunnerFolder(dir);
-  for (const state of ['worktrees', 'rebase-merge', 'rebase-apply', 'sequencer'] as const)
-    removeCopiedGitState(dir, state);
+  removeCopiedWorktrees(dir);
+  removeCopiedRebase(dir);
+  removeCopiedPatches(dir);
+  removeCopiedSequence(dir);
   const from = await gitRevParse('execFile', dir, 'HEAD');
   await gitFetch('execFile', dir, '-q', 'origin', base);
   const pushed = await succeeds(

@@ -201,8 +201,13 @@ export const removeFailedInstall = (seed: string) => removeNow(path.join(seed, '
 
 export const removeCopiedRunnerFolder = (dir: string) => removeNow(path.join(dir, '.runner'));
 
-export const removeCopiedGitState = (dir: string, state: 'worktrees' | 'rebase-merge' | 'rebase-apply' | 'sequencer') =>
-  removeNow(path.join(dir, '.git', state));
+export const removeCopiedWorktrees = (dir: string) => removeNow(path.join(dir, '.git', 'worktrees'));
+
+export const removeCopiedRebase = (dir: string) => removeNow(path.join(dir, '.git', 'rebase-merge'));
+
+export const removeCopiedPatches = (dir: string) => removeNow(path.join(dir, '.git', 'rebase-apply'));
+
+export const removeCopiedSequence = (dir: string) => removeNow(path.join(dir, '.git', 'sequencer'));
 
 export const removeFailedCopy = (dir: string) => removeNow(dir);
 
@@ -210,7 +215,13 @@ export const renameClosedFolder = (dir: string, going: string) => rename(dir, go
 
 export const removeClosedFolder = (going: string) => rm(going, { recursive: true, force: true });
 
-export const makeParentFolder = (dir: string) => mkdirSync(path.dirname(dir), { recursive: true });
+const makeParent = (dir: string) => mkdirSync(path.dirname(dir), { recursive: true });
+
+export const makeSeedsFolder = (seed: string) => makeParent(seed);
+
+export const makeCheckoutsFolder = (checkout: string) => makeParent(checkout);
+
+export const makeGitInfoFolder = (exclude: string) => makeParent(exclude);
 
 export const makeNoRepoFolder = (dir: string) => mkdirSync(path.join(dir, '.runner'), { recursive: true });
 
