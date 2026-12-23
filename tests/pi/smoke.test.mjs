@@ -256,10 +256,7 @@ for (const name of exactExpansionSkills) {
       assert.ok(system.includes(join(run.paths.package, 'skills/poteto-mode/SKILL.md')));
     }
     const request = run.provider?.decodedRequests[0];
-    const tools =
-      request && Array.isArray(request.tools)
-        ? request.tools.map((/** @type {any} */ tool) => tool.function.name).sort()
-        : [];
+    const tools = request && Array.isArray(request.tools) ? request.tools.map((tool) => tool.function.name).sort() : [];
     t.diagnostic(
       JSON.stringify({
         name,

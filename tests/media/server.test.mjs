@@ -53,9 +53,11 @@ test('the token page and feed expose only current files, with conditional pollin
   assert.equal(await head.text(), '');
   assert.equal(Number(head.headers.get('content-length')) > 0, true);
   const first = await request('feed.json');
-  const json = /** @type {any} */ (await first.json());
+  const json = /** @type {{ revision: string, turns: { replyId: string, reply: string, items: object[] }[] }} */ (
+    await first.json()
+  );
   assert.deepEqual(
-    json.turns.map((/** @type {any} */ turn) => turn.replyId),
+    json.turns.map((turn) => turn.replyId),
     ['second', 'first'],
   );
   assert.equal(json.turns[0].reply, 'Second reply');

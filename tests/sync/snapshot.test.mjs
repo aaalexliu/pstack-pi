@@ -300,7 +300,9 @@ test('import validates staged omitted bytes and lock bytes before promotion', as
     const corruptStage = async (filename, data, options) =>
       originalWrite(
         filename,
-        String(filename).includes('/content/') && String(filename).endsWith(suffix) ? 'corrupt stage' : data,
+        typeof filename === 'string' && filename.includes('/content/') && filename.endsWith(suffix)
+          ? 'corrupt stage'
+          : data,
         options,
       );
     const mocked = t.mock.method(fs, 'writeFile', corruptStage);
@@ -406,7 +408,8 @@ test('import abort during staging preserves the previous snapshot and lock', asy
   /** @type {typeof fs.writeFile} */
   const abortStage = async (filename, data, options) => {
     await originalWrite(filename, data, options);
-    if (String(filename).includes('/content/vendor/')) controller.abort(new Error('fixture import interruption'));
+    if (typeof filename === 'string' && filename.includes('/content/vendor/'))
+      controller.abort(new Error('fixture import interruption'));
   };
   const mocked = t.mock.method(fs, 'writeFile', abortStage);
   syncBuiltinESMExports();

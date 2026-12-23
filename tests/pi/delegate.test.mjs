@@ -5,14 +5,14 @@ import path from 'node:path';
 import test from 'node:test';
 import { runPiSmoke } from './runner.mjs';
 
-/** @param {Record<string, unknown>} request */
+/** @param {import('./provider.mjs').WireRequest} request */
 function toolNames(request) {
   if (request.tools === undefined) return [];
   assert.ok(Array.isArray(request.tools));
   return request.tools.map((tool) => tool.function.name).sort();
 }
 
-/** @param {Record<string, unknown>} request @param {string} id */
+/** @param {import('./provider.mjs').WireRequest} request @param {string} id */
 function toolResult(request, id) {
   assert.ok(Array.isArray(request.messages));
   const result = request.messages.find((message) => message.role === 'tool' && message.tool_call_id === id);
@@ -21,7 +21,7 @@ function toolResult(request, id) {
 }
 
 /** A child gets the agent's tools, its own checklist, and the two control tools, but no delegation. */
-/** @param {Record<string, unknown>} request @param {string[]} builtins */
+/** @param {import('./provider.mjs').WireRequest} request @param {string[]} builtins */
 function assertChild(request, builtins) {
   assert.deepEqual(toolNames(request), [...builtins, 'caller_ping', 'pstack_todo', 'subagent_done'].sort());
   const text = JSON.stringify(request);
@@ -125,9 +125,10 @@ test('packed real parent waits for a headless child of a bundled agent, then kee
       assert.deepEqual(run.diagnostics, []);
       const [end] = subagentEnds(run);
       assert.ok(end && end.isError === false);
-      const text = /** @type {any} */ (end.result).content[0].text;
+      const result = /** @type {{ content: { text: string }[], details: { status: string } }} */ (end.result);
+      const text = result.content[0].text;
       assert.match(text, /^resolved-model: pi-fixture\/pi-smoke-model\nsession-id: \S+\nsession-path: \S+\.jsonl\n/);
-      assert.equal(/** @type {any} */ (end.result).details.status, 'finished');
+      assert.equal(result.details.status, 'finished');
       const pid = Number(childProcesses[0].trim().split(/\s+/)[0]);
       assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
     },
@@ -190,7 +191,7 @@ test('a user agent overrides the bundled one by name and runs in a subdirectory 
         },
       ],
     },
-    verify: async (run) => {
+    verify: (run) => {
       const [end] = subagentEnds(run);
       assert.equal(end?.isError, false);
     },

@@ -6,6 +6,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { parseJson } from '../../scripts/json.mjs';
 import { importUpstream, relockUpstream, syncUpstream } from '../../scripts/sync-upstream.mjs';
 import { fixture, snapshot } from './fixture.mjs';
 
@@ -102,10 +103,9 @@ for (const first of ['import', 'relock']) {
     await assert.rejects(lstat(path.join(f.outputRoot, lockName)), { code: 'ENOENT' });
     const second = cli(first === 'import' ? f.args.relock : f.args.import);
     assert.equal(second.status, 0, second.stderr);
-    assert.equal(
-      JSON.parse(await readFile(path.join(f.outputRoot, 'sync/upstream.lock.json'), 'utf8')).commit,
-      f.lock.commit,
-    );
+    /** @type {{ commit: string }} */
+    const lock = parseJson(await readFile(path.join(f.outputRoot, 'sync/upstream.lock.json'), 'utf8'));
+    assert.equal(lock.commit, f.lock.commit);
     assert.equal(cli(f.args.sync).status, 0);
     assert.equal(cli(f.args.check).status, 0);
   });

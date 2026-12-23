@@ -1,5 +1,9 @@
 import { appendFileSync } from 'node:fs';
 import http from 'node:http';
+import { parseJson } from '../../../scripts/json.mjs';
+
+/** @typedef {{ type: string, text?: string, name?: string }} Part */
+/** @typedef {{ role?: string, content: string | Part[] }} Message */
 
 /**
  * Loopback stand-in for the Anthropic Messages API. Each reply names the login that
@@ -26,12 +30,14 @@ http
           : /DEFAULT/u.test(key)
             ? 'default'
             : 'unknown';
-      /** @type {{ model?: string, messages?: Array<{ role?: string, content: unknown }> }} */
-      let parsed = {};
+      /** @type {{ model?: string, messages?: Message[] }} */
+      let parsed;
       try {
-        parsed = JSON.parse(body);
-      } catch {}
-      /** @param {{ role?: string, content: unknown }} [message] @returns {Array<{ type: string, text?: string, name?: string }>} */
+        parsed = parseJson(body);
+      } catch {
+        parsed = {};
+      }
+      /** @param {Message} [message] @returns {Part[]} */
       const parts = (message) =>
         Array.isArray(message?.content) ? message.content : [{ type: 'text', text: String(message?.content ?? '') }];
       const blocks = parts(parsed.messages?.at(-1));

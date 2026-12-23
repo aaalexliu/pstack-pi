@@ -9,12 +9,12 @@ import { startConcurrentProvider } from './concurrent-provider.mjs';
 import { FIXTURE_MODEL } from './provider.mjs';
 import { ProductionObserver } from './production-observer.mjs';
 
-/** @param {Record<string, unknown>} request */
+/** @param {import('./provider.mjs').WireRequest} request */
 function tools(request) {
   assert.ok(Array.isArray(request.tools));
   return request.tools.map((tool) => tool.function.name);
 }
-/** @param {Record<string, unknown>} request @param {string} id */
+/** @param {import('./provider.mjs').WireRequest} request @param {string} id */
 function result(request, id) {
   assert.ok(Array.isArray(request.messages));
   const message = request.messages.find((message) => message.role === 'tool' && message.tool_call_id === id);
@@ -188,7 +188,7 @@ test(
           {
             model: FIXTURE_MODEL,
             reply: /** @type {const} */ ({ kind: 'text', text: index === 0 ? 'Leaf one.' : 'Leaf two.' }),
-            check: async (/** @type {Record<string, unknown>} */ request) => {
+            check: async (/** @type {import('./provider.mjs').WireRequest} */ request) => {
               assert.ok(!tools(request).includes('subagent'));
               arrived.add(marker);
               const deadline = Date.now() + 4000;
@@ -324,7 +324,7 @@ test(
           [true, false, false, false, false, false, false, false],
         );
         assert.deepEqual(
-          ends.map((event) => /** @type {any} */ (event?.result).details.task),
+          ends.map((event) => /** @type {{ details: { task: string } } | undefined} */ (event?.result)?.details.task),
           tasks.map((task) => task.task),
         );
         assert.equal(observer.peakLivePi, 5);

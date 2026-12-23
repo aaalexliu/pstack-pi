@@ -4,6 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { crc32, deflateSync } from 'node:zlib';
+import { parseJson } from '../../scripts/json.mjs';
 import { runPiSmoke } from './runner.mjs';
 import { FIXTURE_KEY, FIXTURE_MODEL } from './provider.mjs';
 
@@ -53,7 +54,8 @@ test('packed real Pi shows the read images a codemode script prints as text, wit
     setup: async (paths) => {
       for (const [index, name] of names.entries()) await writeFile(join(paths.cwd, name), pngs[index]);
       const settingsPath = join(paths.profile, 'settings.json');
-      const settings = JSON.parse(await readFile(settingsPath, 'utf8'));
+      /** @type {object} */
+      const settings = parseJson(await readFile(settingsPath, 'utf8'));
       await writeFile(settingsPath, JSON.stringify({ ...settings, defaultTools: ['+codemode'] }));
     },
     configureModels: async (paths, baseUrl) => {
@@ -86,9 +88,7 @@ test('packed real Pi shows the read images a codemode script prints as text, wit
           reply: { kind: 'text', text: expected },
           check: (request) => {
             assert.ok(Array.isArray(request.messages));
-            const after = request.messages.slice(
-              request.messages.findIndex((/** @type {any} */ message) => message.role === 'tool'),
-            );
+            const after = request.messages.slice(request.messages.findIndex((message) => message.role === 'tool'));
             const result = after[0];
             assert.equal(result.tool_call_id, 'script');
             const text = typeof result.content === 'string' ? result.content : JSON.stringify(result.content);

@@ -13,6 +13,13 @@ const png = Buffer.from(
   'base64',
 );
 const plain = { fg: (/** @type {string} */ _color, /** @type {string} */ text) => text };
+/** @typedef {import('../../extensions/media/media.ts').MediaItem} MediaItem */
+/** @typedef {{ replyId: string, at: string, items: MediaItem[], skipped?: string[] }} Turn */
+/** @typedef {ReturnType<typeof reply> | { type: 'custom', customType: string, data: Turn }} Entry */
+/** @typedef {(event: object, ctx: object) => unknown} Hook */
+/** @typedef {(entry: object | undefined, options: { expanded?: boolean }, theme: typeof plain) => import('@earendil-works/pi-tui').Container} Render */
+
+/** @type {Set<{ shutdown: () => unknown }>} */
 const active = new Set();
 afterEach(async () => {
   for (const session of active) await session.shutdown();
@@ -22,7 +29,7 @@ afterEach(async () => {
 /** @param {string} text @param {string} [id] */
 function reply(text, id = 'reply-1') {
   return {
-    type: 'message',
+    type: /** @type {const} */ ('message'),
     id,
     message: {
       role: 'assistant',
@@ -34,26 +41,26 @@ function reply(text, id = 'reply-1') {
   };
 }
 
-/** @param {string} root @param {string} cwd @param {{mode?: string, branch?: any[], limit?: number, renderer?: boolean}} [options] */
+/** @param {string} root @param {string} cwd @param {{mode?: string, branch?: Entry[], limit?: number, renderer?: boolean}} [options] */
 function harness(root, cwd, { mode = 'tui', branch = [], limit = 1024 ** 3, renderer = true } = {}) {
-  /** @type {Map<string, Function>} */
+  /** @type {Map<string, Hook>} */
   const handlers = new Map();
-  /** @type {Map<string, Function>} */
+  /** @type {Map<string, Render>} */
   const renderers = new Map();
   /** @type {string[]} */
   const rules = [];
   const pi = {
-    on(/** @type {string} */ name, /** @type {Function} */ handler) {
+    on(/** @type {string} */ name, /** @type {Hook} */ handler) {
       handlers.set(name, handler);
     },
-    exec: async () => ({ code: 1, stdout: '', stderr: '' }),
-    registerCommand(/** @type {string} */ _name, /** @type {any} */ _definition) {},
-    appendEntry(/** @type {string} */ customType, /** @type {any} */ data) {
+    exec: () => Promise.resolve({ code: 1, stdout: '', stderr: '' }),
+    registerCommand() {},
+    appendEntry(/** @type {string} */ customType, /** @type {Turn} */ data) {
       branch.push({ type: 'custom', customType, data });
     },
     ...(renderer
       ? {
-          registerEntryRenderer(/** @type {string} */ name, /** @type {Function} */ render) {
+          registerEntryRenderer(/** @type {string} */ name, /** @type {Render} */ render) {
             renderers.set(name, render);
           },
         }
@@ -75,7 +82,9 @@ function harness(root, cwd, { mode = 'tui', branch = [], limit = 1024 ** 3, rend
       return handlers.get('session_shutdown')?.({}, ctx);
     },
     turns() {
-      return branch.filter((entry) => entry.customType === mediaEntryType).map((entry) => entry.data);
+      return branch.flatMap((entry) =>
+        entry.type === 'custom' && entry.customType === mediaEntryType ? [entry.data] : [],
+      );
     },
   };
   active.add(session);
@@ -111,12 +120,12 @@ test('one settled reply keeps the before/after pair, video and PDF in citation o
   const turn = pi.turns()[0];
   assert.equal(turn.replyId, 'reply-1');
   assert.deepEqual(
-    turn.items.map((/** @type {any} */ item) => item.path),
+    turn.items.map((item) => item.path),
     ['before.png', 'after.jpg', 'clip.mp4', 'report.pdf'].map((name) => join(cwd, name)),
   );
   assert.ok(!Number.isNaN(Date.parse(turn.at)));
   assert.deepEqual(
-    turn.items.map((/** @type {any} */ item) => [item.kind, item.mime, item.caption, item.name]),
+    turn.items.map((item) => [item.kind, item.mime, item.caption, item.name]),
     [
       ['image', 'image/png', 'before', 'before.png'],
       ['image', 'image/jpeg', 'after', 'after.jpg'],
@@ -150,7 +159,7 @@ test('citations include inline code and bare paths but not fenced code, URLs, or
   const pi = harness(store, cwd, { branch: [reply(text)] });
   await pi.settle();
   assert.deepEqual(
-    pi.turns()[0].items.map((/** @type {any} */ item) => [item.name, item.caption]),
+    pi.turns()[0].items.map((item) => [item.name, item.caption]),
     [
       ['one.webp', 'one.webp'],
       ['two.gif', 'two.gif'],
@@ -174,7 +183,7 @@ test('tilde paths resolve from HOME, relative paths resolve from cwd, and first 
   });
   await pi.settle();
   assert.deepEqual(
-    pi.turns()[0].items.map((/** @type {any} */ item) => [item.name, item.caption]),
+    pi.turns()[0].items.map((item) => [item.name, item.caption]),
     [
       ['home.png', 'Home'],
       ['child.png', 'child.png'],
@@ -202,7 +211,7 @@ test('the supported formats get their expected MIME types and other extensions a
   });
   await pi.settle();
   assert.deepEqual(
-    pi.turns()[0].items.map((/** @type {any} */ item) => [item.kind, item.mime]),
+    pi.turns()[0].items.map((item) => [item.kind, item.mime]),
     formats.map(([, kind, mime]) => [kind, mime]),
   );
 });
@@ -240,7 +249,7 @@ test('size limit and non-regular files are skipped and named', async (t) => {
   assert.ok(render);
   assert.match(render(pi.branch.at(-1), {}, plain).render(120)[0], /skipped: large.png, directory.pdf/u);
   assert.deepEqual(
-    pi.turns()[0].items.map((/** @type {any} */ item) => item.name),
+    pi.turns()[0].items.map((item) => item.name),
     ['small.png'],
   );
   pi.branch.push(reply('./large.png', 'reply-2'));
@@ -287,26 +296,22 @@ test('renderer shows only the header without images and bounded thumbnails with 
   t.after(() => setCapabilities(original));
   setCapabilities({ images: null, trueColor: false, hyperlinks: false });
   const off = render(entry, { expanded: false }, plain);
-  assert.equal(off.children.filter((/** @type {any} */ child) => child instanceof Image).length, 0);
+  assert.equal(off.children.filter((child) => child instanceof Image).length, 0);
   assert.match(off.render(160).join('\n'), /↗ http:\/\/127\.0\.0\.1:\d+\/[\w-]+\/#turn-reply-1/u);
   assert.match(off.render(160)[0], /▣ .*5 files: A, b.png, c.png, d.png, e.png/u);
   setCapabilities({ images: 'kitty', trueColor: true, hyperlinks: true });
   const on = render(entry, { expanded: false }, plain);
-  assert.equal(on.children.filter((/** @type {any} */ child) => child instanceof Image).length, 4);
+  assert.equal(on.children.filter((child) => child instanceof Image).length, 4);
   assert.match(on.render(80).join('\n'), /\+1 more/u);
   const all = render(entry, { expanded: true }, plain);
-  assert.equal(all.children.filter((/** @type {any} */ child) => child instanceof Image).length, 5);
+  assert.equal(all.children.filter((child) => child instanceof Image).length, 5);
   assert.doesNotMatch(all.render(80).join('\n'), /more/u);
   setCapabilities({ images: null, trueColor: false, hyperlinks: false });
   const narrow = render(entry, { expanded: false }, plain).render(30);
   assert.doesNotMatch(narrow[0], /e\.png/u);
   assert.match(narrow[1], /^ ↗ /u);
   assert.match(render(entry, { expanded: true }, plain).render(30).join(' '), /e\.png/u);
-  assert.ok(
-    on.children
-      .filter((/** @type {any} */ child) => child instanceof Image)
-      .every((/** @type {Image} */ image) => image.render(80).length <= 14),
-  );
+  assert.ok(on.children.filter((child) => child instanceof Image).every((image) => image.render(80).length <= 14));
   await rm(join(store, pi.turns()[0].items[0].object));
   const missing = render(entry, { expanded: false }, plain);
   assert.match(missing.render(200)[0], /A \(missing\)/u);
@@ -332,7 +337,7 @@ test('a symlinked file is saved and an unreadable file is skipped without droppi
   await pi.settle();
   const [turn] = pi.turns();
   assert.deepEqual(
-    turn.items.map((/** @type {any} */ item) => item.name),
+    turn.items.map((item) => item.name),
     ['link.png'],
   );
   assert.deepEqual(turn.skipped, ['locked.png']);
@@ -353,7 +358,7 @@ test('Markdown destinations keep parentheses and a longer extension is not cut t
   });
   await pi.settle();
   assert.deepEqual(
-    pi.turns()[0].items.map((/** @type {any} */ item) => [item.caption, item.name]),
+    pi.turns()[0].items.map((item) => [item.caption, item.name]),
     [
       ['plot', 'plot(1).png'],
       ['nested', 'plot(outer(1)).png'],
@@ -362,7 +367,7 @@ test('Markdown destinations keep parentheses and a longer extension is not cut t
   pi.branch.push(reply(`then ${join(cwd, 'a.png')}.`, 'reply-2'));
   await pi.settle();
   assert.deepEqual(
-    pi.turns()[1].items.map((/** @type {any} */ item) => item.name),
+    pi.turns()[1].items.map((item) => item.name),
     ['a.png'],
   );
 });

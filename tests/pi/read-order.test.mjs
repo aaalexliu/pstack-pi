@@ -2,12 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runPiSmoke } from './runner.mjs';
 
-/** @param {Record<string, unknown>} request @param {string} id */
+/** @param {import('./provider.mjs').WireRequest} request @param {string} id */
 function toolResult(request, id) {
   assert.ok(Array.isArray(request.messages));
-  const result = request.messages.find(
-    (/** @type {any} */ message) => message.role === 'tool' && message.tool_call_id === id,
-  );
+  const result = request.messages.find((message) => message.role === 'tool' && message.tool_call_id === id);
   assert.ok(result, `Missing tool result ${id}`);
   return typeof result.content === 'string' ? result.content : JSON.stringify(result.content);
 }

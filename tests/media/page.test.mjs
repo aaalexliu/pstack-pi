@@ -61,7 +61,7 @@ class FakeElement {
 }
 
 /** Runs the real page script against a fake DOM and a feed with one turn. */
-async function render(/** @type {any[]} */ items) {
+async function render(/** @type {object[]} */ items) {
   const html = await readFile(new URL('../../extensions/media/page.html', import.meta.url), 'utf8');
   const script = html.slice(html.indexOf('<script>') + 8, html.indexOf('</script>'));
   const body = new FakeElement('body');
@@ -88,7 +88,8 @@ async function render(/** @type {any[]} */ items) {
     ResizeObserver: class {
       observe() {}
     },
-    fetch: async () => ({ ok: true, status: 200, headers: { get: () => '1' }, json: async () => feed }),
+    fetch: () =>
+      Promise.resolve({ ok: true, status: 200, headers: { get: () => '1' }, json: () => Promise.resolve(feed) }),
   });
   await new Promise((resolve) => setTimeout(resolve, 10));
   return { main: byId.main, body };
@@ -116,8 +117,9 @@ test('a caption shows the file name once when the alt text is the file name', as
     ['Home screen', 'home.png', 'Copy path'],
     ['blank.png', 'Copy path'],
   ]);
-  /** @type {any} */ (main.all('img')[0]).onclick();
+  const images = /** @type {(FakeElement & { onclick: () => void })[]} */ (main.all('img'));
+  images[0].onclick();
   assert.match(body.all('span').at(-1)?.textContent ?? '', /^demo\.png · 1\/3 · /u);
-  /** @type {any} */ (main.all('img')[1]).onclick();
+  images[1].onclick();
   assert.match(body.all('span').at(-1)?.textContent ?? '', /^Home screen · home\.png · 2\/3 · /u);
 });

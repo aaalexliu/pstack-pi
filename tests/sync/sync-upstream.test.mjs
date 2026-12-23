@@ -83,7 +83,9 @@ test('staging validation rejects corrupt bytes before any root promotion', async
   const corruptStage = async (filename, data, options) =>
     originalWrite(
       filename,
-      String(filename).includes('/content/agents/shared/run.sh') ? 'corrupt staged bytes' : data,
+      typeof filename === 'string' && filename.includes('/content/agents/shared/run.sh')
+        ? 'corrupt staged bytes'
+        : data,
       options,
     );
   const mocked = t.mock.method(fs, 'writeFile', corruptStage);
@@ -108,7 +110,8 @@ test('abort during staging leaves prior output and native files unchanged', asyn
   /** @type {typeof fs.writeFile} */
   const abortAfterStage = async (filename, data, options) => {
     const written = await originalWrite(filename, data, options);
-    if (String(filename).includes('/content/')) controller.abort(new Error('fixture interruption'));
+    if (typeof filename === 'string' && filename.includes('/content/'))
+      controller.abort(new Error('fixture interruption'));
     return written;
   };
   const mocked = t.mock.method(fs, 'writeFile', abortAfterStage);

@@ -14,9 +14,17 @@ const plain = {
 
 /** @param {string} text */
 const reply = (text, stopReason = 'stop') => ({ role: 'assistant', content: [{ type: 'text', text }], stopReason });
-/** @param {string} role @param {any} content */
+/** @typedef {{ handler: (args: string, ctx: object) => Promise<void> }} Command */
+/** @typedef {(entry: object, options: object, theme: object) => import('@earendil-works/pi-tui').Text} Render */
+/** @typedef {(event: object, ctx: object) => void} Hook */
+/** @typedef {ReturnType<typeof reply>} Reply */
+/** @typedef {{ model: typeof opus, context: { messages: { content: string }[] }, options: { signal: AbortSignal } }} Call */
+/** @typedef {{ type: 'message', message: object } | { type: 'custom', customType: string, data: { text: string } }} Entry */
+
+/** @param {string} role @param {string | object[]} content @returns {Entry} */
 const message = (role, content) => ({ type: 'message', message: { role, content } });
 
+/** @returns {Entry[]} */
 const conversation = () => [
   message('user', 'commit and push the dotfiles'),
   message('assistant', [
@@ -32,7 +40,7 @@ const conversation = () => [
 
 /**
  * A fake Pi with one session whose branch grows as entries are appended.
- * @param {{ mode?: string, idle?: boolean, branch?: any[], answer?: (call: any) => any }} options
+ * @param {{ mode?: string, idle?: boolean, branch?: Entry[], answer?: (call: Call) => Reply | Promise<Reply> }} options
  */
 function harness({
   mode = 'tui',
@@ -40,13 +48,13 @@ function harness({
   branch = conversation(),
   answer = () => reply('The goal was to push the dotfiles, and it is done. Next, run the rebuild.'),
 } = {}) {
-  /** @type {Map<string, Function[]>} */
+  /** @type {Map<string, Hook[]>} */
   const handlers = new Map();
-  /** @type {Map<string, any>} */
+  /** @type {Map<string, Command>} */
   const commands = new Map();
-  /** @type {Map<string, Function>} */
+  /** @type {Map<string, Render>} */
   const renderers = new Map();
-  /** @type {any[]} */
+  /** @type {Call[]} */
   const calls = [];
   /** @type {string[]} */
   const notes = [];
@@ -61,10 +69,14 @@ function harness({
       find: (/** @type {string} */ provider, /** @type {string} */ id) =>
         [opus, haiku].find((m) => m.provider === provider && m.id === id),
       hasConfiguredAuth: () => true,
-      async complete(/** @type {any} */ model, /** @type {any} */ context, /** @type {any} */ options) {
+      async complete(
+        /** @type {Call['model']} */ model,
+        /** @type {Call['context']} */ context,
+        /** @type {Call['options']} */ options,
+      ) {
         const call = { model, context, options };
         calls.push(call);
-        return answer(call);
+        return await answer(call);
       },
     },
     sessionManager: { getBranch: () => branch },
@@ -75,22 +87,22 @@ function harness({
     },
   };
   const pi = {
-    on(/** @type {string} */ type, /** @type {Function} */ handler) {
+    on(/** @type {string} */ type, /** @type {Hook} */ handler) {
       handlers.set(type, [...(handlers.get(type) ?? []), handler]);
     },
-    registerCommand(/** @type {string} */ name, /** @type {any} */ command) {
+    registerCommand(/** @type {string} */ name, /** @type {Command} */ command) {
       commands.set(name, command);
     },
-    registerEntryRenderer(/** @type {string} */ type, /** @type {Function} */ renderer) {
+    registerEntryRenderer(/** @type {string} */ type, /** @type {Render} */ renderer) {
       renderers.set(type, renderer);
     },
     getSessionName: () => 'Committing current changes',
-    appendEntry(/** @type {string} */ customType, /** @type {any} */ data) {
+    appendEntry(/** @type {string} */ customType, /** @type {{ text: string }} */ data) {
       branch.push({ type: 'custom', customType, data });
     },
   };
   recap(/** @type {any} */ (pi));
-  const emit = (/** @type {string} */ type, /** @type {any} */ event = {}) => {
+  const emit = (/** @type {string} */ type, /** @type {object} */ event = {}) => {
     for (const handler of handlers.get(type) ?? []) handler({ type, ...event }, ctx);
   };
   emit('session_start', { reason: 'startup' });
@@ -101,8 +113,15 @@ function harness({
     statuses,
     emit,
     renderers,
-    recaps: () => branch.filter((entry) => entry.customType === recapEntryType).map((entry) => entry.data.text),
-    run: (/** @type {string} */ name) => commands.get(name).handler('', ctx),
+    recaps: () =>
+      branch.flatMap((entry) =>
+        entry.type === 'custom' && entry.customType === recapEntryType ? [entry.data.text] : [],
+      ),
+    run(/** @type {string} */ name) {
+      const command = commands.get(name);
+      assert.ok(command);
+      return command.handler('', ctx);
+    },
   };
 }
 
@@ -144,7 +163,7 @@ test('typing, a shell command, or a new run before the delay cancels the recap',
 
 test('typing while the recap is being written drops it', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  /** @type {(value: any) => void} */
+  /** @type {(value: Reply) => void} */
   let resolve = () => {};
   const pi = harness({
     answer: (call) =>
@@ -208,14 +227,15 @@ test('a failed automatic recap warns once per session', async (t) => {
 
 test('the renderer draws a dim recap line and skips malformed entries', () => {
   const pi = harness();
-  const render = /** @type {Function} */ (pi.renderers.get(recapEntryType));
+  const render = pi.renderers.get(recapEntryType);
+  assert.ok(render);
   const component = render(
     { type: 'custom', customType: recapEntryType, data: { text: 'The goal was X. Next, Y.' } },
     { expanded: false },
     plain,
   );
   assert.deepEqual(
-    component.render(80).map((/** @type {string} */ line) => line.trim()),
+    component.render(80).map((line) => line.trim()),
     ['※ recap: The goal was X. Next, Y.'],
   );
   assert.equal(render({ type: 'custom', customType: recapEntryType, data: {} }, { expanded: false }, plain), undefined);
