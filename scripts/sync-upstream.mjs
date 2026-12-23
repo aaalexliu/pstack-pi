@@ -1,7 +1,20 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { constants } from 'node:fs';
-import { chmod, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import { hostname } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -28,7 +41,10 @@ function requireValue(condition, message) {
 function fields(value, keys) {
   requireValue(typeof value === 'object' && value !== null && !Array.isArray(value), 'Expected an object');
   const actual = Object.keys(value).sort();
-  requireValue(JSON.stringify(actual) === JSON.stringify([...keys].sort()), `Expected fields ${keys.join(', ')}, got ${actual.join(', ')}`);
+  requireValue(
+    JSON.stringify(actual) === JSON.stringify([...keys].sort()),
+    `Expected fields ${keys.join(', ')}, got ${actual.join(', ')}`,
+  );
 }
 
 /** @param {unknown} value @returns {asserts value is string} */
@@ -37,7 +53,10 @@ function relativePath(value) {
   requireValue(!/[\\\x00-\x1f\x7f:*?"<>|]/u.test(value) && !path.posix.isAbsolute(value), `Unsafe path ${value}`);
   for (const part of value.split('/')) {
     requireValue(part !== '' && part !== '.' && part !== '..' && !/[. ]$/u.test(part), `Unsafe path ${value}`);
-    requireValue(!/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(part) && part.toLowerCase() !== '.git', `Unsafe path ${value}`);
+    requireValue(
+      !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(part) && part.toLowerCase() !== '.git',
+      `Unsafe path ${value}`,
+    );
   }
 }
 
@@ -45,7 +64,10 @@ function relativePath(value) {
 const nativeKey = (value) => value.normalize('NFD').toLowerCase();
 /** @param {unknown} value @returns {asserts value is string} */
 function objectId(value) {
-  requireValue(typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(value), 'Expected full Git object ID');
+  requireValue(
+    typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(value),
+    'Expected full Git object ID',
+  );
 }
 /** @param {unknown} value @returns {asserts value is string} */
 function digest(value) {
@@ -57,7 +79,10 @@ function fileMode(value) {
 }
 /** @param {unknown} value @returns {asserts value is string} */
 function repositoryIdentity(value) {
-  requireValue(typeof value === 'string' && /^https:\/\/[^\s/?#@]+\/[^\s?#]+$/u.test(value), 'Repository identity must be an HTTPS URL without credentials');
+  requireValue(
+    typeof value === 'string' && /^https:\/\/[^\s/?#@]+\/[^\s?#]+$/u.test(value),
+    'Repository identity must be an HTTPS URL without credentials',
+  );
 }
 
 /** @param {string[]} paths @param {string} label */
@@ -71,7 +96,10 @@ function uniquePaths(paths, label) {
       const prefix = parts.slice(0, i).join('/');
       const key = nativeKey(prefix);
       const previous = seen.get(key);
-      requireValue(previous === undefined || (previous.name === prefix && i < parts.length && !previous.file), `Duplicate or native-path collision in ${label}: ${name}`);
+      requireValue(
+        previous === undefined || (previous.name === prefix && i < parts.length && !previous.file),
+        `Duplicate or native-path collision in ${label}: ${name}`,
+      );
       seen.set(key, { name: prefix, file: i === parts.length });
     }
   }
@@ -93,8 +121,12 @@ export function parseManifest(value) {
   for (const file of value.files) {
     requireValue(typeof file === 'object' && file !== null, 'Expected disposition');
     switch (file.kind) {
-      case 'copy': fields(file, ['kind', 'source', 'destination']); break;
-      case 'omit': fields(file, ['kind', 'source', 'reason']); break;
+      case 'copy':
+        fields(file, ['kind', 'source', 'destination']);
+        break;
+      case 'omit':
+        fields(file, ['kind', 'source', 'reason']);
+        break;
       case 'replace':
         fields(file, ['kind', 'source', 'destination', 'expectedBlob', 'replacement', 'reason']);
         relativePath(file.replacement);
@@ -106,24 +138,40 @@ export function parseManifest(value) {
         requireValue(Array.isArray(file.transforms) && file.transforms.length > 0, 'Expected ordered transforms');
         for (const step of file.transforms) {
           fields(step, ['find', 'replace', 'count']);
-          requireValue(typeof step.find === 'string' && step.find.length > 0 && typeof step.replace === 'string', 'Expected literal transform strings');
+          requireValue(
+            typeof step.find === 'string' && step.find.length > 0 && typeof step.replace === 'string',
+            'Expected literal transform strings',
+          );
           requireValue(Number.isSafeInteger(step.count) && Number(step.count) > 0, 'Expected positive transform count');
         }
         break;
-      default: throw new Error(`Unknown disposition ${file.kind}`);
+      default:
+        throw new Error(`Unknown disposition ${file.kind}`);
     }
     if (file.kind !== 'copy') {
-      requireValue(typeof file.reason === 'string' && file.reason.trim().length > 0, 'Expected a nonempty review reason');
+      requireValue(
+        typeof file.reason === 'string' && file.reason.trim().length > 0,
+        'Expected a nonempty review reason',
+      );
     }
     relativePath(file.source);
     if (file.kind !== 'omit') {
       relativePath(file.destination);
-      requireValue(value.managedRoots.some((root) => String(file.destination).startsWith(`${root}/`)), `Destination outside managed roots: ${file.destination}`);
+      requireValue(
+        value.managedRoots.some((root) => String(file.destination).startsWith(`${root}/`)),
+        `Destination outside managed roots: ${file.destination}`,
+      );
     }
   }
   const manifest = /** @type {Manifest} */ (value);
-  uniquePaths(manifest.files.map((file) => file.source), 'sources');
-  uniquePaths(manifest.files.flatMap((file) => file.kind === 'omit' ? [] : [file.destination]), 'destinations');
+  uniquePaths(
+    manifest.files.map((file) => file.source),
+    'sources',
+  );
+  uniquePaths(
+    manifest.files.flatMap((file) => (file.kind === 'omit' ? [] : [file.destination])),
+    'destinations',
+  );
   return manifest;
 }
 
@@ -150,26 +198,38 @@ export function parseLock(value) {
     }
   }
   const lock = /** @type {Lock} */ (value);
-  uniquePaths(lock.files.map((file) => file.source), 'locked sources');
-  uniquePaths(lock.files.flatMap((file) => file.output ? [file.output.destination] : []), 'locked destinations');
+  uniquePaths(
+    lock.files.map((file) => file.source),
+    'locked sources',
+  );
+  uniquePaths(
+    lock.files.flatMap((file) => (file.output ? [file.output.destination] : [])),
+    'locked destinations',
+  );
   return lock;
 }
 
 /** @param {string | Buffer} bytes */
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 /** @param {Transform[]} transforms */
-export const transformDigest = (transforms) => sha256(JSON.stringify(transforms.map(({ find, replace, count }) => ({ find, replace, count }))));
+export const transformDigest = (transforms) =>
+  sha256(JSON.stringify(transforms.map(({ find, replace, count }) => ({ find, replace, count }))));
 
 /** @param {string} repositoryPath @param {string[]} args */
 function git(repositoryPath, args) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
-  return execFileSync('git', ['--no-replace-objects', '-C', repositoryPath, ...args], { env, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+  return execFileSync('git', ['--no-replace-objects', '-C', repositoryPath, ...args], {
+    env,
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
 }
 
 /** @param {string} filename */
 async function statOrMissing(filename) {
-  try { return await lstat(filename); }
-  catch (error) {
+  try {
+    return await lstat(filename);
+  } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
     throw error;
   }
@@ -222,7 +282,7 @@ function sourceTree(files, algorithm) {
     let tree = root;
     for (const part of parts) {
       let child = tree.directories.get(part);
-      if (!child) tree.directories.set(part, child = empty());
+      if (!child) tree.directories.set(part, (child = empty()));
       tree = child;
     }
     tree.files.set(leaf, file);
@@ -233,7 +293,9 @@ function sourceTree(files, algorithm) {
       ...[...tree.files].map(([name, file]) => ({ name, sort: name, mode: file.mode, oid: file.blob })),
       ...[...tree.directories].map(([name, child]) => ({ name, sort: `${name}/`, mode: '40000', oid: hash(child) })),
     ].sort((a, b) => byteOrder(a.sort, b.sort));
-    const bytes = Buffer.concat(entries.flatMap(({ name, mode, oid }) => [Buffer.from(`${mode} ${name}\0`), Buffer.from(oid, 'hex')]));
+    const bytes = Buffer.concat(
+      entries.flatMap(({ name, mode, oid }) => [Buffer.from(`${mode} ${name}\0`), Buffer.from(oid, 'hex')]),
+    );
     return gitObjectId('tree', bytes, algorithm);
   }
   return hash(root);
@@ -248,11 +310,24 @@ async function inventory(source, identity) {
   if (source.kind === 'git') {
     fields(source, ['kind', 'repositoryPath']);
     const repositoryPath = source.repositoryPath;
-    requireValue(git(repositoryPath, ['remote', 'get-url', 'origin']).toString().trim() === identity.repository, 'Repository identity mismatch');
-    requireValue(git(repositoryPath, ['cat-file', '-t', identity.commit]).toString().trim() === 'commit', 'Locked object is not a commit');
-    const tree = git(repositoryPath, ['rev-parse', `${identity.commit}:${identity.sourceRoot}`]).toString().trim();
-    requireValue(git(repositoryPath, ['cat-file', '-t', tree]).toString().trim() === 'tree', 'Source root must be a tree');
-    const listing = new TextDecoder('utf-8', { fatal: true }).decode(git(repositoryPath, ['ls-tree', '-r', '-z', tree]));
+    requireValue(
+      git(repositoryPath, ['remote', 'get-url', 'origin']).toString().trim() === identity.repository,
+      'Repository identity mismatch',
+    );
+    requireValue(
+      git(repositoryPath, ['cat-file', '-t', identity.commit]).toString().trim() === 'commit',
+      'Locked object is not a commit',
+    );
+    const tree = git(repositoryPath, ['rev-parse', `${identity.commit}:${identity.sourceRoot}`])
+      .toString()
+      .trim();
+    requireValue(
+      git(repositoryPath, ['cat-file', '-t', tree]).toString().trim() === 'tree',
+      'Source root must be a tree',
+    );
+    const listing = new TextDecoder('utf-8', { fatal: true }).decode(
+      git(repositoryPath, ['ls-tree', '-r', '-z', tree]),
+    );
     for (const row of listing.split('\0').filter(Boolean)) {
       const tab = row.indexOf('\t');
       const [mode, type, blob] = row.slice(0, tab).split(' ');
@@ -298,7 +373,8 @@ async function inventory(source, identity) {
 function coverage(sources, manifest) {
   const classified = new Set(manifest.files.map((file) => file.source));
   for (const name of sources.files.keys()) requireValue(classified.has(name), `Unclassified source: ${name}`);
-  for (const file of manifest.files) requireValue(sources.files.has(file.source), `Missing classified source: ${file.source}`);
+  for (const file of manifest.files)
+    requireValue(sources.files.has(file.source), `Missing classified source: ${file.source}`);
 }
 
 /** @param {SourceInventory} sources @param {Lock} lock */
@@ -349,7 +425,11 @@ async function evaluate(sources, manifest, replacementRoot) {
         adaptation = sha256(bytes);
       }
     }
-    files.push({ ...entry, adaptationSha256: adaptation, output: { destination: file.destination, sha256: sha256(bytes), mode: source.mode } });
+    files.push({
+      ...entry,
+      adaptationSha256: adaptation,
+      output: { destination: file.destination, sha256: sha256(bytes), mode: source.mode },
+    });
     outputs.set(file.destination, { bytes, mode: source.mode === '100755' ? 0o755 : 0o644 });
   }
   return { files, outputs };
@@ -357,7 +437,10 @@ async function evaluate(sources, manifest, replacementRoot) {
 
 /** @param {Manifest} manifest @param {Lock} lock */
 function verifyIdentity(manifest, lock) {
-  requireValue(manifest.repository === lock.repository && manifest.sourceRoot === lock.sourceRoot, 'Manifest and lock identity differ');
+  requireValue(
+    manifest.repository === lock.repository && manifest.sourceRoot === lock.sourceRoot,
+    'Manifest and lock identity differ',
+  );
 }
 
 /** @param {LockedFile[]} evaluated @param {Lock} lock */
@@ -367,11 +450,17 @@ function verifyAdaptations(evaluated, lock) {
     const entry = locked.get(file.source);
     requireValue(entry, `Missing locked source: ${file.source}`);
     if (file.output === null) {
-      requireValue(entry.output === null && entry.adaptationSha256 === null, 'Omission cannot have output or adaptation');
+      requireValue(
+        entry.output === null && entry.adaptationSha256 === null,
+        'Omission cannot have output or adaptation',
+      );
       continue;
     }
     requireValue(file.adaptationSha256 === entry.adaptationSha256, `Adaptation digest drift: ${file.source}`);
-    requireValue(entry.output !== null && entry.output.destination === file.output.destination, `Locked destination differs: ${file.source}`);
+    requireValue(
+      entry.output !== null && entry.output.destination === file.output.destination,
+      `Locked destination differs: ${file.source}`,
+    );
     requireValue(entry.output.sha256 === file.output.sha256, `Output hash drift: ${file.output.destination}`);
     requireValue(entry.output.mode === file.output.mode, `Output mode drift: ${file.output.destination}`);
   }
@@ -379,14 +468,29 @@ function verifyAdaptations(evaluated, lock) {
 
 /** @param {Lock} lock */
 export function serializeLock(lock) {
-  return `${JSON.stringify({
-    version: lock.version, repository: lock.repository, commit: lock.commit,
-    sourceRoot: lock.sourceRoot, sourceTree: lock.sourceTree,
-    files: [...lock.files].sort((a, b) => byteOrder(a.source, b.source)).map((file) => ({
-      source: file.source, blob: file.blob, mode: file.mode, adaptationSha256: file.adaptationSha256,
-      output: file.output === null ? null : { destination: file.output.destination, sha256: file.output.sha256, mode: file.output.mode },
-    })),
-  }, null, 2)}\n`;
+  return `${JSON.stringify(
+    {
+      version: lock.version,
+      repository: lock.repository,
+      commit: lock.commit,
+      sourceRoot: lock.sourceRoot,
+      sourceTree: lock.sourceTree,
+      files: [...lock.files]
+        .sort((a, b) => byteOrder(a.source, b.source))
+        .map((file) => ({
+          source: file.source,
+          blob: file.blob,
+          mode: file.mode,
+          adaptationSha256: file.adaptationSha256,
+          output:
+            file.output === null
+              ? null
+              : { destination: file.output.destination, sha256: file.output.sha256, mode: file.output.mode },
+        })),
+    },
+    null,
+    2,
+  )}\n`;
 }
 
 /** @param {string} root @param {string[]} managedRoots */
@@ -439,7 +543,11 @@ async function withProjectLock(root, operation) {
   const recovery = `Verify that no sync process is running. Inspect .pstack-sync-* backups and restore a matching snapshot and lock, and any managed outputs, before you manually remove ${filename}.`;
   let handle;
   try {
-    handle = await open(filename, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    handle = await open(
+      filename,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+      0o600,
+    );
   } catch (error) {
     if (error instanceof Error && 'code' in error && (error.code === 'EEXIST' || error.code === 'ELOOP')) {
       throw new Error(`Project is locked at ${filename}. ${recovery}`, { cause: error });
@@ -448,7 +556,9 @@ async function withProjectLock(root, operation) {
   }
   try {
     const owner = await handle.stat();
-    await handle.writeFile(`${JSON.stringify({ pid: process.pid, host: hostname(), startedAt: new Date().toISOString() })}\n`);
+    await handle.writeFile(
+      `${JSON.stringify({ pid: process.pid, host: hostname(), startedAt: new Date().toISOString() })}\n`,
+    );
     let preserveLock = false;
     try {
       return await operation();
@@ -461,7 +571,10 @@ async function withProjectLock(root, operation) {
     } finally {
       if (!preserveLock) {
         const current = await statOrMissing(filename);
-        requireValue(current?.isFile() && current.dev === owner.dev && current.ino === owner.ino, `Project lock changed at ${filename}. ${recovery}`);
+        requireValue(
+          current?.isFile() && current.dev === owner.dev && current.ino === owner.ino,
+          `Project lock changed at ${filename}. ${recovery}`,
+        );
         await unlink(filename);
       }
     }
@@ -493,12 +606,21 @@ async function syncProject(options) {
   const actual = await scan(outputRoot, manifest.managedRoots);
   const differences = compare(outputs, actual);
   if (options.mode === 'check') return { clean: differences.length === 0, differences };
-  await stagedPromotion(outputRoot, async (content) => {
-    for (const root of manifest.managedRoots) await mkdir(path.join(content, root), { recursive: true });
-    await writeOutputs(content, outputs);
-    requireValue(compare(outputs, await scan(content, manifest.managedRoots)).length === 0, 'Staging validation failed');
-    return manifest.managedRoots.filter((root) => differences.some((difference) => difference.path.startsWith(`${root}/`)));
-  }, options.signal);
+  await stagedPromotion(
+    outputRoot,
+    async (content) => {
+      for (const root of manifest.managedRoots) await mkdir(path.join(content, root), { recursive: true });
+      await writeOutputs(content, outputs);
+      requireValue(
+        compare(outputs, await scan(content, manifest.managedRoots)).length === 0,
+        'Staging validation failed',
+      );
+      return manifest.managedRoots.filter((root) =>
+        differences.some((difference) => difference.path.startsWith(`${root}/`)),
+      );
+    },
+    options.signal,
+  );
   return { clean: true, differences };
 }
 
@@ -531,7 +653,10 @@ async function stagedPromotion(outputRoot, prepare, signal) {
         const next = path.join(content, root);
         const current = await statOrMissing(target);
         const staged = await lstat(next);
-        requireValue(!current || (staged.isDirectory() ? current.isDirectory() : current.isFile()), `Promotion target has wrong type: ${root}`);
+        requireValue(
+          !current || (staged.isDirectory() ? current.isDirectory() : current.isFile()),
+          `Promotion target has wrong type: ${root}`,
+        );
         await mkdir(path.dirname(target), { recursive: true });
         const backup = path.join(stage, 'previous', root);
         await mkdir(path.dirname(backup), { recursive: true });
@@ -558,14 +683,19 @@ async function stagedPromotion(outputRoot, prepare, signal) {
       }
       if (failures.length > 1) {
         preserveBackup = true;
-        throw new RecoveryRequired(`Rollback failed; backups remain at ${stage}`, { cause: new AggregateError(failures) });
+        throw new RecoveryRequired(`Rollback failed; backups remain at ${stage}`, {
+          cause: new AggregateError(failures),
+        });
       }
       throw error;
     }
   } finally {
     if (!preserveBackup) {
-      try { await rm(stage, { recursive: true, force: true }); }
-      catch (error) { throw new RecoveryRequired(`Cleanup failed at ${stage}`, { cause: error }); }
+      try {
+        await rm(stage, { recursive: true, force: true });
+      } catch (error) {
+        throw new RecoveryRequired(`Cleanup failed at ${stage}`, { cause: error });
+      }
     }
   }
 }
@@ -577,7 +707,7 @@ async function stageLock(content, lock) {
   const bytes = serializeLock(lock);
   await writeFile(filename, bytes);
   await chmod(filename, 0o644);
-  requireValue(await readFile(filename, 'utf8') === bytes, 'Staged lock validation failed');
+  requireValue((await readFile(filename, 'utf8')) === bytes, 'Staged lock validation failed');
 }
 
 /** @param {Parameters<typeof importProject>[0]} options */
@@ -592,18 +722,35 @@ async function importProject(options) {
   const manifest = parseManifest(options.manifest);
   const projectRoot = path.resolve(options.projectRoot);
   options.signal?.throwIfAborted();
-  const identity = { version: /** @type {const} */ (3), repository: manifest.repository, commit: options.commit, sourceRoot: manifest.sourceRoot };
+  const identity = {
+    version: /** @type {const} */ (3),
+    repository: manifest.repository,
+    commit: options.commit,
+    sourceRoot: manifest.sourceRoot,
+  };
   const sources = await inventory(options.source, identity);
   const { files } = await evaluate(sources, manifest, options.replacementRoot ?? projectRoot);
   const lock = parseLock({ ...identity, sourceTree: sources.sourceTree, files });
-  await stagedPromotion(projectRoot, async (content) => {
-    const snapshotRoot = path.join(content, 'vendor/cursor-pstack');
-    await mkdir(snapshotRoot, { recursive: true });
-    await writeOutputs(snapshotRoot, new Map([...sources.files].map(([name, file]) => [name, { bytes: file.bytes, mode: file.mode === '100755' ? 0o755 : 0o644 }])));
-    verifySource(await inventory({ kind: 'snapshot', snapshotRoot }, lock), lock);
-    await stageLock(content, lock);
-    return ['vendor/cursor-pstack', 'sync/upstream.lock.json'];
-  }, options.signal);
+  await stagedPromotion(
+    projectRoot,
+    async (content) => {
+      const snapshotRoot = path.join(content, 'vendor/cursor-pstack');
+      await mkdir(snapshotRoot, { recursive: true });
+      await writeOutputs(
+        snapshotRoot,
+        new Map(
+          [...sources.files].map(([name, file]) => [
+            name,
+            { bytes: file.bytes, mode: file.mode === '100755' ? 0o755 : 0o644 },
+          ]),
+        ),
+      );
+      verifySource(await inventory({ kind: 'snapshot', snapshotRoot }, lock), lock);
+      await stageLock(content, lock);
+      return ['vendor/cursor-pstack', 'sync/upstream.lock.json'];
+    },
+    options.signal,
+  );
   return lock;
 }
 
@@ -626,10 +773,14 @@ async function relockProject(options) {
   verifySource(sources, previous);
   const { files } = await evaluate(sources, manifest, options.replacementRoot ?? projectRoot);
   const lock = { ...previous, files };
-  await stagedPromotion(projectRoot, async (content) => {
-    await stageLock(content, lock);
-    return ['sync/upstream.lock.json'];
-  }, options.signal);
+  await stagedPromotion(
+    projectRoot,
+    async (content) => {
+      await stageLock(content, lock);
+      return ['sync/upstream.lock.json'];
+    },
+    options.signal,
+  );
   return lock;
 }
 
@@ -638,21 +789,51 @@ async function main(args) {
   const [mode, ...rest] = args;
   if (mode === 'import') {
     const [repositoryPath, commit, projectRoot, manifestPath, replacementRoot] = rest;
-    requireValue(rest.length === 4 || rest.length === 5, 'Usage: node scripts/sync-upstream.mjs import <repository> <full-commit> <project-root> <manifest.json> [replacement-root]');
-    await withProjectLock(projectRoot, async () => importProject({ source: { kind: 'git', repositoryPath }, commit, projectRoot, manifest: JSON.parse(await readFile(manifestPath, 'utf8')), replacementRoot }));
+    requireValue(
+      rest.length === 4 || rest.length === 5,
+      'Usage: node scripts/sync-upstream.mjs import <repository> <full-commit> <project-root> <manifest.json> [replacement-root]',
+    );
+    await withProjectLock(projectRoot, async () =>
+      importProject({
+        source: { kind: 'git', repositoryPath },
+        commit,
+        projectRoot,
+        manifest: JSON.parse(await readFile(manifestPath, 'utf8')),
+        replacementRoot,
+      }),
+    );
     return;
   }
   if (mode === 'relock') {
     const [projectRoot, manifestPath, replacementRoot] = rest;
-    requireValue(rest.length === 2 || rest.length === 3, 'Usage: node scripts/sync-upstream.mjs relock <project-root> <manifest.json> [replacement-root]');
-    await withProjectLock(projectRoot, async () => relockProject({ projectRoot, manifest: JSON.parse(await readFile(manifestPath, 'utf8')), replacementRoot }));
+    requireValue(
+      rest.length === 2 || rest.length === 3,
+      'Usage: node scripts/sync-upstream.mjs relock <project-root> <manifest.json> [replacement-root]',
+    );
+    await withProjectLock(projectRoot, async () =>
+      relockProject({ projectRoot, manifest: JSON.parse(await readFile(manifestPath, 'utf8')), replacementRoot }),
+    );
     return;
   }
   const [kind, sourcePath, outputRoot, manifestPath, lockPath, replacementRoot] = rest;
-  requireValue((rest.length === 5 || rest.length === 6) && (mode === 'sync' || mode === 'check') && (kind === 'git' || kind === 'snapshot'), 'Usage: node scripts/sync-upstream.mjs <sync|check> <git|snapshot> <source-path> <output-root> <manifest.json> <lock.json> [replacement-root]');
+  requireValue(
+    (rest.length === 5 || rest.length === 6) &&
+      (mode === 'sync' || mode === 'check') &&
+      (kind === 'git' || kind === 'snapshot'),
+    'Usage: node scripts/sync-upstream.mjs <sync|check> <git|snapshot> <source-path> <output-root> <manifest.json> <lock.json> [replacement-root]',
+  );
   /** @type {Source} */
   const source = kind === 'git' ? { kind, repositoryPath: sourcePath } : { kind, snapshotRoot: sourcePath };
-  const result = await withProjectLock(outputRoot, async () => syncProject({ mode, source, outputRoot, manifest: JSON.parse(await readFile(manifestPath, 'utf8')), lock: JSON.parse(await readFile(lockPath, 'utf8')), replacementRoot }));
+  const result = await withProjectLock(outputRoot, async () =>
+    syncProject({
+      mode,
+      source,
+      outputRoot,
+      manifest: JSON.parse(await readFile(manifestPath, 'utf8')),
+      lock: JSON.parse(await readFile(lockPath, 'utf8')),
+      replacementRoot,
+    }),
+  );
   for (const difference of result.differences) console.log(`${difference.kind} ${difference.path}`);
   if (!result.clean) process.exitCode = 1;
 }

@@ -7,7 +7,10 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 /** Parses `daily HH:MM` or `weekly <Day> HH:MM`; throws on anything else. */
 export function parseSchedule(schedule: string) {
   const m = /^(?:daily|weekly (Sun|Mon|Tue|Wed|Thu|Fri|Sat)) ([01]\d|2[0-3]):([0-5]\d)$/.exec(schedule);
-  if (!m) throw new Error(`Bad routine schedule "${schedule}": use "daily HH:MM" or "weekly Mon HH:MM", hours 00-23, minutes 00-59`);
+  if (!m)
+    throw new Error(
+      `Bad routine schedule "${schedule}": use "daily HH:MM" or "weekly Mon HH:MM", hours 00-23, minutes 00-59`,
+    );
   return { day: m[1], hour: Number(m[2]), minute: Number(m[3]) };
 }
 
@@ -32,9 +35,11 @@ export function startHold(description: string, now: Date): string | null {
   const m = /^(\d{4})-(\d\d)-(\d\d)(?:[ T]([01]\d|2[0-3]):([0-5]\d))?$/.exec(line[1].replace(/^[\W_]+|[\W_]+$/g, ''));
   const at = m && new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] ?? 0), Number(m[5] ?? 0));
   if (!at || at.getMonth() !== Number(m[2]) - 1 || at.getDate() !== Number(m[3])) {
-    return 'its `Start at:` line is not a time the runner can read; write `Start at: 2026-12-01 09:00`, or `Start at: 2026-12-01` for the start of that day, in the runner Mac\'s local time';
+    return "its `Start at:` line is not a time the runner can read; write `Start at: 2026-12-01 09:00`, or `Start at: 2026-12-01` for the start of that day, in the runner Mac's local time";
   }
-  return at > now ? `scheduled to start at ${at.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })}` : null;
+  return at > now
+    ? `scheduled to start at ${at.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })}`
+    : null;
 }
 
 /** Starts the line that ends each routine ticket's description. */
@@ -49,13 +54,19 @@ const pad = (n: number) => String(n).padStart(2, '0');
 export async function createDueRoutines(config: Setup, fetchFn: typeof fetch, now = new Date(), timeoutMs = 30_000) {
   const routines = config.routines ?? [];
   const gql = async <T>(query: string, variables: Record<string, unknown>): Promise<T> => {
-    const token = execFileSync('/bin/sh', ['-c', config.linearTokenCommand], { encoding: 'utf8', timeout: timeoutMs }).trim();
+    const token = execFileSync('/bin/sh', ['-c', config.linearTokenCommand], {
+      encoding: 'utf8',
+      timeout: timeoutMs,
+    }).trim();
     const res = await fetchFn('https://api.linear.app/graphql', {
-      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ query, variables }),
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, variables }),
       signal: AbortSignal.timeout(timeoutMs),
     });
     const body = (await res.json()) as { data?: T; errors?: unknown };
-    if (!res.ok || body.errors || !body.data) throw new Error(`Linear ${res.status}: ${JSON.stringify(body.errors ?? body)}`);
+    if (!res.ok || body.errors || !body.data)
+      throw new Error(`Linear ${res.status}: ${JSON.stringify(body.errors ?? body)}`);
     return body.data;
   };
   for (const r of routines) {
@@ -67,17 +78,34 @@ export async function createDueRoutines(config: Setup, fetchFn: typeof fetch, no
         { team: config.team, mark },
       );
       if (found.issues.nodes.length) continue;
-      const ids = await gql<{ teams: { nodes: { id: string; states: { nodes: { id: string; name: string }[] }}[] }; users: { nodes: { id: string }[] }; issueLabels: { nodes: { id: string }[] } }>(
+      const ids = await gql<{
+        teams: { nodes: { id: string; states: { nodes: { id: string; name: string }[] } }[] };
+        users: { nodes: { id: string }[] };
+        issueLabels: { nodes: { id: string }[] };
+      }>(
         'query Ids($team: String!, $user: String!, $label: String!) { teams(filter: { key: { eq: $team } }) { nodes { id states { nodes { id name } } } } users(filter: { name: { eq: $user } }) { nodes { id } } issueLabels(filter: { name: { eq: $label }, or: [{ team: { key: { eq: $team } } }, { team: { null: true } }] }) { nodes { id } } }',
         { team: config.team, user: config.runnerUser, label: r.repo },
       );
       const team = ids.teams.nodes[0];
       const state = team?.states.nodes.find((s) => s.name === 'Todo');
-      if (!team || !state || !ids.users.nodes[0] || !ids.issueLabels.nodes[0]) throw new Error(`Linear lacks team ${config.team}, its Todo state, user ${config.runnerUser}, or label ${r.repo}`);
+      if (!team || !state || !ids.users.nodes[0] || !ids.issueLabels.nodes[0])
+        throw new Error(
+          `Linear lacks team ${config.team}, its Todo state, user ${config.runnerUser}, or label ${r.repo}`,
+        );
       const date = `${due.getFullYear()}-${pad(due.getMonth() + 1)}-${pad(due.getDate())}`;
-      const created = await gql<{ issueCreate: { success: boolean } }>('mutation Create($input: IssueCreateInput!) { issueCreate(input: $input) { success } }', {
-        input: { teamId: team.id, stateId: state.id, delegateId: ids.users.nodes[0].id, labelIds: [ids.issueLabels.nodes[0].id], title: `${r.title} (${date})`, description: `${r.prompt}\n\n${mark}` },
-      });
+      const created = await gql<{ issueCreate: { success: boolean } }>(
+        'mutation Create($input: IssueCreateInput!) { issueCreate(input: $input) { success } }',
+        {
+          input: {
+            teamId: team.id,
+            stateId: state.id,
+            delegateId: ids.users.nodes[0].id,
+            labelIds: [ids.issueLabels.nodes[0].id],
+            title: `${r.title} (${date})`,
+            description: `${r.prompt}\n\n${mark}`,
+          },
+        },
+      );
       if (!created.issueCreate.success) throw new Error('Linear refused to create the issue');
       console.log(`Routine ${r.name}: created the ${date} run`);
     } catch (error) {

@@ -22,7 +22,9 @@ export async function startConcurrentProvider(routes) {
   }
   const scripts = new Map(routes.map((route) => [route.marker, { steps: route.steps, next: 0 }]));
   const state = {
-    requests: 0, retainedBytes: 0, closed: false,
+    requests: 0,
+    retainedBytes: 0,
+    closed: false,
     /** @type {Record<string, unknown>[]} */ decodedRequests: [],
     /** @type {string[]} */ errors: [],
     /** @type {string[]} */ arrivals: [],
@@ -34,7 +36,10 @@ export async function startConcurrentProvider(routes) {
     active++;
     state.peakActive = Math.max(state.peakActive, active);
     const controller = new AbortController();
-    response.once('close', () => { active--; controller.abort(); });
+    response.once('close', () => {
+      active--;
+      controller.abort();
+    });
     void (async () => {
       try {
         assert.ok(active <= 5, 'Concurrent fixture exceeds parent plus four children');
@@ -54,8 +59,12 @@ export async function startConcurrentProvider(routes) {
         const user = payload.messages.findLast((/** @type {{role: string}} */ message) => message.role === 'user');
         assert.ok(user, 'Missing final user marker');
         const content = user.content;
-        const marker = typeof content === 'string' ? content
-          : Array.isArray(content) && content.length === 1 && content[0].type === 'text' ? content[0].text : undefined;
+        const marker =
+          typeof content === 'string'
+            ? content
+            : Array.isArray(content) && content.length === 1 && content[0].type === 'text'
+              ? content[0].text
+              : undefined;
         assert.equal(typeof marker, 'string', 'Expected exact final user marker');
         // A subagent child gets its task wrapped in instructions, so a marker may also be one whole line of the message.
         const lines = marker.split('\n').filter((/** @type {string} */ line) => scripts.has(line));
@@ -79,8 +88,13 @@ export async function startConcurrentProvider(routes) {
         try {
           await Promise.race([
             Promise.resolve().then(() => step.check?.(payload)),
-            new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Concurrent check timeout')), 12000); }),
-            new Promise((_, reject) => { rejectAbort = reject; if (controller.signal.aborted) aborted(); }),
+            new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new Error('Concurrent check timeout')), 12000);
+            }),
+            new Promise((_, reject) => {
+              rejectAbort = reject;
+              if (controller.signal.aborted) aborted();
+            }),
           ]);
         } finally {
           clearTimeout(timer);
@@ -97,21 +111,50 @@ export async function startConcurrentProvider(routes) {
         if (reply.kind === 'partial') {
           response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
           for (const update of reply.updates) {
-            response.write(`data: ${JSON.stringify({ id: `partial-${state.requests}`, object: 'chat.completion.chunk', created: 1, model: step.model,
-              choices: [{ index: 0, delta: { role: 'assistant', content: update.text }, finish_reason: null }], usage: update.usage })}\n\n`);
+            response.write(
+              `data: ${JSON.stringify({
+                id: `partial-${state.requests}`,
+                object: 'chat.completion.chunk',
+                created: 1,
+                model: step.model,
+                choices: [{ index: 0, delta: { role: 'assistant', content: update.text }, finish_reason: null }],
+                usage: update.usage,
+              })}\n\n`,
+            );
             await delay(50, undefined, { signal: controller.signal });
           }
           return;
         }
         const calls = reply.kind === 'tools' ? reply.calls : reply.kind === 'tool' ? [reply] : [];
-        assert.ok(reply.kind === 'text' || calls.length > 0 && calls.length <= 8);
-        const delta = reply.kind === 'text' ? { role: 'assistant', content: reply.text }
-          : { role: 'assistant', tool_calls: calls.map((call, index) => ({ index, id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.arguments) } })) };
-        const envelope = { id: `parallel-${state.requests}`, object: 'chat.completion.chunk', created: 1, model: step.model };
+        assert.ok(reply.kind === 'text' || (calls.length > 0 && calls.length <= 8));
+        const delta =
+          reply.kind === 'text'
+            ? { role: 'assistant', content: reply.text }
+            : {
+                role: 'assistant',
+                tool_calls: calls.map((call, index) => ({
+                  index,
+                  id: call.id,
+                  type: 'function',
+                  function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+                })),
+              };
+        const envelope = {
+          id: `parallel-${state.requests}`,
+          object: 'chat.completion.chunk',
+          created: 1,
+          model: step.model,
+        };
         response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
-        response.write(`data: ${JSON.stringify({ ...envelope, choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`);
-        response.write(`data: ${JSON.stringify({ ...envelope, choices: [{ index: 0, delta: {}, finish_reason: step.finishReason ?? (reply.kind === 'text' ? 'stop' : 'tool_calls') }] })}\n\n`);
-        response.write(`data: ${JSON.stringify({ ...envelope, choices: [], usage: step.usage ?? { prompt_tokens: FIXTURE_USAGE.input, completion_tokens: FIXTURE_USAGE.output, total_tokens: FIXTURE_USAGE.totalTokens } })}\n\n`);
+        response.write(
+          `data: ${JSON.stringify({ ...envelope, choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`,
+        );
+        response.write(
+          `data: ${JSON.stringify({ ...envelope, choices: [{ index: 0, delta: {}, finish_reason: step.finishReason ?? (reply.kind === 'text' ? 'stop' : 'tool_calls') }] })}\n\n`,
+        );
+        response.write(
+          `data: ${JSON.stringify({ ...envelope, choices: [], usage: step.usage ?? { prompt_tokens: FIXTURE_USAGE.input, completion_tokens: FIXTURE_USAGE.output, total_tokens: FIXTURE_USAGE.totalTokens } })}\n\n`,
+        );
         response.end('data: [DONE]\n\n');
         state.completions.push(marker);
       } catch (error) {
@@ -127,13 +170,23 @@ export async function startConcurrentProvider(routes) {
   server.maxConnections = 8;
   await new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => { server.removeListener('error', reject); resolve(undefined); });
+    server.listen(0, '127.0.0.1', () => {
+      server.removeListener('error', reject);
+      resolve(undefined);
+    });
   });
   const address = server.address();
   assert.ok(address && typeof address === 'object');
-  return { baseUrl: `http://127.0.0.1:${address.port}/v1`, state, async close() {
-    if (state.closed) return;
-    await new Promise((resolve, reject) => { server.close((error) => error ? reject(error) : resolve(undefined)); server.closeAllConnections(); });
-    state.closed = true;
-  } };
+  return {
+    baseUrl: `http://127.0.0.1:${address.port}/v1`,
+    state,
+    async close() {
+      if (state.closed) return;
+      await new Promise((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve(undefined)));
+        server.closeAllConnections();
+      });
+      state.closed = true;
+    },
+  };
 }

@@ -19,7 +19,9 @@ export function registerReadOrder(pi: ExtensionAPI): void {
   pi.on('tool_execution_start', (event) => {
     if (event.parentToolCallId) return;
     let end = (): void => undefined;
-    const ended = new Promise<void>((resolve) => { end = resolve; });
+    const ended = new Promise<void>((resolve) => {
+      end = resolve;
+    });
     running.set(event.toolCallId, { name: event.toolName, ended, end });
   });
   pi.on('tool_execution_end', (event) => {
@@ -37,7 +39,8 @@ export function registerReadOrder(pi: ExtensionAPI): void {
     return waits;
   };
 
-  const read = (cwd: string) => createReadToolDefinition(cwd, { autoResizeImages: pi.getSettings().images?.autoResize ?? true });
+  const read = (cwd: string) =>
+    createReadToolDefinition(cwd, { autoResizeImages: pi.getSettings().images?.autoResize ?? true });
 
   const definition = createReadToolDefinition(process.cwd());
   pi.registerTool({

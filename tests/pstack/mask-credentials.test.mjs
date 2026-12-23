@@ -5,15 +5,25 @@ import { registerMaskCredentials } from '../../extensions/pstack/mask-credential
 function extension() {
   /** @type {Map<string, (event: any) => any>} */
   const handlers = new Map();
-  registerMaskCredentials(/** @type {any} */ ({
-    on(/** @type {string} */ name, /** @type {any} */ fn) { handlers.set(name, fn); },
-  }));
+  registerMaskCredentials(
+    /** @type {any} */ ({
+      on(/** @type {string} */ name, /** @type {any} */ fn) {
+        handlers.set(name, fn);
+      },
+    }),
+  );
   const onResult = handlers.get('tool_result');
   assert.ok(onResult);
   /** @param {string} toolName @param {string} text @param {string} [parentToolCallId] */
-  return (toolName, text, parentToolCallId) => onResult({
-    toolName, toolCallId: 'call', parentToolCallId, input: {}, content: [{ type: 'text', text }], isError: false,
-  });
+  return (toolName, text, parentToolCallId) =>
+    onResult({
+      toolName,
+      toolCallId: 'call',
+      parentToolCallId,
+      input: {},
+      content: [{ type: 'text', text }],
+      isError: false,
+    });
 }
 
 /** @param {any} result */
@@ -36,10 +46,19 @@ const fake = {
   dollar: '$fake_literal_secret',
   quoteTail: 'fake-secret-tail',
 };
-const pem = (body = fake.pemBody) => [`-----BEGIN ${'RSA PRIVATE'} KEY-----`, body, `-----END ${'RSA PRIVATE'} KEY-----`].join('\n');
+const pem = (body = fake.pemBody) =>
+  [`-----BEGIN ${'RSA PRIVATE'} KEY-----`, body, `-----END ${'RSA PRIVATE'} KEY-----`].join('\n');
 
 const leaky = [
-  JSON.stringify({ accounts: { personal: { oauth: { access_token: fake.nestedAccess, refresh_token: fake.refresh, token_type: 'Bearer' } } } }, null, 2),
+  JSON.stringify(
+    {
+      accounts: {
+        personal: { oauth: { access_token: fake.nestedAccess, refresh_token: fake.refresh, token_type: 'Bearer' } },
+      },
+    },
+    null,
+    2,
+  ),
   `aws_access_key_id = ${fake.aws}`,
   pem(),
   JSON.stringify({ login: { user: 'test', password: fake.password } }),

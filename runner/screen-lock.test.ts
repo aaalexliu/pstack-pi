@@ -9,7 +9,10 @@ const SCREEN_LOCK = path.join(import.meta.dirname, 'screen-lock');
 /** Every process group a test starts, killed at the end so a failed test leaves no orphans. */
 const groups = new Set<number>();
 after(() => {
-  for (const pid of groups) try { process.kill(-pid, 'SIGKILL'); } catch {}
+  for (const pid of groups)
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {}
 });
 const skip = !existsSync('/usr/bin/lockf') && 'screen-lock needs the macOS lockf';
 
@@ -37,24 +40,36 @@ function setup() {
   for (const tool of ['caffeinate', 'ioreg']) chmodSync(path.join(dir, 'bin', tool), 0o755);
   const lockConsole = () => writeFileSync(path.join(dir, 'locked'), '');
   const sleepDisplay = () => writeFileSync(path.join(dir, 'shield'), '');
-  const env = { ...process.env, SCREEN_LOCK: path.join(dir, 'screen.lock'), PATH: `${path.join(dir, 'bin')}:${process.env.PATH}` };
+  const env = {
+    ...process.env,
+    SCREEN_LOCK: path.join(dir, 'screen.lock'),
+    PATH: `${path.join(dir, 'bin')}:${process.env.PATH}`,
+  };
   const lines = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []);
   /** Starts `screen-lock` in its own process group; `done` resolves with its exit code and stderr, or kills the group and rejects after 15 s. */
   const run = (...args: string[]) => {
     const child = spawn(SCREEN_LOCK, args, { env, cwd: dir, detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
-    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
     groups.add(child.pid!);
     const done = new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
       const timer = setTimeout(() => {
-        try { process.kill(-child.pid!, 'SIGKILL'); } catch {}
+        try {
+          process.kill(-child.pid!, 'SIGKILL');
+        } catch {}
         reject(new Error(`screen-lock ${args.join(' ')} did not finish in 15 s`));
       }, 15_000);
-      child.on('close', (code) => { clearTimeout(timer); resolve({ code, stderr }); });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        resolve({ code, stderr });
+      });
     });
     return { child, done, stderr: () => stderr };
   };
-  const step = (key: string, body: string) => run('run', key, '--', 'sh', '-c', `echo "${key} start" >> "$0"; ${body}; echo "${key} end" >> "$0"`, log);
+  const step = (key: string, body: string) =>
+    run('run', key, '--', 'sh', '-c', `echo "${key} start" >> "$0"; ${body}; echo "${key} end" >> "$0"`, log);
   return { lines, run, step, lockConsole, sleepDisplay, lock: env.SCREEN_LOCK };
 }
 
@@ -74,7 +89,14 @@ test('two concurrent runs take turns, and the second says who holds the screen',
   const second = t.step('ALE-2', 'true');
   const [a, b] = await Promise.all([first.done, second.done]);
   assert.deepEqual([a.code, b.code], [0, 0]);
-  assert.deepEqual(t.lines(), ['caffeinate -du', 'ALE-1 start', 'ALE-1 end', 'caffeinate -du', 'ALE-2 start', 'ALE-2 end']);
+  assert.deepEqual(t.lines(), [
+    'caffeinate -du',
+    'ALE-1 start',
+    'ALE-1 end',
+    'caffeinate -du',
+    'ALE-2 start',
+    'ALE-2 end',
+  ]);
   assert.match(b.stderr, /^screen-lock: ALE-2 waits for the screen, held by ALE-1 since /);
   assert.equal(a.stderr, '', 'a free screen starts at once, with no message');
 });
@@ -93,41 +115,56 @@ test('a killed command does not block the next run', { skip }, async () => {
 });
 
 for (const signal of ['SIGKILL', 'SIGTERM'] as const) {
-  test(`after a ${signal} to screen-lock alone, the screen stays held until its command ends, so two never overlap`, { skip }, async () => {
-    const t = setup();
-    const first = t.step('ALE-1', 'for i in 1 2 3 4 5 6 7 8 9 10; do echo "ALE-1 tick" >> "$0"; sleep 0.1; done');
-    await until(() => t.lines().includes('ALE-1 tick'));
-    first.child.kill(signal);
-    const second = await t.step('ALE-2', 'true').done;
-    assert.equal(second.code, 0);
-    const log = t.lines().filter((line) => !line.startsWith('caffeinate'));
-    assert.equal(log.indexOf('ALE-1 end'), log.indexOf('ALE-2 start') - 1, log.join('\n'));
-    assert.equal(log.filter((line) => line === 'ALE-1 tick').length, 10);
-  });
+  test(
+    `after a ${signal} to screen-lock alone, the screen stays held until its command ends, so two never overlap`,
+    { skip },
+    async () => {
+      const t = setup();
+      const first = t.step('ALE-1', 'for i in 1 2 3 4 5 6 7 8 9 10; do echo "ALE-1 tick" >> "$0"; sleep 0.1; done');
+      await until(() => t.lines().includes('ALE-1 tick'));
+      first.child.kill(signal);
+      const second = await t.step('ALE-2', 'true').done;
+      assert.equal(second.code, 0);
+      const log = t.lines().filter((line) => !line.startsWith('caffeinate'));
+      assert.equal(log.indexOf('ALE-1 end'), log.indexOf('ALE-2 start') - 1, log.join('\n'));
+      assert.equal(log.filter((line) => line === 'ALE-1 tick').length, 10);
+    },
+  );
 }
 
-test('a locked console refuses the run at once with one line, and an unlocked one runs the command', { skip }, async () => {
-  const t = setup();
-  t.lockConsole();
-  const started = Date.now();
-  const locked = await t.step('ALE-1', 'true').done;
-  // It retries for about half a second by design; 5 s leaves room for a loaded Mac and still fails a run that waits for an unlock.
-  assert.ok(Date.now() - started < 5000, 'the locked run waited for an unlock');
-  assert.notEqual(locked.code, 0);
-  assert.match(locked.stderr, /^screen-lock: ALE-1 can't use the screen: this Mac is locked at the password prompt\. Ask Alex to unlock it\.\n$/);
-  assert.deepEqual(t.lines(), [], 'the command and caffeinate never ran');
-  const unlocked = setup();
-  assert.equal((await unlocked.step('ALE-2', 'true').done).code, 0);
-  assert.deepEqual(unlocked.lines(), ['caffeinate -du', 'ALE-2 start', 'ALE-2 end']);
-});
+test(
+  'a locked console refuses the run at once with one line, and an unlocked one runs the command',
+  { skip },
+  async () => {
+    const t = setup();
+    t.lockConsole();
+    const started = Date.now();
+    const locked = await t.step('ALE-1', 'true').done;
+    // It retries for about half a second by design; 5 s leaves room for a loaded Mac and still fails a run that waits for an unlock.
+    assert.ok(Date.now() - started < 5000, 'the locked run waited for an unlock');
+    assert.notEqual(locked.code, 0);
+    assert.match(
+      locked.stderr,
+      /^screen-lock: ALE-1 can't use the screen: this Mac is locked at the password prompt\. Ask Alex to unlock it\.\n$/,
+    );
+    assert.deepEqual(t.lines(), [], 'the command and caffeinate never ran');
+    const unlocked = setup();
+    assert.equal((await unlocked.step('ALE-2', 'true').done).code, 0);
+    assert.deepEqual(unlocked.lines(), ['caffeinate -du', 'ALE-2 start', 'ALE-2 end']);
+  },
+);
 
-test('a lock screen that waking the display drops, as display sleep raises with screenLock off, does not refuse the run', { skip }, async () => {
-  const t = setup();
-  t.sleepDisplay();
-  const run = await t.step('ALE-1', 'true').done;
-  assert.equal(run.code, 0, run.stderr);
-  assert.deepEqual(t.lines(), ['caffeinate -du', 'ALE-1 start', 'ALE-1 end']);
-});
+test(
+  'a lock screen that waking the display drops, as display sleep raises with screenLock off, does not refuse the run',
+  { skip },
+  async () => {
+    const t = setup();
+    t.sleepDisplay();
+    const run = await t.step('ALE-1', 'true').done;
+    assert.equal(run.code, 0, run.stderr);
+    assert.deepEqual(t.lines(), ['caffeinate -du', 'ALE-1 start', 'ALE-1 end']);
+  },
+);
 
 test('a run that waits checks the console when it gets the screen', { skip }, async () => {
   const t = setup();

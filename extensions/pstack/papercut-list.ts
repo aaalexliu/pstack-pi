@@ -1,11 +1,14 @@
-import { formatBytes, formatDuration, papercutLabel, papercutRecordVersion, type PapercutRecord } from './papercut-model.ts';
+import {
+  formatBytes,
+  formatDuration,
+  papercutLabel,
+  papercutRecordVersion,
+  type PapercutRecord,
+} from './papercut-model.ts';
 
 export type PapercutScope = Readonly<{ kind: 'project'; cwd: string } | { kind: 'all' }>;
 
-export type PapercutsCommand = Readonly<
-  | { kind: 'list'; scope: PapercutScope }
-  | { kind: 'invalid'; message: string }
->;
+export type PapercutsCommand = Readonly<{ kind: 'list'; scope: PapercutScope } | { kind: 'invalid'; message: string }>;
 
 const commandUsage = 'Usage: /papercuts [all]';
 
@@ -35,9 +38,11 @@ function formatOutcome(record: PapercutRecord): string {
 export function formatRecentPapercuts(records: readonly PapercutRecord[], scope: PapercutScope, limit = 20): string {
   const selected = selectPapercuts(records, scope).slice(-limit).reverse();
   if (selected.length === 0) return scope.kind === 'all' ? 'No papercuts' : 'No papercuts for this project';
-  return selected.map((record) => {
-    const project = scope.kind === 'all' ? ` | ${record.cwd}` : '';
-    const outcome = formatOutcome(record);
-    return `${formatTimestamp(record.at)}${project} | ${papercutLabel(record)} | ${record.note}${outcome ? ` | ${outcome}` : ''}`;
-  }).join('\n');
+  return selected
+    .map((record) => {
+      const project = scope.kind === 'all' ? ` | ${record.cwd}` : '';
+      const outcome = formatOutcome(record);
+      return `${formatTimestamp(record.at)}${project} | ${papercutLabel(record)} | ${record.note}${outcome ? ` | ${outcome}` : ''}`;
+    })
+    .join('\n');
 }

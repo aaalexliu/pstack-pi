@@ -32,6 +32,10 @@ fs.rm = async (...args) => {
   return rm(...args);
 };
 syncBuiltinESMExports();
-process.argv = [process.execPath, fileURLToPath(new URL('../../scripts/sync-upstream.mjs', import.meta.url)), ...JSON.parse(args)];
+process.argv = [
+  process.execPath,
+  fileURLToPath(new URL('../../scripts/sync-upstream.mjs', import.meta.url)),
+  ...JSON.parse(args),
+];
 await import('../../scripts/sync-upstream.mjs');
 process.once('beforeExit', () => process.disconnect?.());

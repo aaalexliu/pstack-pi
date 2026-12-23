@@ -17,7 +17,15 @@ Reply with one JSON object and nothing else: {"newTask": boolean, "title": strin
 - When newTask is true, title names the task in 2 to 5 words, in sentence case, starting with a verb ending in -ing, such as "Fixing login redirect" or "Committing current changes". Otherwise title is null.
 - No quotes, emoji, or trailing period in the title.`;
 
-export function userPrompt({ current, assistant, user }: { current: string | undefined; assistant: string | undefined; user: string }): string {
+export function userPrompt({
+  current,
+  assistant,
+  user,
+}: {
+  current: string | undefined;
+  assistant: string | undefined;
+  user: string;
+}): string {
   const parts = [`Current title: ${current ?? 'none'}`];
   if (assistant) parts.push(`End of the previous assistant reply:\n${assistant.slice(-maxAssistantChars)}`);
   parts.push(`Latest user message:\n${user.slice(0, maxUserChars)}`);
@@ -42,8 +50,11 @@ export function parseReply(text: string): TitleReply | undefined {
   const end = text.lastIndexOf('}');
   if (start < 0 || end <= start) return undefined;
   let value: unknown;
-  try { value = JSON.parse(text.slice(start, end + 1)); }
-  catch { return undefined; }
+  try {
+    value = JSON.parse(text.slice(start, end + 1));
+  } catch {
+    return undefined;
+  }
   if (!Check(replySchema, value)) return undefined;
   return { newTask: value.newTask, title: value.title === null ? undefined : sanitizeTitle(value.title) };
 }

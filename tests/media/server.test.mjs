@@ -13,7 +13,15 @@ test('the token page and feed expose only current files, with conditional pollin
   const bytes = Buffer.from('abcdefghij');
   const object = `${createHash('sha256').update(bytes).digest('hex')}.png`;
   await writeFile(join(root, object), bytes);
-  const item = /** @type {const} */ ({ kind: 'image', mime: 'image/png', caption: 'before', name: 'first.png', path: '/Users/example/Movies/demo.png', object, bytes: bytes.length });
+  const item = /** @type {const} */ ({
+    kind: 'image',
+    mime: 'image/png',
+    caption: 'before',
+    name: 'first.png',
+    path: '/Users/example/Movies/demo.png',
+    object,
+    bytes: bytes.length,
+  });
   /** @type {import('../../extensions/media/server.ts').Feed} */
   let feed = [
     { replyId: 'first', at: '2026-01-01T00:00:00.000Z', reply: 'First reply\n\nNext line', items: [item] },
@@ -22,7 +30,8 @@ test('the token page and feed expose only current files, with conditional pollin
   const server = await startMediaServer(() => feed, root);
   t.after(() => server.close());
   const base = server.url;
-  const request = (/** @type {string} */ path, /** @type {RequestInit} */ init = {}) => fetch(new URL(path, base), init);
+  const request = (/** @type {string} */ path, /** @type {RequestInit} */ init = {}) =>
+    fetch(new URL(path, base), init);
   const page = await request('');
   assert.equal(page.status, 200);
   const html = await page.text();
@@ -45,11 +54,22 @@ test('the token page and feed expose only current files, with conditional pollin
   assert.equal(Number(head.headers.get('content-length')) > 0, true);
   const first = await request('feed.json');
   const json = /** @type {any} */ (await first.json());
-  assert.deepEqual(json.turns.map((/** @type {any} */ turn) => turn.replyId), ['second', 'first']);
+  assert.deepEqual(
+    json.turns.map((/** @type {any} */ turn) => turn.replyId),
+    ['second', 'first'],
+  );
   assert.equal(json.turns[0].reply, 'Second reply');
   assert.equal(json.turns[1].reply, 'First reply\n\nNext line');
   assert.equal('excerpt' in json.turns[0], false);
-  assert.deepEqual(json.turns[0].items[0], { kind: 'image', mime: 'image/png', caption: 'before', name: 'first.png', path: '/Users/example/Movies/demo.png', bytes: 10, url: `file/${object}` });
+  assert.deepEqual(json.turns[0].items[0], {
+    kind: 'image',
+    mime: 'image/png',
+    caption: 'before',
+    name: 'first.png',
+    path: '/Users/example/Movies/demo.png',
+    bytes: 10,
+    url: `file/${object}`,
+  });
   const etag = first.headers.get('etag');
   assert.ok(etag);
   assert.equal(json.revision, etag);
@@ -70,11 +90,15 @@ test('the token page and feed expose only current files, with conditional pollin
   assert.equal((await request(`file/${'a'.repeat(64)}.png`)).status, 404);
   assert.equal((await request(`file/${object}`, { method: 'POST' })).status, 405);
   assert.equal((await fetch(`http://127.0.0.1:${new URL(base).port}/feed.json`)).status, 404);
-  const hostStatus = (/** @type {string} */ host) => new Promise((resolve, reject) => {
-    const call = httpRequest(base, { headers: { Host: host } }, (response) => { response.resume(); resolve(response.statusCode); });
-    call.on('error', reject);
-    call.end();
-  });
+  const hostStatus = (/** @type {string} */ host) =>
+    new Promise((resolve, reject) => {
+      const call = httpRequest(base, { headers: { Host: host } }, (response) => {
+        response.resume();
+        resolve(response.statusCode);
+      });
+      call.on('error', reject);
+      call.end();
+    });
   assert.equal(await hostStatus(`localhost:${new URL(base).port}`), 200);
   assert.equal(await hostStatus(`cmux-loopback.localtest.me:${new URL(base).port}`), 200);
   assert.equal(await hostStatus(`evil.localtest.me:${new URL(base).port}`), 421);

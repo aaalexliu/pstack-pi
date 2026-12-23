@@ -38,7 +38,10 @@ test('serializes concurrent appends and sorts records by time on read', async ()
   const journal = new PapercutJournal(root, 4321);
   const later = { ...record, at: '2026-09-14T21:00:00.000Z', note: 'later' };
   await Promise.all([journal.append(later), journal.append(record)]);
-  assert.deepEqual((await journal.readAll()).map((entry) => entry.note), [record.note, 'later']);
+  assert.deepEqual(
+    (await journal.readAll()).map((entry) => entry.note),
+    [record.note, 'later'],
+  );
 });
 
 test('ignores malformed lines and reports an empty journal before the first write', async () => {
@@ -53,18 +56,38 @@ test('ignores malformed lines and reports an empty journal before the first writ
 test('reads a burst of repeated lines back as one record per session, kind, and note', async () => {
   const root = await mkdtemp(join(tmpdir(), 'pstack-papercuts-'));
   const journal = new PapercutJournal(root, 4321);
-  const burst = { version: 1, source: 'agent', cwd: '/work/project', sessionId: 'session-1', kind: 'other', note: 'Same note' };
-  const lines = Array.from({ length: 3000 }, (_, index) => ({ ...burst, at: new Date(Date.UTC(2026, 10, 10, 12, 0, 0, 3000 - index)).toISOString() }));
+  const burst = {
+    version: 1,
+    source: 'agent',
+    cwd: '/work/project',
+    sessionId: 'session-1',
+    kind: 'other',
+    note: 'Same note',
+  };
+  const lines = Array.from({ length: 3000 }, (_, index) => ({
+    ...burst,
+    at: new Date(Date.UTC(2026, 10, 10, 12, 0, 0, 3000 - index)).toISOString(),
+  }));
   const distinct = [
     { ...burst, at: '2026-11-10T13:00:00.000Z', sessionId: 'session-2' },
     { ...burst, at: '2026-11-10T13:00:00.000Z', kind: 'tool.slow' },
     { ...burst, at: '2026-11-10T13:00:00.000Z', note: 'Another note' },
   ];
   await journal.append(record);
-  await writeFile(join(root, 'papercuts', 'session-1.99.jsonl'), [...lines, ...distinct].map((line) => `${JSON.stringify(line)}\n`).join(''), { mode: 0o600 });
+  await writeFile(
+    join(root, 'papercuts', 'session-1.99.jsonl'),
+    [...lines, ...distinct].map((line) => `${JSON.stringify(line)}\n`).join(''),
+    { mode: 0o600 },
+  );
   const records = await journal.readAll();
   assert.equal(records.length, 5);
-  assert.deepEqual(records.filter((entry) => entry.note === 'Same note' && entry.sessionId === 'session-1' && 'kind' in entry && entry.kind === 'other'), [{ ...burst, at: '2026-11-10T12:00:00.001Z' }]);
+  assert.deepEqual(
+    records.filter(
+      (entry) =>
+        entry.note === 'Same note' && entry.sessionId === 'session-1' && 'kind' in entry && entry.kind === 'other',
+    ),
+    [{ ...burst, at: '2026-11-10T12:00:00.001Z' }],
+  );
 });
 
 test('reads repeated version 3 lines as one record per session, culprit, and note', async () => {

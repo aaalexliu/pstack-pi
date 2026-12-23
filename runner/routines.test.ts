@@ -25,12 +25,21 @@ test('lastDue handles daily and weekly across midnight and DST', () => {
 test('parseSchedule accepts real clock times and weekdays only', () => {
   assert.deepEqual(parseSchedule('daily 00:00'), { day: undefined, hour: 0, minute: 0 });
   assert.deepEqual(parseSchedule('weekly Sat 23:59'), { day: 'Sat', hour: 23, minute: 59 });
-  for (const bad of ['daily 24:00', 'daily 05:60', 'daily 5:00', 'weekly Fun 05:00', 'every 6h', 'every 0h', 'hourly']) assert.throws(() => parseSchedule(bad), /Bad routine schedule/, bad);
+  for (const bad of ['daily 24:00', 'daily 05:60', 'daily 5:00', 'weekly Fun 05:00', 'every 6h', 'every 0h', 'hourly'])
+    assert.throws(() => parseSchedule(bad), /Bad routine schedule/, bad);
 });
 
 test('loadConfig refuses a bad routine schedule, so the runner and --dry-run both stop at start', () => {
   const file = path.join(mkdtempSync(path.join(os.tmpdir(), 'routines-')), 'config.json');
-  const base = { linearTokenCommand: 'true', team: 'ALE', runnerUser: 'runner', askAssignee: 'Alex', repos: {}, models: { lead: 'a', review: 'b' }, worktreeRoot: '/tmp' };
+  const base = {
+    linearTokenCommand: 'true',
+    team: 'ALE',
+    runnerUser: 'runner',
+    askAssignee: 'Alex',
+    repos: {},
+    models: { lead: 'a', review: 'b' },
+    worktreeRoot: '/tmp',
+  };
   writeFileSync(file, JSON.stringify({ ...base, routines: [{ ...routine, schedule: 'daily 24:00' }] }));
   assert.throws(() => loadConfig(file), /Bad routine schedule/);
   writeFileSync(file, JSON.stringify({ ...base, routines: [routine] }));
@@ -46,22 +55,42 @@ function fakeLinear(o: { failSearchFor?: string; refuse?: boolean } = {}) {
     const { query, variables } = JSON.parse(init.body);
     let data: unknown;
     if (query.includes('Marked')) {
-      if (o.failSearchFor && variables.mark.includes(o.failSearchFor)) return new Response(JSON.stringify({ errors: ['down'] }), { status: 500 });
+      if (o.failSearchFor && variables.mark.includes(o.failSearchFor))
+        return new Response(JSON.stringify({ errors: ['down'] }), { status: 500 });
       assert.match(query, /includeArchived: true/);
       assert.match(query, /description: \{ contains: \$mark \}/);
       assert.doesNotMatch(query, /state/);
       assert.match(variables.mark, /^runner-routine \S+ \d{4}-\d\d-\d\dT[\d:.]+Z$/);
-      data = { issues: { nodes: issues.filter((i) => i.description.includes(variables.mark) && (!i.archived || query.includes('includeArchived: true'))) } };
+      data = {
+        issues: {
+          nodes: issues.filter(
+            (i) => i.description.includes(variables.mark) && (!i.archived || query.includes('includeArchived: true')),
+          ),
+        },
+      };
     } else if (query.includes('Ids')) {
-      assert.match(query, /issueLabels\(filter: \{ name: \{ eq: \$label \}, or: \[\{ team: \{ key: \{ eq: \$team \} \} \}, \{ team: \{ null: true \} \}\] \}\)/);
-      data = { teams: { nodes: [{ id: 't', states: { nodes: [{ id: 's', name: 'Todo' }] } }] }, users: { nodes: [{ id: 'u' }] }, issueLabels: { nodes: [{ id: 'l' }] } };
+      assert.match(
+        query,
+        /issueLabels\(filter: \{ name: \{ eq: \$label \}, or: \[\{ team: \{ key: \{ eq: \$team \} \} \}, \{ team: \{ null: true \} \}\] \}\)/,
+      );
+      data = {
+        teams: { nodes: [{ id: 't', states: { nodes: [{ id: 's', name: 'Todo' }] } }] },
+        users: { nodes: [{ id: 'u' }] },
+        issueLabels: { nodes: [{ id: 'l' }] },
+      };
     } else {
       if (!o.refuse) issues.push({ description: variables.input.description, state: 'Todo', input: variables.input });
       data = { issueCreate: { success: !o.refuse } };
     }
     return new Response(JSON.stringify({ data }));
   }) as unknown as typeof fetch;
-  return { issues, fetchFn, get calls() { return calls; } };
+  return {
+    issues,
+    fetchFn,
+    get calls() {
+      return calls;
+    },
+  };
 }
 const routine = { name: 'audit', schedule: 'daily 05:00', repo: 'pstack-pi', title: 'Audit', prompt: 'Do it' };
 const config = { linearTokenCommand: 'echo token', team: 'ALE', runnerUser: 'runner', routines: [routine] };
@@ -77,7 +106,7 @@ function capture(t: TestContext, expected: (string | RegExp)[] = []) {
   t.after(() => {
     const got = first(errors)();
     assert.equal(got.length, expected.length, `printed errors: ${JSON.stringify(got)}`);
-    expected.forEach((e, i) => typeof e === 'string' ? assert.equal(got[i], e) : assert.match(got[i], e));
+    expected.forEach((e, i) => (typeof e === 'string' ? assert.equal(got[i], e) : assert.match(got[i], e)));
   });
   return { logs: first(logs) };
 }
@@ -91,7 +120,12 @@ test('creates one delegated Todo issue for the due run, and no duplicate when it
   assert.equal(linear.issues.length, 1);
   assert.deepEqual(printed.logs(), ['Routine audit: created the 2026-03-10 run']);
   assert.deepEqual(linear.issues[0].input, {
-    teamId: 't', stateId: 's', delegateId: 'u', labelIds: ['l'], title: 'Audit (2026-03-10)', description: `Do it\n\n${markFor('audit', '2026-03-10T05:00:00')}`,
+    teamId: 't',
+    stateId: 's',
+    delegateId: 'u',
+    labelIds: ['l'],
+    title: 'Audit (2026-03-10)',
+    description: `Do it\n\n${markFor('audit', '2026-03-10T05:00:00')}`,
   });
 });
 
@@ -100,8 +134,16 @@ test('a Done, Canceled or archived issue with the marker blocks a new one; a sim
   for (const old of [{ state: 'Done' }, { state: 'Canceled' }, { state: 'Done', archived: true }]) {
     const linear = fakeLinear();
     linear.issues.push({ ...old, description: `x\n\n${markFor('audit', '2026-03-10T05:00:00')}` });
-    await createDueRoutines({ ...config, routines: [routine, { ...routine, name: 'audit-2' }] }, linear.fetchFn, new Date('2026-03-10T06:00:00'));
-    assert.deepEqual(linear.issues.slice(1).map((i) => i.description), [`Do it\n\n${markFor('audit-2', '2026-03-10T05:00:00')}`], JSON.stringify(old));
+    await createDueRoutines(
+      { ...config, routines: [routine, { ...routine, name: 'audit-2' }] },
+      linear.fetchFn,
+      new Date('2026-03-10T06:00:00'),
+    );
+    assert.deepEqual(
+      linear.issues.slice(1).map((i) => i.description),
+      [`Do it\n\n${markFor('audit-2', '2026-03-10T05:00:00')}`],
+      JSON.stringify(old),
+    );
   }
   assert.deepEqual(printed.logs(), Array(3).fill('Routine audit-2: created the 2026-03-10 run'));
 });
@@ -109,8 +151,15 @@ test('a Done, Canceled or archived issue with the marker blocks a new one; a sim
 test('a failed search creates nothing for that routine, the next routine still runs, and the call resolves', async (t) => {
   const printed = capture(t, ['Routine audit: failed; the next poll tries again Error: Linear 500: ["down"]']);
   const linear = fakeLinear({ failSearchFor: 'runner-routine audit ' });
-  await createDueRoutines({ ...config, routines: [routine, { ...routine, name: 'other' }] }, linear.fetchFn, new Date('2026-03-10T06:00:00'));
-  assert.deepEqual(linear.issues.map((i) => i.description), [`Do it\n\n${markFor('other', '2026-03-10T05:00:00')}`]);
+  await createDueRoutines(
+    { ...config, routines: [routine, { ...routine, name: 'other' }] },
+    linear.fetchFn,
+    new Date('2026-03-10T06:00:00'),
+  );
+  assert.deepEqual(
+    linear.issues.map((i) => i.description),
+    [`Do it\n\n${markFor('other', '2026-03-10T05:00:00')}`],
+  );
   assert.deepEqual(printed.logs(), ['Routine other: created the 2026-03-10 run']);
 });
 
@@ -125,8 +174,14 @@ test('after a long downtime only the latest missed run is created', async (t) =>
   const linear = fakeLinear();
   await createDueRoutines(config, linear.fetchFn, new Date('2026-03-01T06:00:00'));
   await createDueRoutines(config, linear.fetchFn, new Date('2026-03-10T06:00:00'));
-  assert.deepEqual(linear.issues.map((i) => i.input?.title), ['Audit (2026-03-01)', 'Audit (2026-03-10)']);
-  assert.deepEqual(printed.logs(), ['Routine audit: created the 2026-03-01 run', 'Routine audit: created the 2026-03-10 run']);
+  assert.deepEqual(
+    linear.issues.map((i) => i.input?.title),
+    ['Audit (2026-03-01)', 'Audit (2026-03-10)'],
+  );
+  assert.deepEqual(printed.logs(), [
+    'Routine audit: created the 2026-03-01 run',
+    'Routine audit: created the 2026-03-10 run',
+  ]);
 });
 
 test('nothing new before the due time', async (t) => {
@@ -140,10 +195,13 @@ test('nothing new before the due time', async (t) => {
 
 test('a Linear call that hangs times out, so the poll goes on to tickets', async (t) => {
   // The 50 ms limit covers the token command too, and on a loaded Mac starting `/bin/sh` can take longer, so either timeout may fire first.
-  capture(t, [/^Routine audit: failed; the next poll tries again (DOMException \[TimeoutError\]: The operation was aborted due to timeout|.*spawnSync \/bin\/sh ETIMEDOUT)$/]);
-  const hang = ((_url: string, init: { signal: AbortSignal }) => new Promise((_resolve, reject) => {
-    init.signal?.addEventListener('abort', () => reject(init.signal.reason));
-  })) as unknown as typeof fetch;
+  capture(t, [
+    /^Routine audit: failed; the next poll tries again (DOMException \[TimeoutError\]: The operation was aborted due to timeout|.*spawnSync \/bin\/sh ETIMEDOUT)$/,
+  ]);
+  const hang = ((_url: string, init: { signal: AbortSignal }) =>
+    new Promise((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(init.signal.reason));
+    })) as unknown as typeof fetch;
   const started = Date.now();
   await createDueRoutines(config, hang, new Date('2026-03-10T06:00:00'), 50);
   assert.ok(Date.now() - started < 2000);
@@ -152,6 +210,11 @@ test('a Linear call that hangs times out, so the poll goes on to tickets', async
 test('a token command that hangs times out too', async (t) => {
   capture(t, [/^Routine audit: failed; the next poll tries again .*spawnSync \/bin\/sh ETIMEDOUT$/]);
   const started = Date.now();
-  await createDueRoutines({ ...config, linearTokenCommand: 'sleep 5' }, fakeLinear().fetchFn, new Date('2026-03-10T06:00:00'), 100);
+  await createDueRoutines(
+    { ...config, linearTokenCommand: 'sleep 5' },
+    fakeLinear().fetchFn,
+    new Date('2026-03-10T06:00:00'),
+    100,
+  );
   assert.ok(Date.now() - started < 2000);
 });

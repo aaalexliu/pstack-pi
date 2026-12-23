@@ -4,7 +4,26 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { backgroundListHint, findHint, grepHint, heavySlotCommand, launchGuard, mergeHint, nextDevHint, nextDevTwiceHint, notRunNote, prHint, osascriptHint, pipeHint, publishHint, registerSearchGuard, searchGuardReason, sharedWrites, sharedWriteHint, slowdownHint } from '../../extensions/pstack/search-guard.ts';
+import {
+  backgroundListHint,
+  findHint,
+  grepHint,
+  heavySlotCommand,
+  launchGuard,
+  mergeHint,
+  nextDevHint,
+  nextDevTwiceHint,
+  notRunNote,
+  prHint,
+  osascriptHint,
+  pipeHint,
+  publishHint,
+  registerSearchGuard,
+  searchGuardReason,
+  sharedWrites,
+  sharedWriteHint,
+  slowdownHint,
+} from '../../extensions/pstack/search-guard.ts';
 
 const home = '/Users/someone';
 const repo = '/Users/someone/dev/app';
@@ -43,7 +62,8 @@ test('blocks recursive grep without --exclude-dir', () => {
     'grep -A3 -r foo .',
     'ls\ngrep -r foo .',
     'grep -r \\\n  foo .',
-  ]) assert.equal(reason(command), grepHint, command);
+  ])
+    assert.equal(reason(command), grepHint, command);
 });
 
 test('allows grep that is not an unbounded recursive walk', () => {
@@ -63,7 +83,8 @@ test('allows grep that is not an unbounded recursive walk', () => {
     "cat <<'EOF' > notes.sh\ngrep -r foo .\nfind / -name x\nEOF\nls",
     'cat <<-EOF\n\tgrep -r foo .\n\tEOF',
     'grep --include -r foo file.txt',
-  ]) assert.equal(reason(command), undefined, command);
+  ])
+    assert.equal(reason(command), undefined, command);
 });
 
 test('blocks find rooted at home, root, or a folder above home', () => {
@@ -88,7 +109,8 @@ test('blocks find rooted at home, root, or a folder above home', () => {
     'cd ~ && find . -name x',
     'bash -c "cd ~ && find . -name x"',
     '(cd ~ && find . -name x)',
-  ]) assert.equal(reason(command, command.startsWith('find .') ? home : repo), findHint, command);
+  ])
+    assert.equal(reason(command, command.startsWith('find .') ? home : repo), findHint, command);
 });
 
 test('allows find under a narrower root or with a shallow depth', () => {
@@ -103,7 +125,8 @@ test('allows find under a narrower root or with a shallow depth', () => {
     'find $SOMEWHERE -name x',
     'echo "find / -name x"',
     'fd x ~',
-  ]) assert.equal(reason(command), undefined, command);
+  ])
+    assert.equal(reason(command), undefined, command);
   assert.equal(reason('cd ~/dev/app && find . -name x', home), undefined);
   assert.equal(reason('cd - && find . -name x', home), undefined);
 });
@@ -111,14 +134,15 @@ test('allows find under a narrower root or with a shallow depth', () => {
 test('a cd in a child shell does not move later commands in the parent', () => {
   for (const command of [
     'bash -c "cd ~" && find . -name x',
-    'sh -c \'cd /\'; find . -name x',
+    "sh -c 'cd /'; find . -name x",
     '(cd ~) && find . -name x',
     'echo "$(cd ~)" && find . -name x',
     'x=$(cd ~ && pwd); find . -name x',
     'echo `cd ~` && find . -name x',
     'cd ~ | true; find . -name x',
     'cd ~ & find . -name x',
-  ]) assert.equal(reason(command), undefined, command);
+  ])
+    assert.equal(reason(command), undefined, command);
 });
 
 test('blocks osascript in any form', () => {
@@ -133,7 +157,8 @@ test('blocks osascript in any form', () => {
     'bash -c "osascript -e beep"',
     'echo $(osascript -e "path to desktop")',
     'osascript <<EOF\ntell application "Finder" to activate\nEOF',
-  ]) assert.equal(reason(command), osascriptHint, command);
+  ])
+    assert.equal(reason(command), osascriptHint, command);
 });
 
 test('allows commands that only mention osascript', () => {
@@ -142,7 +167,8 @@ test('allows commands that only mention osascript', () => {
     'rg -n osascript src',
     'mv /Applications/App.app ~/.Trash/',
     'pkill -x App',
-  ]) assert.equal(reason(command), undefined, command);
+  ])
+    assert.equal(reason(command), undefined, command);
 });
 
 test('blocks a PR merge while JOB_RUNNER_NO_MERGE is set, and only then', () => {
@@ -163,13 +189,21 @@ test('blocks a PR merge while JOB_RUNNER_NO_MERGE is set, and only then', () => 
     'gh pr checks 7 --watch && gh pr merge 7 --squash',
     'bash -c "gh pr merge 7"',
     'gh api -X PUT repos/owner/app/pulls/7/merge -f merge_method=squash',
-    "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
-    "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+    'gh api graphql -f query=\'mutation { mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }\'',
+    'gh api graphql -f query=\'mutation { enablePullRequestAutoMerge(input: {pullRequestId: "x"}) { clientMutationId } }\'',
   ];
   for (const command of merges) {
     assert.equal(searchGuardReason(command, repo, home, noMerge), mergeHint, command);
-    assert.equal(searchGuardReason(command, repo, home, {}), undefined, `merges are fine without the variable: ${command}`);
-    assert.equal(searchGuardReason(command, repo, home, { JOB_RUNNER_NO_MERGE: '' }), undefined, `an empty value is unset: ${command}`);
+    assert.equal(
+      searchGuardReason(command, repo, home, {}),
+      undefined,
+      `merges are fine without the variable: ${command}`,
+    );
+    assert.equal(
+      searchGuardReason(command, repo, home, { JOB_RUNNER_NO_MERGE: '' }),
+      undefined,
+      `an empty value is unset: ${command}`,
+    );
   }
   for (const command of [
     'gh pr create --fill',
@@ -181,10 +215,11 @@ test('blocks a PR merge while JOB_RUNNER_NO_MERGE is set, and only then', () => 
     'gh api repos/owner/app/pulls/7',
     'echo "gh pr merge 7"',
     'git merge origin/main',
-  ]) assert.equal(searchGuardReason(command, repo, home, noMerge), undefined, command);
+  ])
+    assert.equal(searchGuardReason(command, repo, home, noMerge), undefined, command);
 });
 
-test('in a runner lead\'s session, blocks gh opening a PR or setting its title or body, and sends it to ticket.ts pr', () => {
+test("in a runner lead's session, blocks gh opening a PR or setting its title or body, and sends it to ticket.ts pr", () => {
   const lead = { JOB_RUNNER_HEAVY_SLOT: '/runner/heavy-slot run ALE-7' };
   for (const command of [
     'gh pr create --title T --body-file pr.md',
@@ -203,7 +238,8 @@ test('in a runner lead\'s session, blocks gh opening a PR or setting its title o
     'gh pr edit 7 --add-label ready',
     'gh pr list --head job/ale-7-x --state all',
     'ticket.ts pr "Title" pr.md',
-  ]) assert.equal(searchGuardReason(command, repo, home, lead), undefined, command);
+  ])
+    assert.equal(searchGuardReason(command, repo, home, lead), undefined, command);
 });
 
 test('blocks an && or || list that ends in &, since the shell sends the whole list to the background', () => {
@@ -215,14 +251,16 @@ test('blocks an && or || list that ends in &, since the shell sends the whole li
     'git status; npm run build && nohup ./run.sh &',
     'npm run build &&\n  nohup ./run.sh > log 2>&1 &',
     'bash -c "npm run build && nohup ./run.sh &"',
-  ]) assert.equal(reason(command), backgroundListHint, command);
+  ])
+    assert.equal(reason(command), backgroundListHint, command);
   for (const command of [
     'nohup ./run.sh > log 2>&1 & echo $!',
     'cd app; nohup ./run.sh > log 2>&1 & echo $!',
     'npm run build && echo built',
     'git log -1 | cat &',
     'echo "a && b &"',
-  ]) assert.equal(reason(command), undefined, command);
+  ])
+    assert.equal(reason(command), undefined, command);
   assert.match(backgroundListHint, /nohup .*& echo \$!/u, 'the hint names the fix');
 });
 
@@ -241,7 +279,8 @@ test('blocks a publishing step that follows ; & or a line break, since it runs e
     'bash -c "git commit -m x; git push"',
     'set -e; git commit -m x && echo ok; git push',
     'set -euo pipefail\ngit commit -m x\ngit push',
-  ]) assert.equal(reason(command), publishHint, command);
+  ])
+    assert.equal(reason(command), publishHint, command);
   for (const command of [
     'git commit -m x && git push',
     'git commit -m x &&\n  git push',
@@ -254,7 +293,8 @@ test('blocks a publishing step that follows ; & or a line break, since it runs e
     'for b in a c; do\n  git push origin $b\ndone',
     'gh pr view 7; ticket.ts show',
     'echo "x; git push"',
-  ]) assert.equal(reason(command), undefined, command);
+  ])
+    assert.equal(reason(command), undefined, command);
   assert.match(publishHint, /&&/u, 'the hint names the fix');
 });
 
@@ -267,28 +307,32 @@ test('blocks a publishing step joined with && after a pipe, since the pipe hides
     'git commit -m x | tail -1 && git push',
     'npm test 2>&1 | tail -5 && git rebase main && git push --force-with-lease',
     'bash -c "gh pr merge 1 | tail -2 && ticket.ts done ALE-1"',
-  ]) assert.equal(reason(command), pipeHint, command);
+  ])
+    assert.equal(reason(command), pipeHint, command);
   for (const command of [
     'gh pr merge 1 --squash && ticket.ts done ALE-1',
     'git log | head -5 && git status',
     'gh pr merge 1 --squash 2>&1 | tail -2',
     'git log | head -5\ngit commit -m x && git push',
     'git diff | head; git commit -m x && git push',
-  ]) assert.equal(reason(command), undefined, command);
-  assert.match(pipeHint, /pipe.*hides.*exit/u, 'the hint says the pipe hides the publishing step\'s exit');
+  ])
+    assert.equal(reason(command), undefined, command);
+  assert.match(pipeHint, /pipe.*hides.*exit/u, "the hint says the pipe hides the publishing step's exit");
 });
 
 test('blocks git stash only in a repo with a linked worktree', (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'stash-guard-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   /** @param {string} dir @param {string[]} args */
-  const git = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { stdio: 'ignore' });
+  const git = (dir, ...args) =>
+    execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { stdio: 'ignore' });
   /** @param {string} command @param {string} dir */
   const check = (command, dir) => searchGuardReason(command, dir, root);
   /** @param {string} command @param {string} dir */
   const assertBlocked = (command, dir) => {
     const reason = check(command, dir) ?? '';
-    for (const alternative of [/git commit/u, /git worktree add/u, /git diff/u, /git apply/u]) assert.match(reason, alternative, `${command} in ${dir}`);
+    for (const alternative of [/git commit/u, /git worktree add/u, /git diff/u, /git apply/u])
+      assert.match(reason, alternative, `${command} in ${dir}`);
   };
   const main = join(root, 'main');
   const linked = join(root, 'linked');
@@ -297,7 +341,17 @@ test('blocks git stash only in a repo with a linked worktree', (t) => {
     git(root, 'init', '-q', dir);
     git(dir, 'commit', '-q', '--allow-empty', '-m', 'init');
   }
-  const writes = ['git stash', 'git stash -u', 'git stash push -m fix', 'git stash save fix', 'git stash pop', 'git stash apply stash@{0}', 'git stash drop', 'git stash clear', 'git stash branch tmp'];
+  const writes = [
+    'git stash',
+    'git stash -u',
+    'git stash push -m fix',
+    'git stash save fix',
+    'git stash pop',
+    'git stash apply stash@{0}',
+    'git stash drop',
+    'git stash clear',
+    'git stash branch tmp',
+  ];
   const reads = ['git stash list', 'git stash show -p', 'git stash create'];
 
   for (const command of [...writes, ...reads]) assert.equal(check(command, main), undefined, command);
@@ -319,7 +373,8 @@ test('blocks git stash only in a repo with a linked worktree', (t) => {
     'git -C ~/linked\\ two stash apply',
     `git -c core.pager=cat --no-pager -C ${linked} stash push`,
     `bash -c "cd ${main} && git stash pop"`,
-  ]) assertBlocked(command, plain);
+  ])
+    assertBlocked(command, plain);
   for (const command of writes) assert.equal(check(command, plain), undefined, command);
   assert.equal(check('git -C ~/plain stash', main), undefined);
   assert.equal(check(`cd ${plain} && git stash`, main), undefined);
@@ -333,7 +388,13 @@ test('blocks git stash only in a repo with a linked worktree', (t) => {
 test('the tool_call hook blocks only bash calls that trip the guard', async () => {
   /** @type {Map<string, (event: any, ctx: any) => any>} */
   const handlers = new Map();
-  registerSearchGuard(/** @type {any} */ ({ on(/** @type {string} */ name, /** @type {any} */ fn) { handlers.set(name, fn); } }));
+  registerSearchGuard(
+    /** @type {any} */ ({
+      on(/** @type {string} */ name, /** @type {any} */ fn) {
+        handlers.set(name, fn);
+      },
+    }),
+  );
   const onToolCall = handlers.get('tool_call');
   assert.ok(onToolCall);
   const ctx = { cwd: repo };
@@ -345,9 +406,15 @@ test('the tool_call hook blocks only bash calls that trip the guard', async () =
   assert.deepEqual(await call('bash', { command: 'grep -rn foo .' }), blocked(grepHint));
   assert.deepEqual(await call('bash', { command: 'find / -name foo' }), blocked(findHint));
   assert.deepEqual(await call('bash', { command: `osascript -e 'quit app "App"'` }), blocked(osascriptHint));
-  assert.deepEqual(await call('bash', { command: 'git add -A && git commit -m x && nohup ./run.sh > log 2>&1 &' }), blocked(backgroundListHint));
+  assert.deepEqual(
+    await call('bash', { command: 'git add -A && git commit -m x && nohup ./run.sh > log 2>&1 &' }),
+    blocked(backgroundListHint),
+  );
   assert.deepEqual(await call('bash', { command: 'git commit -m x; git push' }), blocked(publishHint));
-  assert.deepEqual(await call('bash', { command: 'gh pr merge 1 --squash 2>&1 | tail -2 && ticket.ts done ALE-1' }), blocked(pipeHint));
+  assert.deepEqual(
+    await call('bash', { command: 'gh pr merge 1 --squash 2>&1 | tail -2 && ticket.ts done ALE-1' }),
+    blocked(pipeHint),
+  );
   assert.equal(await call('bash', { command: 'rg -n foo' }), undefined);
   assert.equal(await call('bash', { command: 'gh pr merge 7' }), undefined);
   process.env.JOB_RUNNER_NO_MERGE = '1';
@@ -362,7 +429,7 @@ test('the tool_call hook blocks only bash calls that trip the guard', async () =
 const heavySlot = '/runner/heavy-slot run ALE-7';
 const lead = { JOB_RUNNER_HEAVY_SLOT: heavySlot };
 
-test('a runner lead\'s test suites run in the heavy slot, waiting half the call\'s timeout', () => {
+test("a runner lead's test suites run in the heavy slot, waiting half the call's timeout", () => {
   for (const command of [
     'npm test',
     'npm t',
@@ -396,8 +463,17 @@ test('a runner lead\'s test suites run in the heavy slot, waiting half the call\
     "bash -lc 'npm test'",
     'nohup npm test > /tmp/t.log 2>&1 & echo $!',
     '/runner/heavy-slot run ALE-7 -- npm test && npm test',
-  ]) assert.equal(heavySlotCommand(command, 1200, lead)?.includes(` ${heavySlot} --wait 600 -- bash -c '`), true, command);
-  assert.equal(heavySlotCommand('npm test', undefined, lead)?.endsWith(` ${heavySlot} --wait 1800 -- bash -c 'npm test'`), true, 'no timeout: 30 minutes');
+  ])
+    assert.equal(
+      heavySlotCommand(command, 1200, lead)?.includes(` ${heavySlot} --wait 600 -- bash -c '`),
+      true,
+      command,
+    );
+  assert.equal(
+    heavySlotCommand('npm test', undefined, lead)?.endsWith(` ${heavySlot} --wait 1800 -- bash -c 'npm test'`),
+    true,
+    'no timeout: 30 minutes',
+  );
   assert.equal(heavySlotCommand('npm test', 1, lead)?.endsWith(` ${heavySlot} --wait 1 -- bash -c 'npm test'`), true);
 });
 
@@ -426,55 +502,96 @@ test('leaves a call alone outside a runner lead, inside the slot, with its suite
     'echo "npm test"',
     'rg -n vitest package.json',
     'git commit -m "npm test passes"',
-  ]) assert.equal(heavySlotCommand(command, 600, lead), undefined, command);
+  ])
+    assert.equal(heavySlotCommand(command, 600, lead), undefined, command);
 });
 
-test('the wrapped call runs the same shell steps inside the heavy slot', { skip: !existsSync('/usr/bin/lockf') && 'heavy-slot needs the macOS lockf' }, () => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'heavy-slot-guard-')));
-  try {
-    const run = `'${join(import.meta.dirname, '../../runner/heavy-slot')}' run ALE-7`;
-    const command = `cd /tmp && echo "it's $HEAVY_SLOT in $(pwd)" | tr a-z A-Z; npm test --version >/dev/null 2>&1 || true`;
-    const wrapped = heavySlotCommand(command, 60, { JOB_RUNNER_HEAVY_SLOT: run });
-    assert.ok(wrapped);
+test(
+  'the wrapped call runs the same shell steps inside the heavy slot',
+  { skip: !existsSync('/usr/bin/lockf') && 'heavy-slot needs the macOS lockf' },
+  () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'heavy-slot-guard-')));
+    try {
+      const run = `'${join(import.meta.dirname, '../../runner/heavy-slot')}' run ALE-7`;
+      const command = `cd /tmp && echo "it's $HEAVY_SLOT in $(pwd)" | tr a-z A-Z; npm test --version >/dev/null 2>&1 || true`;
+      const wrapped = heavySlotCommand(command, 60, { JOB_RUNNER_HEAVY_SLOT: run });
+      assert.ok(wrapped);
+      /** @type {NodeJS.ProcessEnv} */
+      const env = {
+        ...process.env,
+        HEAVY_SLOT_LOCK: join(dir, 'lock'),
+        JOB_RUNNER_BACKPRESSURE: join(dir, 'backpressure'),
+      };
+      delete env.HEAVY_SLOT;
+      assert.equal(
+        execFileSync('bash', ['-c', wrapped], { env, encoding: 'utf8' }),
+        execFileSync('bash', ['-c', command], { env: { ...env, HEAVY_SLOT: 'ALE-7' }, encoding: 'utf8' }),
+      );
+      assert.match(readFileSync(join(dir, 'lock'), 'utf8'), /^ALE-7 since /);
+      // A chain with its own slotted step and a suite outside it: both run in the slot, and the inner heavy-slot does not wait on the outer.
+      writeFileSync(
+        join(dir, 'package.json'),
+        JSON.stringify({ name: 'demo', scripts: { test: 'echo "suite in slot $HEAVY_SLOT"' } }),
+      );
+      const chain = `cd ${dir} && ${run} -- sh -c 'echo "step in slot $HEAVY_SLOT"' && npm test --silent`;
+      assert.equal(
+        execFileSync('bash', ['-c', heavySlotCommand(chain, 60, { JOB_RUNNER_HEAVY_SLOT: run }) ?? 'false'], {
+          env,
+          encoding: 'utf8',
+        }),
+        'step in slot ALE-7\nsuite in slot ALE-7\n',
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'a wrapped call the busy slot refuses says first that nothing in it ran, and runs none of its steps',
+  { skip: !existsSync('/usr/bin/lockf') && 'heavy-slot needs the macOS lockf' },
+  async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'heavy-slot-guard-')));
+    const slot = join(import.meta.dirname, '../../runner/heavy-slot');
     /** @type {NodeJS.ProcessEnv} */
-    const env = { ...process.env, HEAVY_SLOT_LOCK: join(dir, 'lock'), JOB_RUNNER_BACKPRESSURE: join(dir, 'backpressure') };
+    const env = {
+      ...process.env,
+      HEAVY_SLOT_LOCK: join(dir, 'lock'),
+      JOB_RUNNER_BACKPRESSURE: join(dir, 'backpressure'),
+    };
     delete env.HEAVY_SLOT;
-    assert.equal(execFileSync('bash', ['-c', wrapped], { env, encoding: 'utf8' }), execFileSync('bash', ['-c', command], { env: { ...env, HEAVY_SLOT: 'ALE-7' }, encoding: 'utf8' }));
-    assert.match(readFileSync(join(dir, 'lock'), 'utf8'), /^ALE-7 since /);
-    // A chain with its own slotted step and a suite outside it: both run in the slot, and the inner heavy-slot does not wait on the outer.
-    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'demo', scripts: { test: 'echo "suite in slot $HEAVY_SLOT"' } }));
-    const chain = `cd ${dir} && ${run} -- sh -c 'echo "step in slot $HEAVY_SLOT"' && npm test --silent`;
-    assert.equal(execFileSync('bash', ['-c', heavySlotCommand(chain, 60, { JOB_RUNNER_HEAVY_SLOT: run }) ?? 'false'], { env, encoding: 'utf8' }), 'step in slot ALE-7\nsuite in slot ALE-7\n');
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
+    const holder = spawn(slot, ['run', 'ALE-1', '--', 'sleep', '30'], { env, detached: true, stdio: 'ignore' });
+    try {
+      while (!(existsSync(join(dir, 'lock')) && readFileSync(join(dir, 'lock'), 'utf8').startsWith('ALE-1')))
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      const wrapped = heavySlotCommand(`touch ${dir}/edited && npm test`, 2, {
+        JOB_RUNNER_HEAVY_SLOT: `'${slot}' run ALE-7`,
+      });
+      const refused = spawnSync('bash', ['-c', wrapped ?? 'false'], { env, encoding: 'utf8' });
+      assert.equal(refused.status, 75);
+      // The refusal is the last thing the call prints, after the line that said it waits.
+      assert.match(
+        refused.stderr,
+        /\nBlocked: nothing in this call ran\b[^\n]*\nheavy-slot: ALE-7 did not start: the heavy slot is busy, held by ALE-1 [^\n]*\n$/,
+      );
+      assert.equal(existsSync(join(dir, 'edited')), false, 'a step before the suite ran');
+    } finally {
+      process.kill(-(holder.pid ?? 0), 'SIGKILL');
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
 
-test('a wrapped call the busy slot refuses says first that nothing in it ran, and runs none of its steps', { skip: !existsSync('/usr/bin/lockf') && 'heavy-slot needs the macOS lockf' }, async () => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'heavy-slot-guard-')));
-  const slot = join(import.meta.dirname, '../../runner/heavy-slot');
-  /** @type {NodeJS.ProcessEnv} */
-  const env = { ...process.env, HEAVY_SLOT_LOCK: join(dir, 'lock'), JOB_RUNNER_BACKPRESSURE: join(dir, 'backpressure') };
-  delete env.HEAVY_SLOT;
-  const holder = spawn(slot, ['run', 'ALE-1', '--', 'sleep', '30'], { env, detached: true, stdio: 'ignore' });
-  try {
-    while (!(existsSync(join(dir, 'lock')) && readFileSync(join(dir, 'lock'), 'utf8').startsWith('ALE-1'))) await new Promise((resolve) => setTimeout(resolve, 20));
-    const wrapped = heavySlotCommand(`touch ${dir}/edited && npm test`, 2, { JOB_RUNNER_HEAVY_SLOT: `'${slot}' run ALE-7` });
-    const refused = spawnSync('bash', ['-c', wrapped ?? 'false'], { env, encoding: 'utf8' });
-    assert.equal(refused.status, 75);
-    // The refusal is the last thing the call prints, after the line that said it waits.
-    assert.match(refused.stderr, /\nBlocked: nothing in this call ran\b[^\n]*\nheavy-slot: ALE-7 did not start: the heavy slot is busy, held by ALE-1 [^\n]*\n$/);
-    assert.equal(existsSync(join(dir, 'edited')), false, 'a step before the suite ran');
-  } finally {
-    process.kill(-(holder.pid ?? 0), 'SIGKILL');
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('the tool_call hook patches a runner lead\'s test suite into the heavy slot and runs it', async () => {
+test("the tool_call hook patches a runner lead's test suite into the heavy slot and runs it", async () => {
   /** @type {Map<string, (event: any, ctx: any) => any>} */
   const handlers = new Map();
-  registerSearchGuard(/** @type {any} */ ({ on(/** @type {string} */ name, /** @type {any} */ fn) { handlers.set(name, fn); } }));
+  registerSearchGuard(
+    /** @type {any} */ ({
+      on(/** @type {string} */ name, /** @type {any} */ fn) {
+        handlers.set(name, fn);
+      },
+    }),
+  );
   const onToolCall = handlers.get('tool_call');
   assert.ok(onToolCall);
   process.env.JOB_RUNNER_HEAVY_SLOT = heavySlot;
@@ -482,10 +599,16 @@ test('the tool_call hook patches a runner lead\'s test suite into the heavy slot
   delete process.env.HEAVY_SLOT;
   try {
     const input = { command: 'npx vitest run', timeout: 900 };
-    assert.equal(await onToolCall({ type: 'tool_call', toolCallId: 'call', toolName: 'bash', input }, { cwd: repo }), undefined);
+    assert.equal(
+      await onToolCall({ type: 'tool_call', toolCallId: 'call', toolName: 'bash', input }, { cwd: repo }),
+      undefined,
+    );
     assert.equal(input.command.endsWith(` ${heavySlot} --wait 450 -- bash -c 'npx vitest run'`), true, input.command);
     const blocked = { command: 'grep -r vitest . && npm test' };
-    assert.deepEqual(await onToolCall({ type: 'tool_call', toolCallId: 'call', toolName: 'bash', input: blocked }, { cwd: repo }), { block: true, reason: `${notRunNote} ${grepHint}` });
+    assert.deepEqual(
+      await onToolCall({ type: 'tool_call', toolCallId: 'call', toolName: 'bash', input: blocked }, { cwd: repo }),
+      { block: true, reason: `${notRunNote} ${grepHint}` },
+    );
   } finally {
     delete process.env.JOB_RUNNER_HEAVY_SLOT;
     if (saved !== undefined) process.env.HEAVY_SLOT = saved;
@@ -495,7 +618,18 @@ test('the tool_call hook patches a runner lead\'s test suite into the heavy slot
 /** A temp folder, its real path, with a package.json whose scripts start `next dev` and Playwright, and a `web` app. */
 const app = () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'slowdown-guard-')));
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { dev: 'next dev --turbopack', 'test:e2e': 'playwright test', e2e: 'npm run test:e2e', build: 'next build', lint: 'eslint .' } }));
+  writeFileSync(
+    join(dir, 'package.json'),
+    JSON.stringify({
+      scripts: {
+        dev: 'next dev --turbopack',
+        'test:e2e': 'playwright test',
+        e2e: 'npm run test:e2e',
+        build: 'next build',
+        lint: 'eslint .',
+      },
+    }),
+  );
   mkdirSync(join(dir, 'web'));
   writeFileSync(join(dir, 'web/package.json'), JSON.stringify({ scripts: { dev: 'next dev', build: 'next build' } }));
   return dir;
@@ -527,48 +661,86 @@ test('while the backpressure file exists, a runner lead starts no next dev, Play
     ['/opt/homebrew/bin/ffmpeg -y -i a.mov b.mp4', '`ffmpeg`'],
     ['git status && ffmpeg -i a.mov b.mp4', '`ffmpeg`'],
   ];
-  const calm = ['npm run build', 'cd web && npm run build', 'npm run lint', 'npm install', 'pnpm install', 'echo next dev', 'rg -n ffmpeg', 'playwright --version', 'npx playwright --help', 'git commit -m "next dev works"'];
+  const calm = [
+    'npm run build',
+    'cd web && npm run build',
+    'npm run lint',
+    'npm install',
+    'pnpm install',
+    'echo next dev',
+    'rg -n ffmpeg',
+    'playwright --version',
+    'npx playwright --help',
+    'git commit -m "next dev works"',
+  ];
   try {
     writeFileSync(file, 'swap-ins 900,000 pages a minute\ntop: ALE-9 next-server 2.1 GB\n');
     for (const [command, launch] of starts) {
-      assert.deepEqual(launchGuard(command, dir, home, env), { reason: slowdownHint(launch, 'swap-ins 900,000 pages a minute', file) }, command);
-      assert.equal(launchGuard(command, dir, home, { JOB_RUNNER_BACKPRESSURE: file }), undefined, `fine outside a lead: ${command}`);
+      assert.deepEqual(
+        launchGuard(command, dir, home, env),
+        { reason: slowdownHint(launch, 'swap-ins 900,000 pages a minute', file) },
+        command,
+      );
+      assert.equal(
+        launchGuard(command, dir, home, { JOB_RUNNER_BACKPRESSURE: file }),
+        undefined,
+        `fine outside a lead: ${command}`,
+      );
     }
-    assert.match(slowdownHint('`next dev`', 'why', file), /the Mac is slowed down: why\. .*Retry once that file is gone/u);
+    assert.match(
+      slowdownHint('`next dev`', 'why', file),
+      /the Mac is slowed down: why\. .*Retry once that file is gone/u,
+    );
     for (const command of calm) assert.equal(launchGuard(command, dir, home, env), undefined, command);
     writeFileSync(file, '');
-    assert.deepEqual(launchGuard('ffmpeg -i a.mov b.mp4', dir, home, env), { reason: slowdownHint('`ffmpeg`', `${file} exists`, file) }, 'an empty file still means slowed down');
+    assert.deepEqual(
+      launchGuard('ffmpeg -i a.mov b.mp4', dir, home, env),
+      { reason: slowdownHint('`ffmpeg`', `${file} exists`, file) },
+      'an empty file still means slowed down',
+    );
     rmSync(file);
-    for (const [command] of starts) assert.equal(launchGuard(command, dir, home, env)?.hasOwnProperty('reason') ?? false, false, `no slowdown: ${command}`);
+    for (const [command] of starts)
+      assert.equal(
+        launchGuard(command, dir, home, env)?.hasOwnProperty('reason') ?? false,
+        false,
+        `no slowdown: ${command}`,
+      );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('a runner lead starts no next dev in a checkout where one runs, found by the server\'s folder or command line, nor two in one call (ALE-1377)', async () => {
+test("a runner lead starts no next dev in a checkout where one runs, found by the server's folder or command line, nor two in one call (ALE-1377)", async () => {
   const checkout = app();
   const other = app();
   for (const dir of [checkout, other]) execFileSync('git', ['init', '-q'], { cwd: dir });
   const env = { ...lead, JOB_RUNNER_BACKPRESSURE: join(other, 'backpressure') };
   /** @param {string} name @param {string} cwd */
-  const serve = (name, cwd) => spawn('bash', ['-c', `exec -a "${name}" sleep 60`], { cwd, detached: true, stdio: 'ignore' });
+  const serve = (name, cwd) =>
+    spawn('bash', ['-c', `exec -a "${name}" sleep 60`], { cwd, detached: true, stdio: 'ignore' });
   /** @param {string} command @param {string} [cwd] */
   const guard = (command, cwd = checkout) => launchGuard(command, cwd, home, env);
   // A launch the guard lets through runs as it is, or, with the macOS lockf, under the checkout's next dev lock.
   /** @param {{ reason: string } | { command: string } | undefined} result */
-  const allowed = (result) => !result || ('command' in result && (!existsSync('/usr/bin/lockf') || /\n(?:npm run|next) dev$/u.test(result.command)));
+  const allowed = (result) =>
+    !result ||
+    ('command' in result && (!existsSync('/usr/bin/lockf') || /\n(?:npm run|next) dev$/u.test(result.command)));
   /** @param {number | undefined} pid */
   const started = async (pid) => {
-    while (!spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).stdout.includes('next')) await new Promise((resolve) => setTimeout(resolve, 20));
+    while (!spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).stdout.includes('next'))
+      await new Promise((resolve) => setTimeout(resolve, 20));
   };
   const servers = [serve('next-server (v15.5.4)', join(checkout, 'web'))];
   try {
     assert.deepEqual(guard('next dev -p 3001 & next dev -p 3002 & wait', other), { reason: nextDevTwiceHint });
-    assert.deepEqual(guard('nohup npm run dev > a.log 2>&1 & nohup npx next dev -p 3002 > b.log 2>&1 & echo started', other), { reason: nextDevTwiceHint });
+    assert.deepEqual(
+      guard('nohup npm run dev > a.log 2>&1 & nohup npx next dev -p 3002 > b.log 2>&1 & echo started', other),
+      { reason: nextDevTwiceHint },
+    );
     await started(servers[0].pid);
     const first = { reason: nextDevHint({ pid: servers[0].pid ?? 0, command: 'next-server (v15.5.4) 60' }, checkout) };
     assert.deepEqual(guard('npm run dev', join(checkout, 'web')), first);
-    assert.deepEqual(guard('npx next dev'), first, 'from the checkout\'s root');
+    assert.deepEqual(guard('npx next dev'), first, "from the checkout's root");
     assert.deepEqual(guard('cd web && npm run dev'), first);
     assert.equal(allowed(guard('npm run dev', other)), true, 'another checkout starts its own');
     assert.equal(launchGuard('npm run dev', checkout, home, {}), undefined, 'outside a lead');
@@ -576,90 +748,149 @@ test('a runner lead starts no next dev in a checkout where one runs, found by th
     process.kill(servers[0].pid ?? 0, 'SIGKILL');
     servers.push(serve(`node ${checkout}/node_modules/.bin/next dev`, tmpdir()));
     await started(servers[1].pid);
-    assert.deepEqual(guard('next dev'), { reason: nextDevHint({ pid: servers[1].pid ?? 0, command: `node ${checkout}/node_modules/.bin/next dev 60` }, checkout) }, 'found by its command line');
+    assert.deepEqual(
+      guard('next dev'),
+      {
+        reason: nextDevHint(
+          { pid: servers[1].pid ?? 0, command: `node ${checkout}/node_modules/.bin/next dev 60` },
+          checkout,
+        ),
+      },
+      'found by its command line',
+    );
     process.kill(servers[1].pid ?? 0, 'SIGKILL');
     await new Promise((resolve) => servers[1].once('exit', resolve));
     assert.equal(allowed(guard('next dev')), true, 'once the server is gone');
   } finally {
-    for (const server of servers) try { process.kill(server.pid ?? 0, 'SIGKILL'); } catch { /* it ended */ }
+    for (const server of servers)
+      try {
+        process.kill(server.pid ?? 0, 'SIGKILL');
+      } catch {
+        /* it ended */
+      }
     rmSync(checkout, { recursive: true, force: true });
     rmSync(other, { recursive: true, force: true });
   }
 });
 
-test('of two calls that each start next dev in one checkout, the second exits 75 before any of it runs, while the first\'s server runs (ALE-1377)', { skip: !existsSync('/usr/bin/lockf') && 'the next dev lock needs the macOS lockf' }, async () => {
-  const checkout = app();
-  execFileSync('git', ['init', '-q'], { cwd: checkout });
-  // A `next` that `ps` does not show as next dev, like a server in its first moments.
-  mkdirSync(join(checkout, 'node_modules/.bin'), { recursive: true });
-  const log = join(checkout, 'next.log');
-  writeFileSync(join(checkout, 'node_modules/.bin/next'), `#!/bin/sh\necho "next $*" >> '${log}'\nexec sleep 30\n`, { mode: 0o755 });
-  const env = { ...lead, JOB_RUNNER_BACKPRESSURE: join(checkout, 'backpressure') };
-  const lines = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []);
-  /** @type {import('node:child_process').ChildProcess[]} */
-  const calls = [];
-  try {
-    // Pi checks the calls of one message one after another, then runs them together.
-    const [a, b] = ['npm run dev', 'touch edited && npm run dev'].map((command) => /** @type {any} */ (launchGuard(command, checkout, home, env))?.command);
-    assert.ok(a && b);
-    calls.push(spawn('bash', ['-c', a], { cwd: checkout, detached: true, stdio: 'ignore' }));
-    while (!lines().length) await new Promise((resolve) => setTimeout(resolve, 20));
-    const second = spawnSync('bash', ['-c', b], { cwd: checkout, encoding: 'utf8' });
-    assert.equal(second.status, 75);
-    assert.match(second.stderr, new RegExp(`^${notRunNote.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')} Another call started a \`next dev\` in this checkout, \`${checkout}\`, and it still runs`, 'u'));
-    assert.equal(existsSync(join(checkout, 'edited')), false, 'a step before the second server ran');
-    process.kill(-(calls[0].pid ?? 0), 'SIGKILL');
-    await new Promise((resolve) => calls[0].once('exit', resolve));
-    const third = /** @type {any} */ (launchGuard('npm run dev', checkout, home, env))?.command;
-    calls.push(spawn('bash', ['-c', third], { cwd: checkout, detached: true, stdio: 'ignore' }));
-    while (lines().length < 2) await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.deepEqual(lines(), ['next dev --turbopack', 'next dev --turbopack'], 'the next server starts once the first is gone');
-  } finally {
-    for (const call of calls) try { process.kill(-(call.pid ?? 0), 'SIGKILL'); } catch { /* it ended */ }
-    rmSync(checkout, { recursive: true, force: true });
-  }
-});
+test(
+  "of two calls that each start next dev in one checkout, the second exits 75 before any of it runs, while the first's server runs (ALE-1377)",
+  { skip: !existsSync('/usr/bin/lockf') && 'the next dev lock needs the macOS lockf' },
+  async () => {
+    const checkout = app();
+    execFileSync('git', ['init', '-q'], { cwd: checkout });
+    // A `next` that `ps` does not show as next dev, like a server in its first moments.
+    mkdirSync(join(checkout, 'node_modules/.bin'), { recursive: true });
+    const log = join(checkout, 'next.log');
+    writeFileSync(join(checkout, 'node_modules/.bin/next'), `#!/bin/sh\necho "next $*" >> '${log}'\nexec sleep 30\n`, {
+      mode: 0o755,
+    });
+    const env = { ...lead, JOB_RUNNER_BACKPRESSURE: join(checkout, 'backpressure') };
+    const lines = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []);
+    /** @type {import('node:child_process').ChildProcess[]} */
+    const calls = [];
+    try {
+      // Pi checks the calls of one message one after another, then runs them together.
+      const [a, b] = ['npm run dev', 'touch edited && npm run dev'].map(
+        (command) => /** @type {any} */ (launchGuard(command, checkout, home, env))?.command,
+      );
+      assert.ok(a && b);
+      calls.push(spawn('bash', ['-c', a], { cwd: checkout, detached: true, stdio: 'ignore' }));
+      while (!lines().length) await new Promise((resolve) => setTimeout(resolve, 20));
+      const second = spawnSync('bash', ['-c', b], { cwd: checkout, encoding: 'utf8' });
+      assert.equal(second.status, 75);
+      assert.match(
+        second.stderr,
+        new RegExp(
+          `^${notRunNote.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')} Another call started a \`next dev\` in this checkout, \`${checkout}\`, and it still runs`,
+          'u',
+        ),
+      );
+      assert.equal(existsSync(join(checkout, 'edited')), false, 'a step before the second server ran');
+      process.kill(-(calls[0].pid ?? 0), 'SIGKILL');
+      await new Promise((resolve) => calls[0].once('exit', resolve));
+      const third = /** @type {any} */ (launchGuard('npm run dev', checkout, home, env))?.command;
+      calls.push(spawn('bash', ['-c', third], { cwd: checkout, detached: true, stdio: 'ignore' }));
+      while (lines().length < 2) await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.deepEqual(
+        lines(),
+        ['next dev --turbopack', 'next dev --turbopack'],
+        'the next server starts once the first is gone',
+      );
+    } finally {
+      for (const call of calls)
+        try {
+          process.kill(-(call.pid ?? 0), 'SIGKILL');
+        } catch {
+          /* it ended */
+        }
+      rmSync(checkout, { recursive: true, force: true });
+    }
+  },
+);
 
-test('while the backpressure file exists, the tool_call hook refuses a runner lead\'s sub-lead and its ffmpeg, and heavy-slot its wrapped suite (ALE-1377)', { skip: !existsSync('/usr/bin/lockf') && 'heavy-slot needs the macOS lockf' }, async () => {
-  /** @type {Map<string, (event: any, ctx: any) => any>} */
-  const handlers = new Map();
-  registerSearchGuard(/** @type {any} */ ({ on(/** @type {string} */ name, /** @type {any} */ fn) { handlers.set(name, fn); } }));
-  const onToolCall = handlers.get('tool_call');
-  assert.ok(onToolCall);
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'slowdown-guard-')));
-  const file = join(dir, 'backpressure');
-  /** @param {string} toolName @param {Record<string, unknown>} input */
-  const call = (toolName, input) => onToolCall({ type: 'tool_call', toolCallId: 'call', toolName, input }, { cwd: dir });
-  const subLead = { agent: 'sub-lead', name: 'ALE-8', task: 'Drive ALE-8', cwd: dir };
-  const saved = { slot: process.env.JOB_RUNNER_HEAVY_SLOT, file: process.env.JOB_RUNNER_BACKPRESSURE };
-  process.env.JOB_RUNNER_BACKPRESSURE = file;
-  try {
-    writeFileSync(file, 'swap in use 9,000 MB\n');
-    delete process.env.JOB_RUNNER_HEAVY_SLOT;
-    assert.equal(await call('subagent', subLead), undefined, 'outside a lead');
-    process.env.JOB_RUNNER_HEAVY_SLOT = heavySlot;
-    assert.deepEqual(await call('subagent', subLead), { block: true, reason: `Blocked: the sub-lead did not start. ${slowdownHint('a sub-lead', 'swap in use 9,000 MB', file)}` });
-    assert.equal(await call('subagent', { ...subLead, agent: 'general-purpose' }), undefined, 'any other agent');
-    assert.deepEqual(await call('bash', { command: 'ffmpeg -i a.mov b.mp4' }), { block: true, reason: `${notRunNote} ${slowdownHint('`ffmpeg`', 'swap in use 9,000 MB', file)}` });
-    // The guard wraps a suite in the heavy slot, and heavy-slot refuses it with the reason, before any step of the call runs.
-    const wrapped = heavySlotCommand(`touch ${dir}/edited && npm test`, 60, { JOB_RUNNER_HEAVY_SLOT: `'${join(import.meta.dirname, '../../runner/heavy-slot')}' run ALE-7` });
-    /** @type {NodeJS.ProcessEnv} */
-    const env = { ...process.env, HEAVY_SLOT_LOCK: join(dir, 'lock') };
-    delete env.HEAVY_SLOT;
-    const refused = spawnSync('bash', ['-c', wrapped ?? 'false'], { env, encoding: 'utf8' });
-    assert.equal(refused.status, 75);
-    assert.match(refused.stderr, /^Blocked: nothing in this call ran\b[^\n]*\nheavy-slot: ALE-7 did not start: the Mac is slowed down: swap in use 9,000 MB\. [^\n]*\n$/u);
-    assert.equal(existsSync(join(dir, 'edited')), false, 'a step before the suite ran');
-    rmSync(file);
-    assert.equal(await call('subagent', subLead), undefined, 'no slowdown');
-  } finally {
-    if (saved.slot === undefined) delete process.env.JOB_RUNNER_HEAVY_SLOT;
-    else process.env.JOB_RUNNER_HEAVY_SLOT = saved.slot;
-    if (saved.file === undefined) delete process.env.JOB_RUNNER_BACKPRESSURE;
-    else process.env.JOB_RUNNER_BACKPRESSURE = saved.file;
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
+test(
+  "while the backpressure file exists, the tool_call hook refuses a runner lead's sub-lead and its ffmpeg, and heavy-slot its wrapped suite (ALE-1377)",
+  { skip: !existsSync('/usr/bin/lockf') && 'heavy-slot needs the macOS lockf' },
+  async () => {
+    /** @type {Map<string, (event: any, ctx: any) => any>} */
+    const handlers = new Map();
+    registerSearchGuard(
+      /** @type {any} */ ({
+        on(/** @type {string} */ name, /** @type {any} */ fn) {
+          handlers.set(name, fn);
+        },
+      }),
+    );
+    const onToolCall = handlers.get('tool_call');
+    assert.ok(onToolCall);
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'slowdown-guard-')));
+    const file = join(dir, 'backpressure');
+    /** @param {string} toolName @param {Record<string, unknown>} input */
+    const call = (toolName, input) =>
+      onToolCall({ type: 'tool_call', toolCallId: 'call', toolName, input }, { cwd: dir });
+    const subLead = { agent: 'sub-lead', name: 'ALE-8', task: 'Drive ALE-8', cwd: dir };
+    const saved = { slot: process.env.JOB_RUNNER_HEAVY_SLOT, file: process.env.JOB_RUNNER_BACKPRESSURE };
+    process.env.JOB_RUNNER_BACKPRESSURE = file;
+    try {
+      writeFileSync(file, 'swap in use 9,000 MB\n');
+      delete process.env.JOB_RUNNER_HEAVY_SLOT;
+      assert.equal(await call('subagent', subLead), undefined, 'outside a lead');
+      process.env.JOB_RUNNER_HEAVY_SLOT = heavySlot;
+      assert.deepEqual(await call('subagent', subLead), {
+        block: true,
+        reason: `Blocked: the sub-lead did not start. ${slowdownHint('a sub-lead', 'swap in use 9,000 MB', file)}`,
+      });
+      assert.equal(await call('subagent', { ...subLead, agent: 'general-purpose' }), undefined, 'any other agent');
+      assert.deepEqual(await call('bash', { command: 'ffmpeg -i a.mov b.mp4' }), {
+        block: true,
+        reason: `${notRunNote} ${slowdownHint('`ffmpeg`', 'swap in use 9,000 MB', file)}`,
+      });
+      // The guard wraps a suite in the heavy slot, and heavy-slot refuses it with the reason, before any step of the call runs.
+      const wrapped = heavySlotCommand(`touch ${dir}/edited && npm test`, 60, {
+        JOB_RUNNER_HEAVY_SLOT: `'${join(import.meta.dirname, '../../runner/heavy-slot')}' run ALE-7`,
+      });
+      /** @type {NodeJS.ProcessEnv} */
+      const env = { ...process.env, HEAVY_SLOT_LOCK: join(dir, 'lock') };
+      delete env.HEAVY_SLOT;
+      const refused = spawnSync('bash', ['-c', wrapped ?? 'false'], { env, encoding: 'utf8' });
+      assert.equal(refused.status, 75);
+      assert.match(
+        refused.stderr,
+        /^Blocked: nothing in this call ran\b[^\n]*\nheavy-slot: ALE-7 did not start: the Mac is slowed down: swap in use 9,000 MB\. [^\n]*\n$/u,
+      );
+      assert.equal(existsSync(join(dir, 'edited')), false, 'a step before the suite ran');
+      rmSync(file);
+      assert.equal(await call('subagent', subLead), undefined, 'no slowdown');
+    } finally {
+      if (saved.slot === undefined) delete process.env.JOB_RUNNER_HEAVY_SLOT;
+      else process.env.JOB_RUNNER_HEAVY_SLOT = saved.slot;
+      if (saved.file === undefined) delete process.env.JOB_RUNNER_BACKPRESSURE;
+      else process.env.JOB_RUNNER_BACKPRESSURE = saved.file;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
 
 test('finds each program run against a shared environment named as its own word or after =', () => {
   for (const [command, writes] of /** @type {[string, [string, string][]][]} */ ([
@@ -671,7 +902,13 @@ test('finds each program run against a shared environment named as its own word 
     ['kubectl --context production apply -f app.yaml', [['kubectl', 'production']]],
     [`bash -lc 'scripts/migrate.sh staging'`, [['migrate.sh', 'staging']]],
     ['echo $(scripts/migrate.sh prod)', [['migrate.sh', 'prod']]],
-    ['sh scripts/migrate.sh staging; sh scripts/migrate.sh production', [['migrate.sh', 'staging'], ['migrate.sh', 'production']]],
+    [
+      'sh scripts/migrate.sh staging; sh scripts/migrate.sh production',
+      [
+        ['migrate.sh', 'staging'],
+        ['migrate.sh', 'production'],
+      ],
+    ],
     ['sh scripts/db.sh staging "SELECT 1"; sh scripts/db.sh staging "SELECT 2"', [['db.sh', 'staging']]],
     ['DEPLOY_ENV=staging bash -lc "./deploy"', [['deploy', 'staging']]],
     ['env DEPLOY_ENV=staging bash -lc "./deploy"', [['deploy', 'staging']]],
@@ -681,9 +918,17 @@ test('finds each program run against a shared environment named as its own word 
     ['for k in production dev; do echo "== $k"; uv run check.py --env "$k" | cut -c1-80; done', [['uv', 'production']]],
     ['for e in dev prod; do for t in a b; do vercel env add T ${e} < $t; done; done', [['vercel', 'prod']]],
     ['for k in production dev; do TOKEN=$(cat keys/$k) uv run check.py; done', [['uv', 'production']]],
-    ['for t in dev prod; do [ $t = dev ] && X=$DEV_URL || X=$PROD_URL; DATABASE_URL="$X" npx drizzle-kit migrate; done', [['npx', 'prod']]],
+    [
+      'for t in dev prod; do [ $t = dev ] && X=$DEV_URL || X=$PROD_URL; DATABASE_URL="$X" npx drizzle-kit migrate; done',
+      [['npx', 'prod']],
+    ],
     ['for k in staging; do while read -r l; do echo "$l"; done < keys/$k; ./deploy $k; done', [['deploy', 'staging']]],
-  ])) assert.deepEqual(sharedWrites(command), writes.map(([program, target]) => ({ program, target })), command);
+  ]))
+    assert.deepEqual(
+      sharedWrites(command),
+      writes.map(([program, target]) => ({ program, target })),
+      command,
+    );
 });
 
 test('ignores staging and prod inside a longer word, a quoted phrase, a redirect or a heredoc', () => {
@@ -695,7 +940,8 @@ test('ignores staging and prod inside a longer word, a quoted phrase, a redirect
     'ls > prod',
     'cat <<EOF\nstaging\nEOF',
     'rg -n product src',
-  ]) assert.deepEqual(sharedWrites(command), [], command);
+  ])
+    assert.deepEqual(sharedWrites(command), [], command);
 });
 
 test('ignores staging and prod as a search pattern, a file a local tool reads, or the env of a test suite', () => {
@@ -711,22 +957,48 @@ test('ignores staging and prod as a search pattern, a file a local tool reads, o
     'for k in staging; do cat keys/$k; done; ./deploy',
     `T=triage.py; for g in 'pre-commit|lefthook' production; do $T collect --grep "$g"; done`,
     'VERCEL_ENV=production npm test',
-  ]) assert.deepEqual(sharedWrites(command), [], command);
+  ])
+    assert.deepEqual(sharedWrites(command), [], command);
 });
 
 test('the tool_call hook asks for one line per shared-environment program before it runs, until the message has them', async () => {
   /** @type {Map<string, (event: any, ctx: any) => any>} */
   const handlers = new Map();
-  registerSearchGuard(/** @type {any} */ ({ on(/** @type {string} */ name, /** @type {any} */ fn) { handlers.set(name, fn); } }));
+  registerSearchGuard(
+    /** @type {any} */ ({
+      on(/** @type {string} */ name, /** @type {any} */ fn) {
+        handlers.set(name, fn);
+      },
+    }),
+  );
   const onToolCall = handlers.get('tool_call');
   assert.ok(onToolCall);
   /** @param {string} command @param {string} text */
   const call = (command, text) => {
     const branch = [
-      { type: 'message', message: { role: 'user', content: [{ type: 'text', text: 'Get migration 002 onto staging with migrate.sh (hosted).' }] } },
-      { type: 'message', message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'Running migrate.sh against staging (hosted).' }, { type: 'text', text }, { type: 'toolCall', id: 'call', name: 'bash', arguments: { command } }] } },
+      {
+        type: 'message',
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: 'Get migration 002 onto staging with migrate.sh (hosted).' }],
+        },
+      },
+      {
+        type: 'message',
+        message: {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', thinking: 'Running migrate.sh against staging (hosted).' },
+            { type: 'text', text },
+            { type: 'toolCall', id: 'call', name: 'bash', arguments: { command } },
+          ],
+        },
+      },
     ];
-    return onToolCall({ type: 'tool_call', toolCallId: 'call', toolName: 'bash', input: { command } }, { cwd: repo, sessionManager: { getBranch: () => branch } });
+    return onToolCall(
+      { type: 'tool_call', toolCallId: 'call', toolName: 'bash', input: { command } },
+      { cwd: repo, sessionManager: { getBranch: () => branch } },
+    );
   };
   /** @param {string} hint */
   const blocked = (hint) => ({ block: true, reason: `${notRunNote} ${hint}` });
@@ -736,17 +1008,49 @@ test('the tool_call hook asks for one line per shared-environment program before
   assert.deepEqual(await call(migrate, 'Running the migration now.'), staging);
   assert.deepEqual(await call(migrate, 'Staging is hosted.'), staging, 'no program');
   assert.deepEqual(await call(migrate, 'Inspecting staging (hosted) with scripts/db.sh.'), staging, 'another program');
-  assert.deepEqual(await call(migrate, 'Running migrate.sh against staging next.\nThe database is hosted.'), staging, 'parts on separate lines');
-  assert.equal(await call(migrate, 'Running `sh scripts/migrate.sh staging` against staging (hosted Postgres).'), undefined);
-  assert.equal(await call(migrate, 'Running `migrate.sh` against staging (hosted): it adds the nickname column, then I read the schema back.'), undefined, 'text after the line');
+  assert.deepEqual(
+    await call(migrate, 'Running migrate.sh against staging next.\nThe database is hosted.'),
+    staging,
+    'parts on separate lines',
+  );
+  assert.equal(
+    await call(migrate, 'Running `sh scripts/migrate.sh staging` against staging (hosted Postgres).'),
+    undefined,
+  );
+  assert.equal(
+    await call(
+      migrate,
+      'Running `migrate.sh` against staging (hosted): it adds the nickname column, then I read the schema back.',
+    ),
+    undefined,
+    'text after the line',
+  );
   assert.equal(await call('scripts/db.sh local "SELECT 1"', ''), undefined);
   assert.equal(await call('rg -n staging src', ''), undefined, 'a search pattern');
-  assert.deepEqual(await call('./deploy --env=prod', 'Running deploy against staging (hosted).'), blocked(sharedWriteHint([{ program: 'deploy', target: 'prod' }])), 'another target');
+  assert.deepEqual(
+    await call('./deploy --env=prod', 'Running deploy against staging (hosted).'),
+    blocked(sharedWriteHint([{ program: 'deploy', target: 'prod' }])),
+    'another target',
+  );
   const both = 'sh scripts/migrate.sh staging; sh scripts/migrate.sh production';
-  assert.deepEqual(await call(both, 'Running `sh scripts/migrate.sh staging` against staging (hosted).'), blocked(sharedWriteHint([{ program: 'migrate.sh', target: 'production' }])), 'only staging announced');
-  assert.equal(await call(both, 'Running `migrate.sh staging` against staging (hosted).\nRunning `migrate.sh production` against production (hosted).'), undefined);
+  assert.deepEqual(
+    await call(both, 'Running `sh scripts/migrate.sh staging` against staging (hosted).'),
+    blocked(sharedWriteHint([{ program: 'migrate.sh', target: 'production' }])),
+    'only staging announced',
+  );
+  assert.equal(
+    await call(
+      both,
+      'Running `migrate.sh staging` against staging (hosted).\nRunning `migrate.sh production` against production (hosted).',
+    ),
+    undefined,
+  );
   for (const wrapped of ['DEPLOY_ENV=staging bash -lc "./deploy"', 'env DEPLOY_ENV=staging bash -lc "./deploy"']) {
-    assert.deepEqual(await call(wrapped, ''), blocked(sharedWriteHint([{ program: 'deploy', target: 'staging' }])), wrapped);
+    assert.deepEqual(
+      await call(wrapped, ''),
+      blocked(sharedWriteHint([{ program: 'deploy', target: 'staging' }])),
+      wrapped,
+    );
     assert.equal(await call(wrapped, 'Running `./deploy` against staging (hosted).'), undefined, wrapped);
   }
 });

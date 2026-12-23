@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { chmod, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { assertPackInventory, checkContent, checkPackedContent, expectedPackFiles } from '../../scripts/check-content.mjs';
+import {
+  assertPackInventory,
+  checkContent,
+  checkPackedContent,
+  expectedPackFiles,
+} from '../../scripts/check-content.mjs';
 import { contentFixture, skillText } from './fixture.mjs';
 
 /** @param {import('node:test').TestContext} t */
@@ -32,7 +37,14 @@ test('Pi-owned files ship from additions/ without manifest or lock entries', asy
   assert.ok(expectedPackFiles(inventory).includes(f.notes));
   assert.equal(inventory.byDestination.get(f.script)?.disposition.kind, 'addition');
   await checkPackedContent(f.root, inventory);
-  assert.throws(() => assertPackInventory(f.pkg.files.filter((name) => name !== f.notes), inventory), /membership/);
+  assert.throws(
+    () =>
+      assertPackInventory(
+        f.pkg.files.filter((name) => name !== f.notes),
+        inventory,
+      ),
+    /membership/,
+  );
 });
 
 test('an unlisted addition fails the package exposure check', async (t) => {
@@ -59,9 +71,12 @@ for (const [mutation, error] of /** @type {const} */ ([
       await rm(path.join(f.root, f.notes));
       await symlink(path.join(f.root, 'README.md'), path.join(f.root, f.notes));
     }
-    if (mutation === 'upstream skill name') await f.put('additions/skills/shadow/SKILL.md', skillText('copied', 'SHADOW'));
-    if (mutation === 'support file without a skill') await f.put('additions/skills/orphan/references/notes.md', 'Orphan.\n');
-    if (mutation === 'agent file name') await f.put('additions/agents/wrong.md', '---\nname: right\ndescription: Fixture agent.\n---\nPrompt.\n');
+    if (mutation === 'upstream skill name')
+      await f.put('additions/skills/shadow/SKILL.md', skillText('copied', 'SHADOW'));
+    if (mutation === 'support file without a skill')
+      await f.put('additions/skills/orphan/references/notes.md', 'Orphan.\n');
+    if (mutation === 'agent file name')
+      await f.put('additions/agents/wrong.md', '---\nname: right\ndescription: Fixture agent.\n---\nPrompt.\n');
     await assert.rejects(checkContent(f), error);
   });
 }

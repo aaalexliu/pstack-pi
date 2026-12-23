@@ -10,12 +10,18 @@ function registeredTools() {
   /** @type {unknown[]} */
   const appended = [];
   const tools = new Map();
-  pstack(/** @type {any} */ ({
-    on() {},
-    appendEntry(/** @type {string} */ type, /** @type {unknown} */ data) { appended.push({ type, data }); },
-    registerCommand() {},
-    registerTool(/** @type {any} */ tool) { tools.set(tool.name, tool); },
-  }));
+  pstack(
+    /** @type {any} */ ({
+      on() {},
+      appendEntry(/** @type {string} */ type, /** @type {unknown} */ data) {
+        appended.push({ type, data });
+      },
+      registerCommand() {},
+      registerTool(/** @type {any} */ tool) {
+        tools.set(tool.name, tool);
+      },
+    }),
+  );
   return { tools, appended };
 }
 
@@ -58,8 +64,16 @@ test('pstack_todo stays visible to Anthropic and rejects a bad call', async () =
   const live = session.tools.get('pstack_todo');
   const calls = [
     { input: { action: 'get' }, text: 'No pstack todo items.', items: [] },
-    { input: { action: 'set', items: ['step one', 'step two'] }, text: '1. step one\n2. step two', items: ['step one', 'step two'] },
-    { input: { action: 'add', item: 'another' }, text: '1. step one\n2. step two\n3. another', items: ['step one', 'step two', 'another'] },
+    {
+      input: { action: 'set', items: ['step one', 'step two'] },
+      text: '1. step one\n2. step two',
+      items: ['step one', 'step two'],
+    },
+    {
+      input: { action: 'add', item: 'another' },
+      text: '1. step one\n2. step two\n3. another',
+      items: ['step one', 'step two', 'another'],
+    },
     {
       input: { action: 'complete', item: 'step one' },
       text: '1. [done] step one\n2. step two\n3. another',
@@ -131,7 +145,9 @@ test('pstack_config stays visible to Anthropic and rejects a bad call', async (t
   assert.equal(configured.content[0].text, 'No pstack model roles configured.');
   assert.deepEqual(configured.details, { version: 1, roles: {} });
   assert.equal(Check(tool.parameters, { action: 'list-models' }), true);
-  const models = await tool.execute('models', { action: 'list-models' }, undefined, undefined, { modelRegistry: registry });
+  const models = await tool.execute('models', { action: 'list-models' }, undefined, undefined, {
+    modelRegistry: registry,
+  });
   assert.equal(models.content[0].text, 'fixture/first\nfixture/second\ninherit-parent');
   assert.deepEqual(models.details, { models: ['fixture/first', 'fixture/second', 'inherit-parent'] });
 

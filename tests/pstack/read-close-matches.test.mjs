@@ -9,9 +9,13 @@ import { registerReadCloseMatches } from '../../extensions/pstack/read-close-mat
 function handler() {
   /** @type {Map<string, (event: any, ctx: any) => Promise<any>>} */
   const handlers = new Map();
-  registerReadCloseMatches(/** @type {any} */ ({
-    on(/** @type {string} */ name, /** @type {any} */ fn) { handlers.set(name, fn); },
-  }));
+  registerReadCloseMatches(
+    /** @type {any} */ ({
+      on(/** @type {string} */ name, /** @type {any} */ fn) {
+        handlers.set(name, fn);
+      },
+    }),
+  );
   const fn = handlers.get('tool_result');
   assert.ok(fn);
   return fn;
@@ -122,19 +126,27 @@ test('a missing middle folder ranks the missing segment, not a file from higher 
     assert.deepEqual(suggested(await onReadError(enoentEvent('src/fo/', slash), { cwd: root })), ['src/foo/']);
 
     const wrongDepth = await readFailure(root, 'src/bar/index.ts');
-    assert.deepEqual(suggested(await onReadError(enoentEvent('src/bar/index.ts', wrongDepth), { cwd: root })), ['src/foo/']);
+    assert.deepEqual(suggested(await onReadError(enoentEvent('src/bar/index.ts', wrongDepth), { cwd: root })), [
+      'src/foo/',
+    ]);
 
     const exactLeaf = await readFailure(root, 'src/bar/index.js');
-    assert.deepEqual(suggested(await onReadError(enoentEvent('src/bar/index.js', exactLeaf), { cwd: root })), ['src/foo/']);
+    assert.deepEqual(suggested(await onReadError(enoentEvent('src/bar/index.js', exactLeaf), { cwd: root })), [
+      'src/foo/',
+    ]);
 
     const deeper = await readFailure(root, 'src/foo/ba/a.ts');
-    assert.deepEqual(suggested(await onReadError(enoentEvent('src/foo/ba/a.ts', deeper), { cwd: root })), ['src/foo/bar/']);
+    assert.deepEqual(suggested(await onReadError(enoentEvent('src/foo/ba/a.ts', deeper), { cwd: root })), [
+      'src/foo/bar/',
+    ]);
 
     const leafFile = await readFailure(root, 'src/foo/missing/a.ts');
     assert.equal(await onReadError(enoentEvent('src/foo/missing/a.ts', leafFile), { cwd: root }), undefined);
 
     const asDir = await readFailure(root, 'src/widget.ts/extra');
-    assert.deepEqual(suggested(await onReadError(enoentEvent('src/widget.ts/extra', asDir), { cwd: root })), ['src/widget.js']);
+    assert.deepEqual(suggested(await onReadError(enoentEvent('src/widget.ts/extra', asDir), { cwd: root })), [
+      'src/widget.js',
+    ]);
   });
 });
 
@@ -189,7 +201,9 @@ test('a broken symlink is never a close folder, and a live folder symlink is', a
     await mkdir(join(root, 'real-ext'));
     await symlink(join(root, 'real-ext'), join(root, 'extensions'));
     const liveLeaf = await readFailure(root, 'additions/extensions');
-    assert.deepEqual(suggested(await onReadError(enoentEvent('additions/extensions', liveLeaf), { cwd: root })), ['extensions/']);
+    assert.deepEqual(suggested(await onReadError(enoentEvent('additions/extensions', liveLeaf), { cwd: root })), [
+      'extensions/',
+    ]);
   });
 });
 
@@ -209,10 +223,12 @@ test('a same-stem file past the first 1024 directory entries is listed first', a
       const batch = 64;
       for (let offset = 0; offset < count; offset += batch) {
         const size = Math.min(batch, count - offset);
-        await Promise.all(Array.from({ length: size }, (_, index) => {
-          const id = offset + index;
-          return writeFile(join(root, `${prefix}-${String(id).padStart(5, '0')}.${ext}`), 'x\n');
-        }));
+        await Promise.all(
+          Array.from({ length: size }, (_, index) => {
+            const id = offset + index;
+            return writeFile(join(root, `${prefix}-${String(id).padStart(5, '0')}.${ext}`), 'x\n');
+          }),
+        );
       }
     };
     await writeSet('pad', 1024, 'txt');
@@ -223,7 +239,10 @@ test('a same-stem file past the first 1024 directory entries is listed first', a
     const keptName = /** @type {string} */ (sameStemName);
     const index = names.indexOf(keptName);
     assert.ok(index > 1024, `directory order placed ${keptName} at index ${index}`);
-    assert.deepEqual(names.filter((name) => stemOf(name) === stemOf(keptName)), [keptName]);
+    assert.deepEqual(
+      names.filter((name) => stemOf(name) === stemOf(keptName)),
+      [keptName],
+    );
     const missing = `${stemOf(keptName)}.ts`;
     const message = await readFailure(root, missing);
     const result = await onReadError(enoentEvent(missing, message), { cwd: root });

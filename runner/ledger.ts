@@ -13,7 +13,9 @@ function rows(heading: string): string[][] {
   const start = ledger.indexOf(`\n### ${heading}\n`);
   assert.notEqual(start, -1, `the ledger has no "${heading}" table`);
   const end = ledger.indexOf('\n### ', start + 1);
-  return ledger.slice(start, end === -1 ? undefined : end).split('\n')
+  return ledger
+    .slice(start, end === -1 ? undefined : end)
+    .split('\n')
     .filter((line) => line.startsWith('| ') && !line.startsWith('| Mechanism') && !line.startsWith('| ---'))
     .map((line) => line.slice(2, -2).split(' | '));
 }

@@ -28,7 +28,10 @@ export async function processes(): Promise<Proc[]> {
   const uid = String(os.userInfo().uid);
   const ps = (await exec('ps', ['-x', '-U', uid, '-o', 'pid=,ppid=,tty=,command='], { maxBuffer: 64 << 20 })).stdout;
   // lsof exits 1 when it cannot read some process, and still prints the rest.
-  const lsof = await exec('lsof', ['-a', '-d', 'cwd', '-u', uid, '-Fpn'], { maxBuffer: 64 << 20 }).then((r) => r.stdout, (e: { stdout?: string }) => e.stdout ?? '');
+  const lsof = await exec('lsof', ['-a', '-d', 'cwd', '-u', uid, '-Fpn'], { maxBuffer: 64 << 20 }).then(
+    (r) => r.stdout,
+    (e: { stdout?: string }) => e.stdout ?? '',
+  );
   const cwd = new Map<number, string>();
   let pid = 0;
   for (const line of lsof.split('\n')) {
@@ -38,12 +41,25 @@ export async function processes(): Promise<Proc[]> {
   }
   return ps.split('\n').flatMap((line) => {
     const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
-    return m ? [{ pid: Number(m[1]), ppid: Number(m[2]), tty: !/^\?+$/.test(m[3]), command: m[4], cwd: cwd.get(Number(m[1])) ?? '' }] : [];
+    return m
+      ? [
+          {
+            pid: Number(m[1]),
+            ppid: Number(m[2]),
+            tty: !/^\?+$/.test(m[3]),
+            command: m[4],
+            cwd: cwd.get(Number(m[1])) ?? '',
+          },
+        ]
+      : [];
   });
 }
 
 /** Whether `p` works in folder `d` or names it on its command line. */
-const uses = (p: Proc, d: string) => p.cwd === d || p.cwd.startsWith(`${d}/`) || new RegExp(`(^|[\\s'"=])${d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[/\\s'"])`).test(p.command);
+const uses = (p: Proc, d: string) =>
+  p.cwd === d ||
+  p.cwd.startsWith(`${d}/`) ||
+  new RegExp(`(^|[\\s'"=])${d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[/\\s'"])`).test(p.command);
 
 /**
  * The processes left in `dirs`: their working folder or command line is in one of them, and nothing up their parent
@@ -57,7 +73,9 @@ export function leftovers(procs: Proc[], dirs: string[], self = process.pid): (P
     return seen;
   };
   const owned = (p: Proc) => chain(p).some((q) => q.tty || q.pid === self);
-  const mine = new Set(chain(byPid.get(self) ?? { pid: self, ppid: 0, tty: false, command: '', cwd: '' }).map((p) => p.pid));
+  const mine = new Set(
+    chain(byPid.get(self) ?? { pid: self, ppid: 0, tty: false, command: '', cwd: '' }).map((p) => p.pid),
+  );
   return procs.flatMap((p) => {
     const dir = dirs.find((d) => uses(p, d));
     return dir && !mine.has(p.pid) && !owned(p) && !SHARED.test(p.command) ? [{ ...p, dir }] : [];
@@ -75,30 +93,60 @@ const DELETING = '.deleting';
  * `rm`, whose command line would name the folder. It renames the folder first, so a pass that finds a delete cut short
  * finishes it, rather than reading the missing files as uncommitted changes.
  */
-export async function reap(candidates: { key: string; dir: string }[], procs: Proc[], ticket: (key: string) => Promise<{ closed: boolean; delegated: boolean } | null>, say: (line: string) => void) {
+export async function reap(
+  candidates: { key: string; dir: string }[],
+  procs: Proc[],
+  ticket: (key: string) => Promise<{ closed: boolean; delegated: boolean } | null>,
+  say: (line: string) => void,
+) {
   // lsof prints the real path, such as /private/tmp/ale-1, and a command line may name either. A folder someone deleted has no real path, but its parent does.
   const aliases = (dir: string) => [...new Set([path.join(realpathSync(path.dirname(dir)), path.basename(dir)), dir])];
   const real = candidates.flatMap((c) => aliases(c.dir).map((dir) => ({ ...c, dir })));
   const asked = new Map<string, ReturnType<typeof ticket>>();
   const read = (key: string) => asked.get(key) ?? asked.set(key, ticket(key)).get(key)!;
   const stopped = new Set<number>();
-  for (const p of leftovers(procs, real.map((c) => c.dir))) {
+  for (const p of leftovers(
+    procs,
+    real.map((c) => c.dir),
+  )) {
     const key = real.find((c) => c.dir === p.dir)!.key;
     const t = await read(key);
     if (!t || (!t.closed && t.delegated)) continue;
-    try { process.kill(p.pid, 'SIGKILL'); } catch { /* it already ended */ }
+    try {
+      process.kill(p.pid, 'SIGKILL');
+    } catch {
+      /* it already ended */
+    }
     stopped.add(p.pid);
     say(`Stopped ${p.pid}, left in ${p.dir} after its ticket closed: ${p.command.slice(0, 160)}`);
   }
   // A linked worktree, such as a reviewer's in /tmp, goes before the checkout its `.git` file points into, so git can still read it.
-  const linked = (dir: string) => { try { return lstatSync(path.join(dir, '.git')).isFile(); } catch { return false; } };
-  for (const { key, dir } of candidates.filter((c) => existsSync(c.dir)).sort((a, b) => Number(linked(b.dir)) - Number(linked(a.dir)))) {
+  const linked = (dir: string) => {
+    try {
+      return lstatSync(path.join(dir, '.git')).isFile();
+    } catch {
+      return false;
+    }
+  };
+  for (const { key, dir } of candidates
+    .filter((c) => existsSync(c.dir))
+    .sort((a, b) => Number(linked(b.dir)) - Number(linked(a.dir)))) {
     if (!(await read(key))?.closed) continue;
     const user = procs.find((p) => !stopped.has(p.pid) && aliases(dir).some((d) => uses(p, d)));
     try {
-      const why = user ? `process ${user.pid} uses it: ${user.command.slice(0, 160)}` : dir.endsWith(DELETING) ? '' : await unsaved(dir);
-      if (why) { say(`Kept ${dir} of closed ${key}: ${why}`); continue; }
-      const common = linked(dir) && !dir.endsWith(DELETING) ? (await exec('git', ['-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'])).stdout.trim() : '';
+      const why = user
+        ? `process ${user.pid} uses it: ${user.command.slice(0, 160)}`
+        : dir.endsWith(DELETING)
+          ? ''
+          : await unsaved(dir);
+      if (why) {
+        say(`Kept ${dir} of closed ${key}: ${why}`);
+        continue;
+      }
+      const common =
+        linked(dir) && !dir.endsWith(DELETING)
+          ? (await exec('git', ['-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'])).stdout.trim()
+          : '';
       const going = dir.endsWith(DELETING) ? dir : dir + DELETING;
       await rename(dir, going);
       await rm(going, { recursive: true, force: true });
@@ -120,15 +168,29 @@ export async function reap(candidates: { key: string; dir: string }[], procs: Pr
  * `.git`. It throws when find or git cannot read a folder.
  */
 export async function unsaved(dir: string) {
-  const { stdout } = await exec('find', [dir, '-maxdepth', '4', '-name', 'node_modules', '-prune', '-o', '-name', '.git', '-prune', '-print'], { maxBuffer: 16 << 20 });
-  for (const repo of stdout.split('\n').filter(Boolean).map((git) => path.dirname(git))) {
-    const git = async (...args: string[]) => (await exec('git', ['-C', repo, ...args], { maxBuffer: 64 << 20 })).stdout.trim();
+  const { stdout } = await exec(
+    'find',
+    [dir, '-maxdepth', '4', '-name', 'node_modules', '-prune', '-o', '-name', '.git', '-prune', '-print'],
+    { maxBuffer: 16 << 20 },
+  );
+  for (const repo of stdout
+    .split('\n')
+    .filter(Boolean)
+    .map((git) => path.dirname(git))) {
+    const git = async (...args: string[]) =>
+      (await exec('git', ['-C', repo, ...args], { maxBuffer: 64 << 20 })).stdout.trim();
     if (await git('status', '--porcelain')) return `uncommitted changes in ${repo}`;
     if (await git('stash', 'list')) return `a stash in ${repo}`;
-    if (await git('rev-list', '-1', 'HEAD', '--branches', '--not', '--remotes')) return `commits no remote has in ${repo}`;
+    if (await git('rev-list', '-1', 'HEAD', '--branches', '--not', '--remotes'))
+      return `commits no remote has in ${repo}`;
     // A linked worktree keeps its commits and index in this repo's `.git`. The first entry is this repo itself.
     if (!lstatSync(path.join(repo, '.git')).isDirectory()) continue;
-    const other = (await git('worktree', 'list', '--porcelain')).split('\n').filter((l) => l.startsWith('worktree ')).slice(1).map((l) => l.slice(9)).find(existsSync);
+    const other = (await git('worktree', 'list', '--porcelain'))
+      .split('\n')
+      .filter((l) => l.startsWith('worktree '))
+      .slice(1)
+      .map((l) => l.slice(9))
+      .find(existsSync);
     if (other) return `the linked worktree ${other} needs ${repo}`;
   }
   return '';
@@ -141,15 +203,25 @@ export async function unsaved(dir: string) {
 const folders = (root: string, procs: Proc[]) => {
   if (!existsSync(root)) return [];
   const roots = [...new Set([root, realpathSync(root)])];
-  const used = procs.flatMap((p) => roots.flatMap((r) => (p.cwd.startsWith(`${r}/`) ? [p.cwd.slice(r.length + 1).split('/')[0]] : [])));
-  return [...new Set([...readdirSync(root, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? [e.name] : [])), ...used])];
+  const used = procs.flatMap((p) =>
+    roots.flatMap((r) => (p.cwd.startsWith(`${r}/`) ? [p.cwd.slice(r.length + 1).split('/')[0]] : [])),
+  );
+  return [
+    ...new Set([
+      ...readdirSync(root, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? [e.name] : [])),
+      ...used,
+    ]),
+  ];
 };
 
 /** The `job-<key>-*` checkouts under `roots`, deleted ones `procs` still use included, each with its ticket key, such as `ALE-12` for `job-ale-12-fix-it-ALE-13`. */
-export const checkouts = (roots: string[], procs: Proc[] = []) => [...new Set(roots)].flatMap((root) => folders(root, procs).flatMap((name) => {
-  const key = /^job-([a-z]+-\d+)(?:-|$)/i.exec(name)?.[1].toUpperCase();
-  return key ? [{ key, dir: path.join(root, name) }] : [];
-}));
+export const checkouts = (roots: string[], procs: Proc[] = []) =>
+  [...new Set(roots)].flatMap((root) =>
+    folders(root, procs).flatMap((name) => {
+      const key = /^job-([a-z]+-\d+)(?:-|$)/i.exec(name)?.[1].toUpperCase();
+      return key ? [{ key, dir: path.join(root, name) }] : [];
+    }),
+  );
 
 /** How a scratch folder's name, such as `ale-1244-rr2` or `ale1101`, names a ticket of `team`: group 1 is its number. slowdown.ts reads it too. */
 export const scratchName = (team: string) => `${team}-?(\\d+)\\b`;
@@ -159,7 +231,8 @@ export const scratchName = (team: string) => `${team}-?(\\d+)\\b`;
  * and ALE-1101 for `/tmp/ale1101`, deleted ones `procs` still use included. Not `os.tmpdir()`, which on macOS is a `/var/folders` path.
  * `JOB_RUNNER_SCRATCH` replaces `/tmp` for tests.
  */
-export const scratch = (team: string, procs: Proc[], root = process.env.JOB_RUNNER_SCRATCH ?? '/tmp') => folders(root, procs).flatMap((name) => {
-  const n = new RegExp(`^${scratchName(team)}`, 'i').exec(name)?.[1];
-  return n ? [{ key: `${team.toUpperCase()}-${n}`, dir: path.join(root, name) }] : [];
-});
+export const scratch = (team: string, procs: Proc[], root = process.env.JOB_RUNNER_SCRATCH ?? '/tmp') =>
+  folders(root, procs).flatMap((name) => {
+    const n = new RegExp(`^${scratchName(team)}`, 'i').exec(name)?.[1];
+    return n ? [{ key: `${team.toUpperCase()}-${n}`, dir: path.join(root, name) }] : [];
+  });

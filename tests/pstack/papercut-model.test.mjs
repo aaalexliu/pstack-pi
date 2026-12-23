@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Check } from 'typebox/value';
-import { decodePapercutRecord, formatBytes, formatDuration, normalizePapercutNote, papercutKey, papercutLabel, papercutParameters } from '../../extensions/pstack/papercut-model.ts';
+import {
+  decodePapercutRecord,
+  formatBytes,
+  formatDuration,
+  normalizePapercutNote,
+  papercutKey,
+  papercutLabel,
+  papercutParameters,
+} from '../../extensions/pstack/papercut-model.ts';
 
 const v1 = {
   version: 1,
@@ -49,7 +57,8 @@ test('decodes version 1 and version 2 records', () => {
     { ...v2, host: '' },
     { ...v2, culprit: { type: 'self' } },
     { ...v2, extra: true },
-  ]) assert.equal(decodePapercutRecord(invalid), null, JSON.stringify(invalid));
+  ])
+    assert.equal(decodePapercutRecord(invalid), null, JSON.stringify(invalid));
 });
 
 test('decodes version 3 records, with or without the optional fields', () => {
@@ -69,7 +78,8 @@ test('decodes version 3 records, with or without the optional fields', () => {
     { ...v3, fix: 'x'.repeat(501) },
     { ...v3, callId: '' },
     { ...v3, build: '' },
-  ]) assert.equal(decodePapercutRecord(invalid), null, JSON.stringify(invalid));
+  ])
+    assert.equal(decodePapercutRecord(invalid), null, JSON.stringify(invalid));
 });
 
 test('tool parameters take a note, a culprit that names its thing unless it is self or unknown, an impact and an optional fix', () => {
@@ -77,7 +87,8 @@ test('tool parameters take a note, a culprit that names its thing unless it is s
     { note: 'x', culprit: { type: 'pi-tool', name: 'read' }, impact: 'extra-steps' },
     { note: 'x', culprit: { type: 'self' }, impact: 'blocked', fix: 'check the path first' },
     { note: 'x', culprit: { type: 'unknown', name: 'maybe the proxy' }, impact: 'blocked' },
-  ]) assert.equal(Check(papercutParameters, valid), true, JSON.stringify(valid));
+  ])
+    assert.equal(Check(papercutParameters, valid), true, JSON.stringify(valid));
   for (const invalid of [
     {},
     { note: 'x' },
@@ -88,8 +99,14 @@ test('tool parameters take a note, a culprit that names its thing unless it is s
     { note: 'x', culprit: { type: 'environment' }, impact: 'blocked' },
     { note: 'x', culprit: { type: 'mcp', name: '  ' }, impact: 'blocked' },
     { note: 'x', culprit: { type: 'self' }, impact: 'blocked', kind: 'tool.slow' },
-    { note: 'x', culprit: { type: 'self' }, impact: 'blocked', evidence: { tool: 'bash', durationMs: 1, outputBytes: 2 } },
-  ]) assert.equal(Check(papercutParameters, invalid), false, JSON.stringify(invalid));
+    {
+      note: 'x',
+      culprit: { type: 'self' },
+      impact: 'blocked',
+      evidence: { tool: 'bash', durationMs: 1, outputBytes: 2 },
+    },
+  ])
+    assert.equal(Check(papercutParameters, invalid), false, JSON.stringify(invalid));
 });
 
 test('labels and keys records by culprit, or by kind for older records', () => {

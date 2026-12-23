@@ -11,11 +11,18 @@ test('/pstack shows fresh config and edit path without writing or calling a mode
   process.env.PI_CODING_AGENT_DIR = root;
   try {
     const commands = new Map();
-    pstack(/** @type {import('@earendil-works/pi-coding-agent').ExtensionAPI} */ (/** @type {unknown} */ ({
-      on() {}, registerTool() {},
-      /** @param {string} name @param {unknown} command */
-      registerCommand(name, command) { commands.set(name, command); },
-    })));
+    pstack(
+      /** @type {import('@earendil-works/pi-coding-agent').ExtensionAPI} */ (
+        /** @type {unknown} */ ({
+          on() {},
+          registerTool() {},
+          /** @param {string} name @param {unknown} command */
+          registerCommand(name, command) {
+            commands.set(name, command);
+          },
+        })
+      ),
+    );
     const command = commands.get('pstack');
     assert.ok(command);
     /** @type {{text: string, level: string}[]} */
@@ -25,10 +32,14 @@ test('/pstack shows fresh config and edit path without writing or calling a mode
       assert.ok(message);
       return message;
     };
-    const ctx = { ui: {
-      /** @param {string} text @param {string} level */
-      notify(text, level) { messages.push({ text, level }); },
-    } };
+    const ctx = {
+      ui: {
+        /** @param {string} text @param {string} level */
+        notify(text, level) {
+          messages.push({ text, level });
+        },
+      },
+    };
     const path = join(root, 'pstack-pi', 'models.json');
     await command.handler('', ctx);
     assert.ok(latest().text.includes(path));

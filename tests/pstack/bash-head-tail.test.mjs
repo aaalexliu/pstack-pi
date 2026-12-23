@@ -9,9 +9,13 @@ import { registerBashHeadTail } from '../../extensions/pstack/bash-head-tail.ts'
 function handler() {
   /** @type {Map<string, (event: any, ctx: any) => Promise<any>>} */
   const handlers = new Map();
-  registerBashHeadTail(/** @type {any} */ ({
-    on(/** @type {string} */ name, /** @type {any} */ fn) { handlers.set(name, fn); },
-  }));
+  registerBashHeadTail(
+    /** @type {any} */ ({
+      on(/** @type {string} */ name, /** @type {any} */ fn) {
+        handlers.set(name, fn);
+      },
+    }),
+  );
   const fn = handlers.get('tool_result');
   assert.ok(fn);
   return fn;
@@ -65,7 +69,13 @@ test('a long diff keeps its first and last lines around a marker', async () => {
   const path = before.details.fullOutputPath;
   const shown = text(after);
   assert.match(shown, /^line 1\nline 2\n/u);
-  assert.match(shown, new RegExp(`\\n\\n\\[\\.\\.\\. 3000 lines omitted \\(lines 1001-4000, bytes 8894-38893 of 48893\\)\\. Full output: ${path.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}\\]\\n\\nline 4001\\n`, 'u'));
+  assert.match(
+    shown,
+    new RegExp(
+      `\\n\\n\\[\\.\\.\\. 3000 lines omitted \\(lines 1001-4000, bytes 8894-38893 of 48893\\)\\. Full output: ${path.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}\\]\\n\\nline 4001\\n`,
+      'u',
+    ),
+  );
   assert.match(shown, /\nline 1000\n\n\[/u);
   assert.match(shown, /\nline 5000$/u);
   assert.equal(after.details.truncation.outputLines, 2000);
@@ -101,15 +111,23 @@ test('one long line is cut on character boundaries', async () => {
   const { after } = await run(`node -e 'process.stdout.write("x" + "é".repeat(40000) + "x")'`);
   const shown = text(after);
   assert.doesNotMatch(shown, /\uFFFD/u);
-  assert.match(shown, /^xé+\n\n\[\.\.\. 28804 bytes omitted \(bytes 25600-54403 of 80002\)\. Full output: .*\]\n\né+x$/u);
+  assert.match(
+    shown,
+    /^xé+\n\n\[\.\.\. 28804 bytes omitted \(bytes 25600-54403 of 80002\)\. Full output: .*\]\n\né+x$/u,
+  );
   assert.equal(after.details.truncation.outputLines, 2);
 });
 
 test('a short line next to a long line does not empty a half', async () => {
-  const { after } = await run(`node -e 'process.stdout.write("BEGIN!\\n" + "é".repeat(20000) + "\\n" + "ü".repeat(20000) + "\\nEND\\n")'`);
+  const { after } = await run(
+    `node -e 'process.stdout.write("BEGIN!\\n" + "é".repeat(20000) + "\\n" + "ü".repeat(20000) + "\\nEND\\n")'`,
+  );
   const shown = text(after);
   assert.doesNotMatch(shown, /\uFFFD/u);
-  assert.match(shown, /^BEGIN!\né{12796}\n\n\[\.\.\. 28815 bytes omitted \(bytes 25600-54414 of 80013\)\. Full output: .*\]\n\nü{12797}\nEND$/u);
+  assert.match(
+    shown,
+    /^BEGIN!\né{12796}\n\n\[\.\.\. 28815 bytes omitted \(bytes 25600-54414 of 80013\)\. Full output: .*\]\n\nü{12797}\nEND$/u,
+  );
   assert.equal(after.details.truncation.outputLines, 4);
 });
 
@@ -119,15 +137,18 @@ test('short output passes through unchanged', async () => {
 });
 
 test('other tools pass through unchanged', async () => {
-  const result = await onResult({
-    type: 'tool_result',
-    toolName: 'read',
-    toolCallId: 'call',
-    input: { path: 'x' },
-    content: [{ type: 'text', text: 'x' }],
-    details: { truncation: { truncated: true }, fullOutputPath: '/nope' },
-    isError: false,
-  }, { cwd: tmpdir() });
+  const result = await onResult(
+    {
+      type: 'tool_result',
+      toolName: 'read',
+      toolCallId: 'call',
+      input: { path: 'x' },
+      content: [{ type: 'text', text: 'x' }],
+      details: { truncation: { truncated: true }, fullOutputPath: '/nope' },
+      isError: false,
+    },
+    { cwd: tmpdir() },
+  );
   assert.equal(result, undefined);
 });
 

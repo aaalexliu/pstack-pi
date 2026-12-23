@@ -9,7 +9,14 @@ import { getAgentDir, type AgentToolResult, type ExtensionAPI } from '@earendil-
 import { Text } from '@earendil-works/pi-tui';
 import { formatRecentPapercuts, parsePapercutsCommand } from './papercut-list.ts';
 import { PapercutJournal } from './papercut-journal.ts';
-import { normalizePapercutNote, papercutKey, papercutLabel, papercutParameters, papercutRecordVersion, type CurrentPapercutRecord } from './papercut-model.ts';
+import {
+  normalizePapercutNote,
+  papercutKey,
+  papercutLabel,
+  papercutParameters,
+  papercutRecordVersion,
+  type CurrentPapercutRecord,
+} from './papercut-model.ts';
 import { PapercutObserver } from './papercut-observer.ts';
 
 export const papercutToolName = 'pstack_papercut';
@@ -17,8 +24,7 @@ export const papercutToolName = 'pstack_papercut';
 export const maxPapercutsPerTurn = 5;
 
 type PapercutToolDetails = Readonly<
-  | { status: 'recorded'; record: CurrentPapercutRecord; file: string }
-  | { status: 'duplicate' | 'turn-limit' }
+  { status: 'recorded'; record: CurrentPapercutRecord; file: string } | { status: 'duplicate' | 'turn-limit' }
 >;
 
 const refusals = {
@@ -86,7 +92,8 @@ export function registerPapercuts(pi: ExtensionAPI, rootDirectory = join(getAgen
   pi.registerTool({
     name: papercutToolName,
     label: 'Pstack Papercut',
-    description: 'Record workflow friction that cost extra steps, blocked you, or gave a wrong result, in the local pstack-pi papercut journal.',
+    description:
+      'Record workflow friction that cost extra steps, blocked you, or gave a wrong result, in the local pstack-pi papercut journal.',
     promptSnippet: 'Record friction that cost extra steps, blocked you, or gave a wrong result',
     promptGuidelines: [
       'Call pstack_papercut when friction costs extra steps, blocks you, or gives a wrong result, even if you recover: retries, workarounds, confusing errors, stale docs, slow calls. Set culprit to the one thing whose change would have prevented it, or self for your own slip.',
@@ -100,8 +107,13 @@ export function registerPapercuts(pi: ExtensionAPI, rootDirectory = join(getAgen
       const fix = params.fix ? normalizePapercutNote(params.fix) : undefined;
       // Pi runs one turn's tool calls concurrently, so the claim must happen before the first await.
       const key = papercutKey({ sessionId, culprit, note });
-      const refusal = recordedKeys.has(key) ? 'duplicate' : recordedThisTurn >= maxPapercutsPerTurn ? 'turn-limit' : null;
-      if (refusal) return { content: [{ type: 'text' as const, text: refusals[refusal] }], details: { status: refusal } };
+      const refusal = recordedKeys.has(key)
+        ? 'duplicate'
+        : recordedThisTurn >= maxPapercutsPerTurn
+          ? 'turn-limit'
+          : null;
+      if (refusal)
+        return { content: [{ type: 'text' as const, text: refusals[refusal] }], details: { status: refusal } };
       recordedKeys.add(key);
       recordedThisTurn += 1;
 
@@ -139,8 +151,14 @@ export function registerPapercuts(pi: ExtensionAPI, rootDirectory = join(getAgen
     },
     renderCall(args, theme) {
       const preview = args.note.length > 80 ? `${args.note.slice(0, 80)}...` : args.note;
-      const culprit = args.culprit?.name ? `${args.culprit.type}:${args.culprit.name}` : (args.culprit?.type ?? 'unknown');
-      return new Text(`${theme.fg('toolTitle', theme.bold('papercut '))}${theme.fg('accent', culprit)} ${theme.fg('dim', preview)}`, 0, 0);
+      const culprit = args.culprit?.name
+        ? `${args.culprit.type}:${args.culprit.name}`
+        : (args.culprit?.type ?? 'unknown');
+      return new Text(
+        `${theme.fg('toolTitle', theme.bold('papercut '))}${theme.fg('accent', culprit)} ${theme.fg('dim', preview)}`,
+        0,
+        0,
+      );
     },
     renderResult(result, _options, theme) {
       const text = result.content.find((content) => content.type === 'text')?.text ?? 'Papercut recorded';

@@ -3,7 +3,16 @@ import { execFileSync } from 'node:child_process';
 import { chmod, lstat, readFile, rename, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { assertPackageExposure, assertPackInventory, checkContent, checkPackedContent, contentInventory, expectedPackFiles, parseSkill, recordOutput } from '../../scripts/check-content.mjs';
+import {
+  assertPackageExposure,
+  assertPackInventory,
+  checkContent,
+  checkPackedContent,
+  contentInventory,
+  expectedPackFiles,
+  parseSkill,
+  recordOutput,
+} from '../../scripts/check-content.mjs';
 import { sha256 } from '../../scripts/sync-upstream.mjs';
 import { contentFixture, skillText } from './fixture.mjs';
 
@@ -34,10 +43,16 @@ for (const [name, yaml] of [
   ['long description', `name: copied\ndescription: ${'x'.repeat(1025)}`],
   ['non-string description', 'name: copied\ndescription: true'],
   ['long name', `name: ${'x'.repeat(65)}\ndescription: text`],
-  ...['Bad', '-bad', 'bad-', 'bad--name', 'bad_name', 'true'].map((name) => [`bad name ${name}`, `name: ${name}\ndescription: text`]),
+  ...['Bad', '-bad', 'bad-', 'bad--name', 'bad_name', 'true'].map((name) => [
+    `bad name ${name}`,
+    `name: ${name}\ndescription: text`,
+  ]),
   ['string invocation flag', 'name: copied\ndescription: text\ndisable-model-invocation: "true"'],
   ['null invocation flag', 'name: copied\ndescription: text\ndisable-model-invocation: null'],
-  ...['paths', 'alwaysApply', 'model', 'tools', 'user-invocable'].map((key) => [`unsupported ${key}`, `name: copied\ndescription: text\n${key}: true`]),
+  ...['paths', 'alwaysApply', 'model', 'tools', 'user-invocable'].map((key) => [
+    `unsupported ${key}`,
+    `name: copied\ndescription: text\n${key}: true`,
+  ]),
 ]) {
   test(`frontmatter rejects ${name}`, () => {
     assert.throws(() => parseSkill(`---\n${yaml}\n---\nBody`, entrypoint));
@@ -45,7 +60,10 @@ for (const [name, yaml] of [
 }
 
 test('frontmatter accepts folded descriptions, CRLF, metadata, and false or absent flags', () => {
-  const skill = parseSkill('---\r\nname: copied\r\ndescription: >-\r\n  A folded\r\n  description.\r\ndisable-model-invocation: false\r\nmetadata: {owner: team}\r\n---\r\nBody\r\n', entrypoint);
+  const skill = parseSkill(
+    '---\r\nname: copied\r\ndescription: >-\r\n  A folded\r\n  description.\r\ndisable-model-invocation: false\r\nmetadata: {owner: team}\r\n---\r\nBody\r\n',
+    entrypoint,
+  );
   assert.equal(skill.description, 'A folded description.');
   assert.equal(skill.disabled, false);
   assert.equal(skill.body, 'Body');
@@ -84,17 +102,29 @@ test('rejects duplicate skill names and descriptions', async (t) => {
 });
 
 for (const body of [
-  'Use /skill:omitted.', 'Use /copied.', 'Apply the **omitted** skill.',
+  'Use /skill:omitted.',
+  'Use /copied.',
+  'Apply the **omitted** skill.',
   'Apply the **missing** principle skill.',
-  'See [notes](references/missing.md).', 'Read `scripts/missing.sh`.',
+  'See [notes](references/missing.md).',
+  'Read `scripts/missing.sh`.',
   'See [notes][ref].\n\n[ref]: references/missing.md',
-  'Read [file](../../../outside.md).', 'Read [file](/tmp/file.md).',
-  'Read [file](file:///tmp/file.md).', 'Read [file](references/%2e%2e/%2e%2e/missing.md).',
-  'Use subagent_type: generalPurpose.', 'Set run_in_background: true.',
-  'Spawn a Task subagent.', 'Use the `Task` tool.', 'Set `readonly`: `true`.',
-  'Write ~/.cursor/rules/settings.mdc.', 'Use AskQuestion.', 'Run cursor-agent.',
-  'Call subagent(task).', 'Register pi.on("tool_call", handler).',
-  'Install a command-approval gate.', 'Read `../omitted/SKILL.md`.',
+  'Read [file](../../../outside.md).',
+  'Read [file](/tmp/file.md).',
+  'Read [file](file:///tmp/file.md).',
+  'Read [file](references/%2e%2e/%2e%2e/missing.md).',
+  'Use subagent_type: generalPurpose.',
+  'Set run_in_background: true.',
+  'Spawn a Task subagent.',
+  'Use the `Task` tool.',
+  'Set `readonly`: `true`.',
+  'Write ~/.cursor/rules/settings.mdc.',
+  'Use AskQuestion.',
+  'Run cursor-agent.',
+  'Call subagent(task).',
+  'Register pi.on("tool_call", handler).',
+  'Install a command-approval gate.',
+  'Read `../omitted/SKILL.md`.',
 ]) {
   test(`rejects unresolved or unsupported instruction ${body}`, async (t) => {
     const f = await contentFixture(t);
@@ -105,7 +135,13 @@ for (const body of [
 
 test('protocol identifiers and ordinary prose are not Cursor mechanics', async (t) => {
   const f = await contentFixture(t);
-  await f.rewrite(entrypoint, skillText('copied', 'Review author `cursor`; environment `CURSOR_AUTOMATION_ID`.\nTypeScript uses `readonly` fields. Cursor is an editor. Task planning is ordinary prose.\nSee [web](https://example.invalid/docs), [section](#section), and [notes](references/notes.md).\nUse /skill:transformed. Apply the **transformed** skill.'));
+  await f.rewrite(
+    entrypoint,
+    skillText(
+      'copied',
+      'Review author `cursor`; environment `CURSOR_AUTOMATION_ID`.\nTypeScript uses `readonly` fields. Cursor is an editor. Task planning is ordinary prose.\nSee [web](https://example.invalid/docs), [section](#section), and [notes](references/notes.md).\nUse /skill:transformed. Apply the **transformed** skill.',
+    ),
+  );
   await checkContent(f);
 });
 
@@ -118,7 +154,10 @@ test('a placeholder path passes when it matches a shipped file', async (t) => {
 test('a placeholder path fails when it matches no shipped file', async (t) => {
   const f = await contentFixture(t);
   await f.rewrite(entrypoint, skillText('copied', 'Read `playbooks/<title>.md`.'));
-  await assert.rejects(checkContent(f), /Missing local dependency: skills\/copied\/SKILL\.md -> playbooks\/<title>\.md/);
+  await assert.rejects(
+    checkContent(f),
+    /Missing local dependency: skills\/copied\/SKILL\.md -> playbooks\/<title>\.md/,
+  );
 });
 
 test('support files also require dependency closure', async (t) => {
@@ -134,7 +173,10 @@ async function withAgentPrompt(t, body) {
   const text = `---\nname: poteto-agent\ndescription: Bounded leaf.\n---\n${body}\n`;
   f.manifest.files.push({ kind: 'copy', source: destination, destination });
   f.lock.files.push({
-    source: destination, blob: 'a'.repeat(40), mode: '100644', adaptationSha256: null,
+    source: destination,
+    blob: 'a'.repeat(40),
+    mode: '100644',
+    adaptationSha256: null,
     output: { destination, sha256: sha256(text), mode: '100644' },
   });
   await f.put(destination, text);
@@ -150,12 +192,19 @@ async function withScripts(t) {
   /** @type {[string, import('../../scripts/sync-upstream.mjs').FileMode, string][]} */
   const scripts = [
     ['skills/copied/scripts/run', '100755', '#!/bin/sh\nexec node "$(dirname "$0")/run.ts" "$@"\n'],
-    ['skills/copied/scripts/run.ts', '100644', 'const PREFIX = {\n  [LEVEL.ERROR]: "Error:",\n};\nconst checked = { [state]: true };\n'],
+    [
+      'skills/copied/scripts/run.ts',
+      '100644',
+      'const PREFIX = {\n  [LEVEL.ERROR]: "Error:",\n};\nconst checked = { [state]: true };\n',
+    ],
   ];
   for (const [destination, mode, text] of scripts) {
     f.manifest.files.push({ kind: 'copy', source: destination, destination });
     f.lock.files.push({
-      source: destination, blob: 'a'.repeat(40), mode, adaptationSha256: null,
+      source: destination,
+      blob: 'a'.repeat(40),
+      mode,
+      adaptationSha256: null,
       output: { destination, sha256: sha256(text), mode },
     });
     await f.put(destination, text);
@@ -188,12 +237,18 @@ test('instruction prose still treats a reference definition as a local link', as
 
 test('rejects a package-root path that is not in the package', async (t) => {
   const f = await withAgentPrompt(t, 'Read `{{PSTACK_ROOT}}/skills/missing/SKILL.md`.');
-  await assert.rejects(checkContent(f), /Missing local dependency: agents\/poteto-agent\.md -> \{\{PSTACK_ROOT\}\}\/skills\/missing\/SKILL\.md/);
+  await assert.rejects(
+    checkContent(f),
+    /Missing local dependency: agents\/poteto-agent\.md -> \{\{PSTACK_ROOT\}\}\/skills\/missing\/SKILL\.md/,
+  );
 });
 
 test('rejects a bare package-root path that is not in the package', async (t) => {
   const f = await withAgentPrompt(t, 'Read {{PSTACK_ROOT}}/skills/missing/SKILL.md.');
-  await assert.rejects(checkContent(f), /Missing local dependency: agents\/poteto-agent\.md -> \{\{PSTACK_ROOT\}\}\/skills\/missing\/SKILL\.md$/);
+  await assert.rejects(
+    checkContent(f),
+    /Missing local dependency: agents\/poteto-agent\.md -> \{\{PSTACK_ROOT\}\}\/skills\/missing\/SKILL\.md$/,
+  );
 });
 
 test('rejects a package-root token outside an agent prompt', async (t) => {
@@ -205,12 +260,24 @@ test('rejects a package-root token outside an agent prompt', async (t) => {
 test('manifest and lock must agree on every source, output, and adaptation', async (t) => {
   const f = await contentFixture(t);
   for (const mutate of [
-    /** @param {import('../../scripts/sync-upstream.mjs').Lock} lock */ (lock) => { lock.files.pop(); },
-    /** @param {import('../../scripts/sync-upstream.mjs').Lock} lock */ (lock) => { lock.repository = 'https://example.invalid/other'; },
-    /** @param {import('../../scripts/sync-upstream.mjs').Lock} lock */ (lock) => { lock.files[0].output = null; },
-    /** @param {import('../../scripts/sync-upstream.mjs').Lock} lock */ (lock) => { lock.files[0].adaptationSha256 = 'a'.repeat(64); },
-    /** @param {import('../../scripts/sync-upstream.mjs').Lock} lock */ (lock) => { lock.files[2].blob = 'b'.repeat(40); },
-    /** @param {import('../../scripts/sync-upstream.mjs').Lock} lock */ (lock) => { lock.files[2].adaptationSha256 = 'c'.repeat(64); },
+    /** @param {import('../../scripts/sync-upstream.mjs').Lock} lock */ (lock) => {
+      lock.files.pop();
+    },
+    /** @param {import('../../scripts/sync-upstream.mjs').Lock} lock */ (lock) => {
+      lock.repository = 'https://example.invalid/other';
+    },
+    /** @param {import('../../scripts/sync-upstream.mjs').Lock} lock */ (lock) => {
+      lock.files[0].output = null;
+    },
+    /** @param {import('../../scripts/sync-upstream.mjs').Lock} lock */ (lock) => {
+      lock.files[0].adaptationSha256 = 'a'.repeat(64);
+    },
+    /** @param {import('../../scripts/sync-upstream.mjs').Lock} lock */ (lock) => {
+      lock.files[2].blob = 'b'.repeat(40);
+    },
+    /** @param {import('../../scripts/sync-upstream.mjs').Lock} lock */ (lock) => {
+      lock.files[2].adaptationSha256 = 'c'.repeat(64);
+    },
   ]) {
     const lock = structuredClone(f.lock);
     mutate(lock);
@@ -233,7 +300,8 @@ test('package has no implicit resources, agents, runtime dependencies, or approv
     { ...f.pkg, dependencies: { gate: '*' } },
     { ...f.pkg, bin: 'gate.js' },
     { ...f.pkg, scripts: { postinstall: 'node gate.js' } },
-  ]) assert.throws(() => assertPackageExposure(pkg, inventory));
+  ])
+    assert.throws(() => assertPackageExposure(pkg, inventory));
   const agentManifest = structuredClone(f.manifest);
   const first = agentManifest.files[0];
   assert.ok(first.kind === 'copy');
@@ -247,7 +315,12 @@ test('pack inventory rejects extras, omissions, duplicates, and tar path escapes
   const f = await contentFixture(t);
   const inventory = await checkContent(f);
   const expected = expectedPackFiles(inventory);
-  for (const actual of [expected.slice(1), [...expected, 'vendor/source'], [...expected, expected[0]], [...expected, '../escape']]) {
+  for (const actual of [
+    expected.slice(1),
+    [...expected, 'vendor/source'],
+    [...expected, expected[0]],
+    [...expected, '../escape'],
+  ]) {
     assert.throws(() => assertPackInventory(actual, inventory), /membership/);
   }
   await f.put('hidden.js', 'extension');

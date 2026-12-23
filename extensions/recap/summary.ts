@@ -30,7 +30,10 @@ function blocks(content: unknown): Block[] {
 }
 
 function texts(content: unknown): string {
-  return blocks(content).flatMap((block) => (block.type === 'text' && typeof block.text === 'string' ? [block.text] : [])).join('\n').trim();
+  return blocks(content)
+    .flatMap((block) => (block.type === 'text' && typeof block.text === 'string' ? [block.text] : []))
+    .join('\n')
+    .trim();
 }
 
 function toolInput(args: unknown): string {
@@ -48,7 +51,8 @@ function lines(message: Message): string[] {
     const text = texts(message.content);
     if (text) out.push(`Assistant: ${clip(text, maxTextChars)}`);
     for (const block of blocks(message.content)) {
-      if (block.type === 'toolCall' && typeof block.name === 'string') out.push(`[tool ${block.name}] ${clip(toolInput(block.arguments), maxToolChars)}`);
+      if (block.type === 'toolCall' && typeof block.name === 'string')
+        out.push(`[tool ${block.name}] ${clip(toolInput(block.arguments), maxToolChars)}`);
     }
     return out;
   }
@@ -75,7 +79,9 @@ export function needsRecap(branch: readonly Entry[]): boolean {
 
 /** The newest part of the conversation, as plain text for the recap model. */
 export function transcript(branch: readonly Entry[], sessionName: string | undefined): string {
-  const body = branch.flatMap((entry) => (entry.type === 'message' && entry.message ? lines(entry.message as Message) : [])).join('\n\n');
+  const body = branch
+    .flatMap((entry) => (entry.type === 'message' && entry.message ? lines(entry.message as Message) : []))
+    .join('\n\n');
   if (!body) return '';
   const start = body.length - maxTranscriptChars;
   const recent = start <= 0 ? body : body.slice(body.indexOf('\n', start) + 1 || start);

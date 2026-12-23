@@ -12,10 +12,13 @@ const secretName = String.raw`[A-Za-z0-9_.-]*?(?:token|secret|password|passwd|ap
 // - `KEY=value` with no spaces, as in env files, flags and query strings: `GH_TOKEN=...`. A
 //   `$(...)` or `${...}` value is a shell substitution, not a secret.
 // An unquoted `key: value` stays, because TypeScript's `token: string` has the same shape.
-const fields = new RegExp([
-  String.raw`(?<esc>\\*)(?<kq>["']?)${secretName}\k<esc>\k<kq>\s*[:=]\s*\k<esc>(?<vq>["'])`,
-  String.raw`(?<![A-Za-z0-9_])${secretName}=(?<bare>(?!\$[({])[^\s"'=&;,)}\]][^\s"'&;,)}\]]*)`,
-].join('|'), 'giu');
+const fields = new RegExp(
+  [
+    String.raw`(?<esc>\\*)(?<kq>["']?)${secretName}\k<esc>\k<kq>\s*[:=]\s*\k<esc>(?<vq>["'])`,
+    String.raw`(?<![A-Za-z0-9_])${secretName}=(?<bare>(?!\$[({])[^\s"'=&;,)}\]][^\s"'&;,)}\]]*)`,
+  ].join('|'),
+  'giu',
+);
 
 // The end of a quoted value that starts at `from`, or of its line when it has no closing quote.
 // At escape depth d a closing quote has `escapes` = 2^d - 1 backslashes before it, and each
@@ -34,18 +37,21 @@ function valueEnd(text: string, from: number, escapes: number, quote: string): n
 
 // Credential shapes, matched with case. A match keeps its PEM header or token prefix, which
 // says what was masked and is no secret itself.
-const shapes = new RegExp([
-  // PEM private key blocks, also inside a JSON string where line breaks are `\n`.
-  String.raw`(?<pem>-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)`,
-  // JWTs: base64url header and payload, both JSON objects, so both start with `eyJ`.
-  String.raw`(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*`,
-  String.raw`(?<bearer>\bBearer\s+)[A-Za-z0-9._~+/-]{16,}=*`,
-  // Known token prefixes: GitHub, AWS access key IDs, OpenAI and Anthropic, Slack, Stripe,
-  // Google API keys, GitLab, npm, Linear and Hugging Face.
-  String.raw`(?<![A-Za-z0-9_-])(?<prefix>gh[pousr]_|github_pat_|sk-|[sr]k_live_|xox[abeoprs]-|xapp-|glpat-|npm_|lin_api_|lin_oauth_|hf_)[A-Za-z0-9_-]{16,}`,
-  String.raw`(?<![A-Za-z0-9])(?<aws>AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])`,
-  String.raw`(?<![A-Za-z0-9_-])(?<google>AIza)[A-Za-z0-9_-]{35}`,
-].join('|'), 'gu');
+const shapes = new RegExp(
+  [
+    // PEM private key blocks, also inside a JSON string where line breaks are `\n`.
+    String.raw`(?<pem>-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)`,
+    // JWTs: base64url header and payload, both JSON objects, so both start with `eyJ`.
+    String.raw`(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*`,
+    String.raw`(?<bearer>\bBearer\s+)[A-Za-z0-9._~+/-]{16,}=*`,
+    // Known token prefixes: GitHub, AWS access key IDs, OpenAI and Anthropic, Slack, Stripe,
+    // Google API keys, GitLab, npm, Linear and Hugging Face.
+    String.raw`(?<![A-Za-z0-9_-])(?<prefix>gh[pousr]_|github_pat_|sk-|[sr]k_live_|xox[abeoprs]-|xapp-|glpat-|npm_|lin_api_|lin_oauth_|hf_)[A-Za-z0-9_-]{16,}`,
+    String.raw`(?<![A-Za-z0-9])(?<aws>AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])`,
+    String.raw`(?<![A-Za-z0-9_-])(?<google>AIza)[A-Za-z0-9_-]{35}`,
+  ].join('|'),
+  'gu',
+);
 
 type Groups = Record<string, string | undefined>;
 
@@ -58,7 +64,10 @@ export function maskCredentials(text: string): { text: string; count: number } {
     const groups = match.groups as Groups;
     const start = match.index + match[0].length - (groups.bare?.length ?? 0);
     if (start < kept) continue;
-    const end = groups.vq === undefined ? start + (groups.bare?.length ?? 0) : valueEnd(text, start, groups.esc?.length ?? 0, groups.vq);
+    const end =
+      groups.vq === undefined
+        ? start + (groups.bare?.length ?? 0)
+        : valueEnd(text, start, groups.esc?.length ?? 0, groups.vq);
     if (end === start) continue;
     fieldsMasked += `${text.slice(kept, start)}${masked}`;
     kept = end;

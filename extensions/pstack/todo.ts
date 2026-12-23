@@ -10,21 +10,22 @@ const itemsSchema = Type.Array(itemSchema, { maxItems: 128, description: 'Checkl
 const storedItemSchema = Type.String({ minLength: 1, maxLength: 4103, pattern: '\\S' });
 
 // Anthropic copies properties and required only, so a root union drops every field.
-export const todoParameters = Type.Object({
-  action: Type.Union([
-    Type.Literal('get'),
-    Type.Literal('set'),
-    Type.Literal('add'),
-    Type.Literal('complete'),
-  ]),
-  items: Type.Optional(itemsSchema),
-  item: Type.Optional(Type.String({ ...itemOptions, description: 'One checklist item. Used by add and complete.' })),
-}, { additionalProperties: false });
+export const todoParameters = Type.Object(
+  {
+    action: Type.Union([Type.Literal('get'), Type.Literal('set'), Type.Literal('add'), Type.Literal('complete')]),
+    items: Type.Optional(itemsSchema),
+    item: Type.Optional(Type.String({ ...itemOptions, description: 'One checklist item. Used by add and complete.' })),
+  },
+  { additionalProperties: false },
+);
 
-const todoStateSchema = Type.Object({
-  version: Type.Literal(todoStateVersion),
-  items: Type.Array(storedItemSchema, { maxItems: 128 }),
-}, { additionalProperties: false });
+const todoStateSchema = Type.Object(
+  {
+    version: Type.Literal(todoStateVersion),
+    items: Type.Array(storedItemSchema, { maxItems: 128 }),
+  },
+  { additionalProperties: false },
+);
 
 export type TodoAction =
   | { readonly action: 'get' }
@@ -90,13 +91,18 @@ export function restoreTodos(entries: readonly SessionEntry[]): TodoState {
 
 export function reduceTodos(current: TodoState, action: TodoAction): TodoState {
   switch (action.action) {
-    case 'get': return current;
-    case 'set': return state(action.items);
+    case 'get':
+      return current;
+    case 'set':
+      return state(action.items);
     case 'add': {
       if (current.items.length >= 128) throw new Error('Pstack todo list is full');
       return state([...current.items, action.item]);
     }
-    case 'complete': return state(current.items.map((item) => item === action.item && !item.startsWith('[done] ') ? `[done] ${item}` : item));
+    case 'complete':
+      return state(
+        current.items.map((item) => (item === action.item && !item.startsWith('[done] ') ? `[done] ${item}` : item)),
+      );
   }
 }
 
