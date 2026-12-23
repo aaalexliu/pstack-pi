@@ -8,11 +8,15 @@ import { after, test } from 'node:test';
 const HEAVY_SLOT = path.join(import.meta.dirname, 'heavy-slot');
 /** Every process group a test starts, killed at the end so a failed test leaves no orphans. */
 const groups = new Set<number>();
+const killGroup = (pid: number) => {
+  try {
+    return process.kill(-pid, 'SIGKILL');
+  } catch {
+    return false;
+  }
+};
 after(() => {
-  for (const pid of groups)
-    try {
-      process.kill(-pid, 'SIGKILL');
-    } catch {}
+  for (const pid of groups) killGroup(pid);
 });
 const skip = !existsSync('/usr/bin/lockf') && 'heavy-slot needs the macOS lockf';
 /** How long an answer "at once" may take: a loaded Mac starts heavy-slot's processes slowly, yet it stays well under the 10 s and 20 s waits it is told apart from. */
@@ -40,9 +44,7 @@ function setup() {
     groups.add(child.pid!);
     const done = new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
       const timer = setTimeout(() => {
-        try {
-          process.kill(-child.pid!, 'SIGKILL');
-        } catch {}
+        killGroup(child.pid!);
         reject(new Error(`heavy-slot ${args.join(' ')} did not finish in 15 s`));
       }, 15_000);
       child.on('close', (code) => {

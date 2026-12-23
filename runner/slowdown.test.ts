@@ -18,6 +18,15 @@ import { step } from './slowdown.ts';
 const T0 = Date.parse('2026-12-17T21:40:00Z');
 const PATH = process.env.PATH;
 
+type GraphQL = {
+  query: string;
+  variables: {
+    title: string;
+    user: string;
+    input: { title: string; description: string; issueId: string; body: string };
+  };
+};
+
 /**
  * A Mac on fake tools. `vm_stat`, `sysctl`, `top`, `ps`, `lsof`, `launchctl`, `tmux` and `memory_pressure` print
  * what the files in `dir` say, and each run of slowdown.ts gets its own clock. The processes:
@@ -90,7 +99,7 @@ function setup() {
     comments: [] as { issueId: string; body: string }[],
   };
   const fetchFn = (async (_url: string, init: { body: string }) => {
-    const { query, variables } = JSON.parse(init.body);
+    const { query, variables } = (await new Response(init.body).json()) as GraphQL;
     if (linear.down) return new Response('{"errors":[{"message":"down"}]}', { status: 500 });
     const data = query.startsWith('query Find')
       ? {

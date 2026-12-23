@@ -25,14 +25,18 @@ const thisMac = execFileSync('hostname', ['-s'], { encoding: 'utf8' }).trim();
  */
 const groups = new Set<number>();
 const vmFolders = new Set<string>();
+const killGroup = (pid: number) => {
+  try {
+    return process.kill(-pid, 'SIGKILL');
+  } catch {
+    return false;
+  }
+};
 /** Ends the waits a timed-out test left polling, so the file can exit. */
 const ended = new AbortController();
 after(() => {
   ended.abort();
-  for (const pid of groups)
-    try {
-      process.kill(-pid, 'SIGKILL');
-    } catch {}
+  for (const pid of groups) killGroup(pid);
   for (const vms of vmFolders)
     for (const vm of readdirSync(vms).filter((f) => f.endsWith('.vm')))
       writeFileSync(path.join(vms, vm.replace(/vm$/, 'stop')), '');
@@ -344,9 +348,7 @@ ForceCommand PATH=${dir}/remote:/usr/bin:/bin exec /bin/zsh -fc "$SSH_ORIGINAL_C
     close: () => {
       for (const socket of sockets) socket.destroy();
       proxy.close();
-      try {
-        process.kill(-sshd.pid!, 'SIGKILL');
-      } catch {}
+      killGroup(sshd.pid!);
     },
   };
 }
@@ -462,7 +464,11 @@ test(
     await until(() => /^tart run /m.test(t.calls()));
     const second = hold('ALE-2');
     let ended = 0;
-    for (const run of [first, second]) run.done.then(() => ended++);
+    const done = [first, second].map(async (run) => {
+      const result = await run.done;
+      ended++;
+      return result;
+    });
     await until(() => t.lines().length === 2 || ended > 0);
     assert.deepEqual(t.lines(), ['ALE-1 start vm-slot-1', 'ALE-2 start vm-slot-2'], first.stderr() + second.stderr());
     assert.equal(
@@ -471,7 +477,7 @@ test(
     );
     t.release('ALE-1');
     t.release('ALE-2');
-    const results = await Promise.all([first.done, second.done]);
+    const results = await Promise.all(done);
     assert.deepEqual(
       results.map((r) => r.code),
       [0, 0],
@@ -500,14 +506,15 @@ test(
     // A list every 20 ms breaks each boot.
     const always = t.step('ALE-2', 'true');
     let ended = false;
-    always.done.then(() => {
+    const done = always.done.then((result) => {
       ended = true;
+      return result;
     });
     while (!ended) {
       t.list();
       await setTimeout(20);
     }
-    const failed = await always.done;
+    const failed = await done;
     assert.equal(failed.code, 1);
     assert.match(failed.stderr, /\nvm-slot: ALE-2: tart run vm-slot-1 stopped: Error Domain=VZErrorDomain Code=1 /);
     assert.equal(t.calls().match(/^tart run .*vm-slot-1$/gm)?.length, 4, 'the two runs did not boot twice each');

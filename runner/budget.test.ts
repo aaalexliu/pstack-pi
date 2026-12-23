@@ -3,7 +3,10 @@ import { readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { configFields, read, tables } from './ledger.ts';
 
-const budget: { counts: Record<string, number>; ceilings: Record<string, number> } = JSON.parse(read('./budget.json'));
+const budget = JSON.parse(read('./budget.json')) as {
+  counts: Record<string, number>;
+  ceilings: Record<string, number>;
+};
 const wayOut =
   'get Alex to raise it in the decision log of ~/dev/agent-memory/orchestration/README.md, then raise it in runner/budget.json';
 
@@ -34,7 +37,7 @@ test('budget.json names exactly the counts and sizes this test measures', () => 
 });
 
 test('config.example.json shows every field of the Config type, so the field count is the real one', () => {
-  assert.deepEqual(Object.keys(JSON.parse(read('./config.example.json'))), configFields());
+  assert.deepEqual(Object.keys(JSON.parse(read('./config.example.json')) as object), configFields());
 });
 
 for (const [key, { one, many, count }] of Object.entries(counts)) {

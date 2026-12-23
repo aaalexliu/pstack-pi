@@ -129,36 +129,6 @@
       "count": 2
     }
   },
-  "runner/budget.test.ts": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    }
-  },
-  "runner/heavy-slot.test.ts": {
-    "no-empty": {
-      "count": 2
-    }
-  },
-  "runner/proof-media.test.ts": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 9
-    },
-    "@typescript-eslint/require-await": {
-      "count": 1
-    }
-  },
   "runner/proof-media.ts": {
     "complexity": {
       "count": 2
@@ -172,87 +142,12 @@
       "count": 1
     }
   },
-  "runner/review.test.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unused-expressions": {
-      "count": 1
-    },
-    "no-empty": {
-      "count": 1
-    }
-  },
-  "runner/routines.test.ts": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 6
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 8
-    },
-    "@typescript-eslint/prefer-promise-reject-errors": {
-      "count": 1
-    },
-    "@typescript-eslint/require-await": {
-      "count": 1
-    }
-  },
   "runner/routines.ts": {
     "complexity": {
       "count": 1
     },
     "max-lines-per-function": {
       "count": 1
-    }
-  },
-  "runner/runner.test.ts": {
-    "@typescript-eslint/no-base-to-string": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 8
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 72
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 38
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 25
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 164
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 8
-    },
-    "@typescript-eslint/prefer-promise-reject-errors": {
-      "count": 1
-    },
-    "@typescript-eslint/require-await": {
-      "count": 1
-    },
-    "no-empty": {
-      "count": 4
-    },
-    "no-useless-escape": {
-      "count": 5
     }
   },
   "runner/runner.ts": {
@@ -266,30 +161,8 @@
       "count": 5
     }
   },
-  "runner/screen-lock.test.ts": {
-    "no-empty": {
-      "count": 2
-    }
-  },
   "runner/sessions.ts": {
     "max-depth": {
-      "count": 1
-    }
-  },
-  "runner/slowdown.test.ts": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 9
-    },
-    "@typescript-eslint/require-await": {
       "count": 1
     }
   },
@@ -310,14 +183,6 @@
     },
     "max-lines-per-function": {
       "count": 1
-    }
-  },
-  "runner/vm-slot.test.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 2
-    },
-    "no-empty": {
-      "count": 2
     }
   },
   "scripts/check-content.mjs": {
