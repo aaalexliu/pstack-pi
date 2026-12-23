@@ -9,7 +9,7 @@ The runner keeps process only where a stopped or absent model cannot act for its
 1. **Start or resume the lead** on any event since its last start.
 2. **Ask you** when the lead stopped with nothing handed in and no ask is open: one comment that mentions you.
 
-Around those two moves the runner makes 27 kinds of write and process start, across Linear, tmux, the disk and an optional health check. The [mechanism ledger](#mechanism-ledger) lists each one, the PR that added it, and how often it has fired.
+Around those two moves the runner makes 27 kinds of write and process start, across Linear, tmux, the disk and an optional health check. The [mechanism ledger](#mechanism-ledger) lists each one and the PR that added it.
 
 Linear is an event log. An event is anything in Linear on the ticket or its sub-issues: a comment, a state, delegate, assignee, label, title or description change. Only events by someone other than `runnerUser` count, and not those of integrations such as GitHub or Slack. Leads post with the runner's token, so the runner's own moves and its leads' never wake anyone.
 
@@ -340,150 +340,140 @@ If any step fails, the runner removes the half-made copy and makes a linked work
 
 ## Mechanism ledger
 
-Every mechanism in `runner.ts`, `routines.ts`, `checkout.ts`, `reap.ts` and `sessions.ts`: 27 writes and processes, 27 facts, 20 config fields, 16 other inputs and 16 timers. [ledger.test.ts](ledger.test.ts) fails when the ledger misses a config field, a state file, a Linear mutation or a tmux command the code has, or names a config field or function the code no longer has. It cannot check the timers, the "Paid for by" column or the "Fired" column; a person fills those in.
-
-The last column counts fires on the one live host from 2026-11-14 to 2026-11-17 10:00 EST. It has three sources:
-
-- the launchd log: 58 lines with no timestamps. Output from before launchd, when the runner ran by hand in tmux, was not kept.
-- the `.runner/` folders of the 12 ticket worktrees and the files under `worktreeRoot`, as they stood at the end.
-- the Pi session logs of those 12 tickets.
-
-The runner does not log a Linear write, a webhook delivery or a pass, so those rows say "log does not show it". Webhook mode went live on 2026-11-17 09:56 EST, 10 minutes before the count, so its rows have almost no history. "None found" means no PR or review names an incident. "New, no history" marks a row that merged after the count.
+Every mechanism in `runner.ts`, `routines.ts`, `checkout.ts`, `reap.ts` and `sessions.ts`: 27 writes and processes, 27 facts, 20 config fields, 16 other inputs and 16 timers. [ledger.test.ts](ledger.test.ts) fails when the ledger misses a config field, a state file, a Linear mutation or a tmux command the code has, or names a config field or function the code no longer has. It cannot check the timers or the "Paid for by" column; a person fills those in. "None found" there means no PR or review names an incident.
 
 ### Writes and processes
 
-| Mechanism | Where | Paid for by | Fired |
-| --- | --- | --- | --- |
-| Linear: assign you with each ask, and unassign you while a lead runs with no open ask (`issueUpdate`) | `ask`, `unassign`, `poll` | [#71](https://github.com/aaalexliu/pstack-pi/pull/71). [ALE-734](https://linear.app/aaalexliu/issue/ALE-734) moved asks to a mention only; [ALE-1257](https://linear.app/aaalexliu/issue/ALE-1257) assigns you again while an ask is open | New, no history |
-| Linear: move a Todo ticket to In Progress (`issueUpdate`) | `poll`, `setState` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61). None found | Log does not show it. At most once per ticket; 12 tickets started |
-| Linear: the status comment, posted once (`commentCreate`) then edited (`commentUpdate`) | `status`, `renderStatus`, `commands` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68): the lead moved into tmux, so a person needs the commands to reach it. None found | Log does not show it. At least one write per lead start (15), nudge (1) and ask. Passed events: new, no history |
-| Linear: "Seen. Waiting to start" reply (`commentCreate`) | `ack` | [#100](https://github.com/aaalexliu/pstack-pi/pull/100): a comment on a blocked ticket got no answer for hours | Log does not show it. The log has 57 "Not starting" lines, all on the screen limit that [#108](https://github.com/aaalexliu/pstack-pi/pull/108) removed, and 0 on slots or memory |
-| Linear: 👀 on a person's comment (`reactionCreate`) | `react` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110): an ack within seconds. None found | Log does not show it; 0 failed reactions |
-| Linear: file a routine's ticket (`issueCreate`) | `createDueRoutines` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70): Linear's recurring issues are UI only and whole days only. None found | 0. The live config has no `routines` |
-| tmux: `new-session` for the lead | `launch` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) | 15 starts on 12 tickets (session logs) |
-| tmux: `kill-session` on a leftover session of the same name, before a start | `launch` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). None found | Log does not show it |
-| tmux: `set-option @job-runner`, and `kill-session` if the tag fails | `launch` | [#78](https://github.com/aaalexliu/pstack-pi/pull/78): the review of [#74](https://github.com/aaalexliu/pstack-pi/pull/74) found the reaper could kill a session a person made | Tag: each start since [#78](https://github.com/aaalexliu/pstack-pi/pull/78). Failed tag: log does not show it |
-| tmux: `kill-session` on a closed ticket's session | `reapClosed` | [#74](https://github.com/aaalexliu/pstack-pi/pull/74), [#78](https://github.com/aaalexliu/pstack-pi/pull/78) | Log does not show it; 0 failed checks |
-| Process: `ps` and `lsof`, then SIGKILL to processes left in the checkouts and `/tmp` scratch folders of tickets Linear confirms closed; then `find`, `git` and a delete of each such folder that holds no work | `reapClosed`, `reap`, `leftovers`, `checkouts`, `scratch`, `unsaved` | [ALE-1177](https://linear.app/aaalexliu/issue/ALE-1177): dev servers, pglite and test browsers of Done tickets held about 3.3 GB on 2026-12-15 and held up new leads. [ALE-1379](https://linear.app/aaalexliu/issue/ALE-1379): leads also leave them in `/tmp/ale-*` folders: alex-m1 had 193 such folders for 84 tickets on 2026-12-17 [ALE-1387](https://linear.app/aaalexliu/issue/ALE-1387): alex-m1 held 149 checkouts (90 GB) and 200 `/tmp/ale*` folders (9.5 GB) on 2026-12-17 for 4 live leads | Deletes: the first pass, on 2026-12-22, removed 352 folders in 7 minutes, while the disk's free space rose from 102 to 211 GiB. Kills: not counted |
-| tmux: `set-environment`, so subagent windows match the lead, `JOB_RUNNER_NO_MERGE` and `JOB_RUNNER_HEAVY_SLOT` included | `envScript`, `alexMerges` | [#74](https://github.com/aaalexliu/pstack-pi/pull/74). [#164](https://github.com/aaalexliu/pstack-pi/pull/164): the no-merge guard must reach subagents and sub-leads. [#81](https://github.com/aaalexliu/pstack-pi/pull/81): `CMUX_*` from another session broke the `subagent` tool | Each start (15) |
-| tmux: `send-keys` Escape, the nudge, Enter | `checkStall` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105): a lead sat idle for 21 hours | 1, on 2026-11-16 (session logs) |
-| tmux: `send-keys` a person's event, then Enter, into a live lead | `pass`, `eventText` | [#112](https://github.com/aaalexliu/pstack-pi/pull/112): a running lead did not hear a comment or a closed sub-issue until it exited | New, no history |
-| tmux: `kill-session` then `new-session` for `KEY-stall` | `investigate` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105) | 0. No `stall.sh`, `stall-input.md` or investigator session exists |
-| Process: the lead, `pi --session-id` | `launch` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). [#74](https://github.com/aaalexliu/pstack-pi/pull/74): the lead decides when to exit | 15 |
-| Process: a second `pi` under `.runner/held` after a take over | `launch` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). None found | Log does not show it. No `takeover` or `held` file exists |
-| Process: the investigator, `pi -p` with `stall.md` | `investigate` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105) | 0 |
-| Process: `/bin/sh -c` for `linearTokenCommand` (each Linear call), `ghTokenCommand` (each start) and `webhookSecretCommand` (once) | `gql`, `envScript`, `main` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61), [#74](https://github.com/aaalexliu/pstack-pi/pull/74), [#110](https://github.com/aaalexliu/pstack-pi/pull/110): tokens never land on disk | Log does not show it |
-| Process: the ticket's checkout. The seed: `git clone`, `git config maintenance.autoDetach false`, `git fetch`, `git checkout`, and `npm ci` when it has no `node_modules` or a lockfile changed. The copy: `cp -c`, `git fetch`, `git checkout -B`, `git clean`, and `npm ci` when the branch changed a lockfile. The fallback: `git fetch`, `git worktree prune`, `git worktree add` | `makeCheckout`, `refreshSeed`, `copyCheckout`, `checkout` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61), [#68](https://github.com/aaalexliu/pstack-pi/pull/68). [ALE-407](https://linear.app/aaalexliu/issue/ALE-407): linked worktrees share one stash, and two leads' pops swapped their changes | Worktrees: 12. Copies: new, no history |
-| Process: `git fetch origin main` and `git checkout --detach origin/main` in the runner's own checkout, then exit for launchd when runner code changed | `deploy`, `redeploy` | [ALE-406](https://linear.app/aaalexliu/issue/ALE-406), [#160](https://github.com/aaalexliu/pstack-pi/pull/160): the checkout sat 8 commits behind main, so two merged reviewer fixes never ran | New, no history |
-| Process: `sysctl -n vm.swapusage`, before each start | `swapUsedMB`, `poll` | [ALE-402](https://linear.app/aaalexliu/issue/ALE-402): builds took 199 s while the Mac swapped, and the free-memory gate it replaced never held a start. [ALE-1371](https://linear.app/aaalexliu/issue/ALE-1371): one 10 s `vm_stat` reading per pass let 3 leads start in 2 seconds with 11.5 GB of swap in use | New, no history |
-| HTTP: a GET to `pingUrl` after each pass that succeeded: the backup poll with a webhook, every poll without one | `ping`, `serve`, `main` | [#220](https://github.com/aaalexliu/pstack-pi/pull/220): a runner whose process stayed alive could stop doing work, and nothing said so | Not set. New, no history |
-| Process: an HTTP server on `127.0.0.1:<webhookPort>` | `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) | Started once, 2026-11-17 09:56 EST. Deliveries: log does not show it |
-| File: the ticket's checkout folder and branch `job/<key>-<slug>`, under its repo's `worktreeRoot` or the top-level one, and the repo's seed `.seeds/<repo label>` beside it | `makeCheckout`, `refreshSeed`, `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61). [#164](https://github.com/aaalexliu/pstack-pi/pull/164): git picks the SSH key, and Pi its login, by folder | 12. A repo's own `worktreeRoot`: new, no history |
-| File: the folder with no repo, `<worktreeRoot>/job-<key>`, for a ticket with no repo label | `workFor`, `launch` | [ALE-212](https://linear.app/aaalexliu/issue/ALE-212): the runner dropped [ALE-108](https://linear.app/aaalexliu/issue/ALE-108), whose label Alex added 21 s after delegating it | New, no history |
-| File: a `.runner/` line in the checkout's `.git/info/exclude` | `makeCheckout` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Log does not show it. Once per repo, and once per copy |
+| Mechanism | Where | Paid for by |
+| --- | --- | --- |
+| Linear: assign you with each ask, and unassign you while a lead runs with no open ask (`issueUpdate`) | `ask`, `unassign`, `poll` | [#71](https://github.com/aaalexliu/pstack-pi/pull/71). [ALE-734](https://linear.app/aaalexliu/issue/ALE-734) moved asks to a mention only; [ALE-1257](https://linear.app/aaalexliu/issue/ALE-1257) assigns you again while an ask is open |
+| Linear: move a Todo ticket to In Progress (`issueUpdate`) | `poll`, `setState` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61). None found |
+| Linear: the status comment, posted once (`commentCreate`) then edited (`commentUpdate`) | `status`, `renderStatus`, `commands` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68): the lead moved into tmux, so a person needs the commands to reach it. None found |
+| Linear: "Seen. Waiting to start" reply (`commentCreate`) | `ack` | [#100](https://github.com/aaalexliu/pstack-pi/pull/100): a comment on a blocked ticket got no answer for hours |
+| Linear: 👀 on a person's comment (`reactionCreate`) | `react` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110): an ack within seconds. None found |
+| Linear: file a routine's ticket (`issueCreate`) | `createDueRoutines` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70): Linear's recurring issues are UI only and whole days only. None found |
+| tmux: `new-session` for the lead | `launch` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) |
+| tmux: `kill-session` on a leftover session of the same name, before a start | `launch` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). None found |
+| tmux: `set-option @job-runner`, and `kill-session` if the tag fails | `launch` | [#78](https://github.com/aaalexliu/pstack-pi/pull/78): the review of [#74](https://github.com/aaalexliu/pstack-pi/pull/74) found the reaper could kill a session a person made |
+| tmux: `kill-session` on a closed ticket's session | `reapClosed` | [#74](https://github.com/aaalexliu/pstack-pi/pull/74), [#78](https://github.com/aaalexliu/pstack-pi/pull/78) |
+| Process: `ps` and `lsof`, then SIGKILL to processes left in the checkouts and `/tmp` scratch folders of tickets Linear confirms closed; then `find`, `git` and a delete of each such folder that holds no work | `reapClosed`, `reap`, `leftovers`, `checkouts`, `scratch`, `unsaved` | [ALE-1177](https://linear.app/aaalexliu/issue/ALE-1177): dev servers, pglite and test browsers of Done tickets held about 3.3 GB on 2026-12-15 and held up new leads. [ALE-1379](https://linear.app/aaalexliu/issue/ALE-1379): leads also leave them in `/tmp/ale-*` folders: alex-m1 had 193 such folders for 84 tickets on 2026-12-17 [ALE-1387](https://linear.app/aaalexliu/issue/ALE-1387): alex-m1 held 149 checkouts (90 GB) and 200 `/tmp/ale*` folders (9.5 GB) on 2026-12-17 for 4 live leads |
+| tmux: `set-environment`, so subagent windows match the lead, `JOB_RUNNER_NO_MERGE` and `JOB_RUNNER_HEAVY_SLOT` included | `envScript`, `alexMerges` | [#74](https://github.com/aaalexliu/pstack-pi/pull/74). [#164](https://github.com/aaalexliu/pstack-pi/pull/164): the no-merge guard must reach subagents and sub-leads. [#81](https://github.com/aaalexliu/pstack-pi/pull/81): `CMUX_*` from another session broke the `subagent` tool |
+| tmux: `send-keys` Escape, the nudge, Enter | `checkStall` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105): a lead sat idle for 21 hours |
+| tmux: `send-keys` a person's event, then Enter, into a live lead | `pass`, `eventText` | [#112](https://github.com/aaalexliu/pstack-pi/pull/112): a running lead did not hear a comment or a closed sub-issue until it exited |
+| tmux: `kill-session` then `new-session` for `KEY-stall` | `investigate` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105) |
+| Process: the lead, `pi --session-id` | `launch` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). [#74](https://github.com/aaalexliu/pstack-pi/pull/74): the lead decides when to exit |
+| Process: a second `pi` under `.runner/held` after a take over | `launch` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). None found |
+| Process: the investigator, `pi -p` with `stall.md` | `investigate` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105) |
+| Process: `/bin/sh -c` for `linearTokenCommand` (each Linear call), `ghTokenCommand` (each start) and `webhookSecretCommand` (once) | `gql`, `envScript`, `main` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61), [#74](https://github.com/aaalexliu/pstack-pi/pull/74), [#110](https://github.com/aaalexliu/pstack-pi/pull/110): tokens never land on disk |
+| Process: the ticket's checkout. The seed: `git clone`, `git config maintenance.autoDetach false`, `git fetch`, `git checkout`, and `npm ci` when it has no `node_modules` or a lockfile changed. The copy: `cp -c`, `git fetch`, `git checkout -B`, `git clean`, and `npm ci` when the branch changed a lockfile. The fallback: `git fetch`, `git worktree prune`, `git worktree add` | `makeCheckout`, `refreshSeed`, `copyCheckout`, `checkout` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61), [#68](https://github.com/aaalexliu/pstack-pi/pull/68). [ALE-407](https://linear.app/aaalexliu/issue/ALE-407): linked worktrees share one stash, and two leads' pops swapped their changes |
+| Process: `git fetch origin main` and `git checkout --detach origin/main` in the runner's own checkout, then exit for launchd when runner code changed | `deploy`, `redeploy` | [ALE-406](https://linear.app/aaalexliu/issue/ALE-406), [#160](https://github.com/aaalexliu/pstack-pi/pull/160): the checkout sat 8 commits behind main, so two merged reviewer fixes never ran |
+| Process: `sysctl -n vm.swapusage`, before each start | `swapUsedMB`, `poll` | [ALE-402](https://linear.app/aaalexliu/issue/ALE-402): builds took 199 s while the Mac swapped, and the free-memory gate it replaced never held a start. [ALE-1371](https://linear.app/aaalexliu/issue/ALE-1371): one 10 s `vm_stat` reading per pass let 3 leads start in 2 seconds with 11.5 GB of swap in use |
+| HTTP: a GET to `pingUrl` after each pass that succeeded: the backup poll with a webhook, every poll without one | `ping`, `serve`, `main` | [#220](https://github.com/aaalexliu/pstack-pi/pull/220): a runner whose process stayed alive could stop doing work, and nothing said so |
+| Process: an HTTP server on `127.0.0.1:<webhookPort>` | `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) |
+| File: the ticket's checkout folder and branch `job/<key>-<slug>`, under its repo's `worktreeRoot` or the top-level one, and the repo's seed `.seeds/<repo label>` beside it | `makeCheckout`, `refreshSeed`, `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61). [#164](https://github.com/aaalexliu/pstack-pi/pull/164): git picks the SSH key, and Pi its login, by folder |
+| File: the folder with no repo, `<worktreeRoot>/job-<key>`, for a ticket with no repo label | `workFor`, `launch` | [ALE-212](https://linear.app/aaalexliu/issue/ALE-212): the runner dropped [ALE-108](https://linear.app/aaalexliu/issue/ALE-108), whose label Alex added 21 s after delegating it |
+| File: a `.runner/` line in the checkout's `.git/info/exclude` | `makeCheckout` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
 
 ### State and remembered facts
 
 A file path with no folder is in `<worktree>/.runner/`.
 
-| Mechanism | Where | Paid for by | Fired |
-| --- | --- | --- | --- |
-| `session-id`: the lead's Pi session, kept across starts | `launch`, `sessionId` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) | In 12 of 12 worktrees |
-| `input.md`: the start message | `launch`, `startMessage` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) | Written 15 times |
-| `work.json`: the ticket, so the heartbeat needs no Linear call | `launch`, `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) | In 7 worktrees, every live lead, on 2026-11-17 |
-| `lead.sh`: the launch script | `launch`, `envScript` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) | In 12 worktrees |
-| `start-failed`: the token step that stopped `lead.sh` before Pi, and its stderr; the investigator's is `stall-start-failed` | `envScript`, `launch`, `startFailure` | ALE-240 (2026-11-25): a failed `gh auth token` killed the lead with no trace | New, no history |
-| `pane`: the lead's tmux pane, for the nudge and for passed events | `launch`, `checkStall`, `pass` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105) | In 3 worktrees |
-| `stall-input.md`: the investigator's task | `investigate` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105) | 0 |
-| `stall.sh`: the investigator's launch script | `investigate` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105) | 0 |
-| `takeover`: a person touches it; the runner stops nudging and reaping | `launch`, `checkStall`, `reapClosed`, `commands` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68), [#78](https://github.com/aaalexliu/pstack-pi/pull/78). None found | In 0 worktrees. Log does not show past use |
-| `held`: `lead.sh` renames `takeover` to it while the second `pi` runs | `launch`, `checkStall`, `reapClosed` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68), [#78](https://github.com/aaalexliu/pstack-pi/pull/78). None found | In 0 worktrees. Log does not show past use |
-| `<worktreeRoot>/.state/KEY.json`: the ticket's `seen` time, the lead's `dir` and this lead run's `stall` | `readState`, `writeState`, `poll` | [#71](https://github.com/aaalexliu/pstack-pi/pull/71) (start), [#105](https://github.com/aaalexliu/pstack-pi/pull/105) (stall), [#109](https://github.com/aaalexliu/pstack-pi/pull/109): 62 asks in 26 minutes (failed start), [#112](https://github.com/aaalexliu/pstack-pi/pull/112) (passed events). [ALE-202](https://linear.app/aaalexliu/issue/ALE-202) folded their four files into this one | New, no history |
-| `<worktreeRoot>/copy-on-write-off`: while it exists, tickets get linked worktrees; it holds the link to the ticket that says why | `copyOff`, `copiesOff`, `makeCheckout`, `startMessage` | [ALE-407](https://linear.app/aaalexliu/issue/ALE-407): an agent that hits a problem with copies turns them off with no runner restart. [ALE-1064](https://linear.app/aaalexliu/issue/ALE-1064): the runner deletes it once the tickets it names close. It replaced `started`, which no open ticket used on 2026-11-29 | New, no history |
-| `<worktreeRoot>/running.json`: the live leads, for other leads | `writeRunning`, `runningEntry` | [#108](https://github.com/aaalexliu/pstack-pi/pull/108): two screen tickets could not run at once | Rewritten each pass and heartbeat. It lists 0 leads now |
-| tmux option `@job-runner`: marks a session the runner made; its `session_path` is the lead's folder | `launch`, `leadSessions`, `subLeads` | [#78](https://github.com/aaalexliu/pstack-pi/pull/78) | Each start since [#78](https://github.com/aaalexliu/pstack-pi/pull/78) |
-| Linear: the status comment, found by its `**Runner:**` start | `status`, `statusComment` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) | Log does not show it |
-| Linear: a `Seen.` reply newer than the event means "acked" | `ack` | [#100](https://github.com/aaalexliu/pstack-pi/pull/100) | Log does not show it |
-| Linear: the runner's own 👀 means "reacted" | `react`, `eventsOf` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) | Log does not show it |
-| Linear: an ask (`**Needs @<handle>:**`, or `**Needs Alex:**` before 2026-12-05) with no comment by `askAssignee` after it is an open ask; one that links a Canceled blocker means the runner asked about that blocker | `nextMove`, `poll`, `ask` | [#109](https://github.com/aaalexliu/pstack-pi/pull/109): 62 asks in 26 minutes; the open ask is the circuit breaker. [ALE-452](https://linear.app/aaalexliu/issue/ALE-452): a Canceled blocker gets one ask, and Alex's answer starts the lead | New, no history |
-| Linear: the `runner-routine <name> <time>` line marks a filed run | `createDueRoutines`, `newEvents` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) | 0 |
-| Memory: `quiet`, tickets read with no events, so they are not read again | `poll` | [#107](https://github.com/aaalexliu/pstack-pi/pull/107): the per-ticket read costs about 310 points of a shared budget | Log does not show it |
-| Memory: `reacted`, comments given a 👀 this run | `react` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) | Log does not show it |
-| Memory: `typed`, when each event was last typed into a live lead | `pass` | [#112](https://github.com/aaalexliu/pstack-pi/pull/112) | New, no history |
-| Memory: `handled`, `delivered` and `since`, behind the "missed:" lines | `poll`, `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) | 0 "missed:" lines |
-| Memory: `queue`, one pass at a time | `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) | Log does not show it |
-| Memory: `said`, lines already logged | `main`, `serve` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) | 57 lines got through |
-| Memory: `repoLocks`, one checkout setup per repo at a time, since starts share the seed | `checkout` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68): two starts fought over `.git/config.lock` | Log does not show it |
-| Memory: `alexUrl`, your Linear profile link | `ask` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) | Log does not show it |
+| Mechanism | Where | Paid for by |
+| --- | --- | --- |
+| `session-id`: the lead's Pi session, kept across starts | `launch`, `sessionId` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) |
+| `input.md`: the start message | `launch`, `startMessage` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) |
+| `work.json`: the ticket, so the heartbeat needs no Linear call | `launch`, `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) |
+| `lead.sh`: the launch script | `launch`, `envScript` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) |
+| `start-failed`: the token step that stopped `lead.sh` before Pi, and its stderr; the investigator's is `stall-start-failed` | `envScript`, `launch`, `startFailure` | ALE-240 (2026-11-25): a failed `gh auth token` killed the lead with no trace |
+| `pane`: the lead's tmux pane, for the nudge and for passed events | `launch`, `checkStall`, `pass` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105) |
+| `stall-input.md`: the investigator's task | `investigate` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105) |
+| `stall.sh`: the investigator's launch script | `investigate` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105) |
+| `takeover`: a person touches it; the runner stops nudging and reaping | `launch`, `checkStall`, `reapClosed`, `commands` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68), [#78](https://github.com/aaalexliu/pstack-pi/pull/78). None found |
+| `held`: `lead.sh` renames `takeover` to it while the second `pi` runs | `launch`, `checkStall`, `reapClosed` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68), [#78](https://github.com/aaalexliu/pstack-pi/pull/78). None found |
+| `<worktreeRoot>/.state/KEY.json`: the ticket's `seen` time, the lead's `dir` and this lead run's `stall` | `readState`, `writeState`, `poll` | [#71](https://github.com/aaalexliu/pstack-pi/pull/71) (start), [#105](https://github.com/aaalexliu/pstack-pi/pull/105) (stall), [#109](https://github.com/aaalexliu/pstack-pi/pull/109): 62 asks in 26 minutes (failed start), [#112](https://github.com/aaalexliu/pstack-pi/pull/112) (passed events). [ALE-202](https://linear.app/aaalexliu/issue/ALE-202) folded their four files into this one |
+| `<worktreeRoot>/copy-on-write-off`: while it exists, tickets get linked worktrees; it holds the link to the ticket that says why | `copyOff`, `copiesOff`, `makeCheckout`, `startMessage` | [ALE-407](https://linear.app/aaalexliu/issue/ALE-407): an agent that hits a problem with copies turns them off with no runner restart. [ALE-1064](https://linear.app/aaalexliu/issue/ALE-1064): the runner deletes it once the tickets it names close. It replaced `started`, which no open ticket used on 2026-11-29 |
+| `<worktreeRoot>/running.json`: the live leads, for other leads | `writeRunning`, `runningEntry` | [#108](https://github.com/aaalexliu/pstack-pi/pull/108): two screen tickets could not run at once |
+| tmux option `@job-runner`: marks a session the runner made; its `session_path` is the lead's folder | `launch`, `leadSessions`, `subLeads` | [#78](https://github.com/aaalexliu/pstack-pi/pull/78) |
+| Linear: the status comment, found by its `**Runner:**` start | `status`, `statusComment` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) |
+| Linear: a `Seen.` reply newer than the event means "acked" | `ack` | [#100](https://github.com/aaalexliu/pstack-pi/pull/100) |
+| Linear: the runner's own 👀 means "reacted" | `react`, `eventsOf` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) |
+| Linear: an ask (`**Needs @<handle>:**`, or `**Needs Alex:**` before 2026-12-05) with no comment by `askAssignee` after it is an open ask; one that links a Canceled blocker means the runner asked about that blocker | `nextMove`, `poll`, `ask` | [#109](https://github.com/aaalexliu/pstack-pi/pull/109): 62 asks in 26 minutes; the open ask is the circuit breaker. [ALE-452](https://linear.app/aaalexliu/issue/ALE-452): a Canceled blocker gets one ask, and Alex's answer starts the lead |
+| Linear: the `runner-routine <name> <time>` line marks a filed run | `createDueRoutines`, `newEvents` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) |
+| Memory: `quiet`, tickets read with no events, so they are not read again | `poll` | [#107](https://github.com/aaalexliu/pstack-pi/pull/107): the per-ticket read costs about 310 points of a shared budget |
+| Memory: `reacted`, comments given a 👀 this run | `react` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) |
+| Memory: `typed`, when each event was last typed into a live lead | `pass` | [#112](https://github.com/aaalexliu/pstack-pi/pull/112) |
+| Memory: `handled`, `delivered` and `since`, behind the "missed:" lines | `poll`, `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) |
+| Memory: `queue`, one pass at a time | `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) |
+| Memory: `said`, lines already logged | `main`, `serve` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) |
+| Memory: `repoLocks`, one checkout setup per repo at a time, since starts share the seed | `checkout` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68): two starts fought over `.git/config.lock` |
+| Memory: `alexUrl`, your Linear profile link | `ask` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) |
 
 ### Config fields
 
-"Fired" says what the live config sets.
-
-| Mechanism | Where | Paid for by | Fired |
-| --- | --- | --- | --- |
-| `linearTokenCommand` | `gql`, `envScript`, `createDueRoutines` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Set |
-| `ghTokenCommand` | `envScript` | [#74](https://github.com/aaalexliu/pstack-pi/pull/74) | Set |
-| `team` | `linearClient`, `startMessage`, `createDueRoutines` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Set |
-| `runnerUser` | `linearClient`, `createDueRoutines` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Set |
-| `askAssignee` | `poll`, `ask`, `startMessage` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) | Set |
-| `repos`, each with optional `worktreeRoot` and `merge` | `workFor`, `launch`, `startMessage`, `loadConfig`, `alexMerges` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61). [#164](https://github.com/aaalexliu/pstack-pi/pull/164) (`worktreeRoot`, `merge`): one runner serves repos that need their own folder and repos you merge | 6 labels for 4 clones. `worktreeRoot` and `merge`: new, no history |
-| `models` | `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Set |
-| `thinking` | `launch`, `investigate` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | `high`, the default |
-| `pollSeconds` | `main` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | 30, the default |
-| `webhookSecretCommand` | `main` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) | Set. Webhook mode since 2026-11-17 |
-| `webhookPort` | `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) | Not set; default 8787 |
-| `maxLeads` | `startBlock`, `poll` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). | 20. It blocked 0 starts in the log |
-| `maxSwapInsPerMinute` | `loadConfig`; only vm-slot and slowdown.ts read it | [ALE-402](https://linear.app/aaalexliu/issue/ALE-402). [ALE-1371](https://linear.app/aaalexliu/issue/ALE-1371): the runner's start check reads swap in use and the backpressure file instead | New, no history |
-| `vmLocalFallbackSlots` | `loadConfig`; only vm-slot reads it | [ALE-747](https://linear.app/aaalexliu/issue/ALE-747): on 2026-12-05 alex-m5 slept off the charger and no lead could get a VM | New, no history |
-| `stallMinutes` | `checkStall` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). [#105](https://github.com/aaalexliu/pstack-pi/pull/105) cut the default to 5 | 5, the default. 1 nudge |
-| `toolQuietMinutes` | `checkStall`, `poll` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105): a busy lead must not be nudged at 5 minutes | Not set; default 60. 0 fires |
-| `host` | `status`, `ask` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Set |
-| `worktreeRoot` | `workFor`, `writeRunning`, `stateFile` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Set |
-| `pingUrl` | `ping`, `serve`, `main` | [#220](https://github.com/aaalexliu/pstack-pi/pull/220): a runner whose process stayed alive could stop doing work, and nothing said so | Not set. New, no history |
-| `routines` | `loadConfig`, `createDueRoutines` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) | Not set. 0 routine tickets |
+| Mechanism | Where | Paid for by |
+| --- | --- | --- |
+| `linearTokenCommand` | `gql`, `envScript`, `createDueRoutines` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
+| `ghTokenCommand` | `envScript` | [#74](https://github.com/aaalexliu/pstack-pi/pull/74) |
+| `team` | `linearClient`, `startMessage`, `createDueRoutines` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
+| `runnerUser` | `linearClient`, `createDueRoutines` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
+| `askAssignee` | `poll`, `ask`, `startMessage` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68) |
+| `repos`, each with optional `worktreeRoot` and `merge` | `workFor`, `launch`, `startMessage`, `loadConfig`, `alexMerges` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61). [#164](https://github.com/aaalexliu/pstack-pi/pull/164) (`worktreeRoot`, `merge`): one runner serves repos that need their own folder and repos you merge |
+| `models` | `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
+| `thinking` | `launch`, `investigate` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
+| `pollSeconds` | `main` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
+| `webhookSecretCommand` | `main` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) |
+| `webhookPort` | `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) |
+| `maxLeads` | `startBlock`, `poll` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). |
+| `maxSwapInsPerMinute` | `loadConfig`; only vm-slot and slowdown.ts read it | [ALE-402](https://linear.app/aaalexliu/issue/ALE-402). [ALE-1371](https://linear.app/aaalexliu/issue/ALE-1371): the runner's start check reads swap in use and the backpressure file instead |
+| `vmLocalFallbackSlots` | `loadConfig`; only vm-slot reads it | [ALE-747](https://linear.app/aaalexliu/issue/ALE-747): on 2026-12-05 alex-m5 slept off the charger and no lead could get a VM |
+| `stallMinutes` | `checkStall` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). [#105](https://github.com/aaalexliu/pstack-pi/pull/105) cut the default to 5 |
+| `toolQuietMinutes` | `checkStall`, `poll` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105): a busy lead must not be nudged at 5 minutes |
+| `host` | `status`, `ask` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
+| `worktreeRoot` | `workFor`, `writeRunning`, `stateFile` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
+| `pingUrl` | `ping`, `serve`, `main` | [#220](https://github.com/aaalexliu/pstack-pi/pull/220): a runner whose process stayed alive could stop doing work, and nothing said so |
+| `routines` | `loadConfig`, `createDueRoutines` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) |
 
 ### Other inputs
 
-| Mechanism | Where | Paid for by | Fired |
-| --- | --- | --- | --- |
-| `JOB_RUNNER_CONFIG`: the config file | `configFile`, `loadConfig`, `ticket` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Log does not show it |
-| `JOB_RUNNER_PI`, `JOB_RUNNER_TMUX`, `JOB_RUNNER_SYSCTL`: stand-in binaries | `bin` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61): the tests | Tests only |
-| `JOB_RUNNER_SCRATCH`: a stand-in for `/tmp`, where the reaper looks for scratch folders | `scratch` | [ALE-1379](https://linear.app/aaalexliu/issue/ALE-1379): the tests, so a pass never reads this Mac's real `/tmp` | Tests only |
-| `/tmp/runner-backpressure` (`JOB_RUNNER_BACKPRESSURE`): while it exists no lead starts; its first line says why | `slowedDown`, `startBlock`, `poll` | [ALE-1371](https://linear.app/aaalexliu/issue/ALE-1371): the start check knew nothing of a slowdown it did not see in its own reading | New, no history |
-| `PI_AUTH_PROFILE`, `PI_CODING_AGENT_DIR`, `JOB_RUNNER_CONFIG`: the variables a lead keeps | `KEEP_ENV`, `envScript`, `agentDir` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68); `JOB_RUNNER_CONFIG` so `ticket.ts` reads the runner's config | Log does not show it |
-| `--dry-run` | `main`, `poll` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Log does not show it |
-| `--once` | `main` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Log does not show it |
-| Ticket line `Lead model:` or `Implement model:` | `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61), [#68](https://github.com/aaalexliu/pstack-pi/pull/68) | Log does not show it |
-| Ticket line `Review model:` | `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Log does not show it |
-| Ticket line `Needs: screen` | `needsScreen`, `runningEntry`, `startMessage` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). [#108](https://github.com/aaalexliu/pstack-pi/pull/108) made it a note for other leads | On 7 of 12 tickets. 57 "Not starting" log lines before [#108](https://github.com/aaalexliu/pstack-pi/pull/108), none since |
-| Ticket line `Start at:` | `startHold`, `nextMove` | [ALE-542](https://linear.app/aaalexliu/issue/ALE-542): a one-off meant for a later day sat in Backlog, or undelegated, until someone moved it | New, no history |
-| Linear: the ticket's "blocked by" relations (`inverseRelations` of type `blocks`) | `blockersOf`, `nextMove`, `poll` | [ALE-452](https://linear.app/aaalexliu/issue/ALE-452): a ticket queued behind another had to sit in Backlog until someone moved it | New, no history |
-| Linear: the ticket's priority (`priority`: 1 Urgent to 4 Low, 0 none) | `poll` | [ALE-541](https://linear.app/aaalexliu/issue/ALE-541): the runner started any Todo ticket when a slot was free, so leads parked "not now" follow-ups in Backlog | New, no history |
-| tmux: each pane's session and folder (`list-panes -a`). A folder `<lead worktree>-<KEY>` in a lead's session is a sub-lead, which holds a lead slot | `subLeads`, `poll` | [ALE-1378](https://linear.app/aaalexliu/issue/ALE-1378): on 2026-12-17, with `maxLeads` 4, four leads ran with 5 sub-leads beside them | New, no history |
-| `review.ts`'s round files in `$TMPDIR/job-runner-reviews`, and each reviewer's Pi session log: a running reviewer holds a lead slot | `reviewers`, `reviewsDir`, `poll` | [ALE-1378](https://linear.app/aaalexliu/issue/ALE-1378): the same evening 2 reviewers ran beside them | New, no history |
-| The repo label | `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | 12 tickets |
+| Mechanism | Where | Paid for by |
+| --- | --- | --- |
+| `JOB_RUNNER_CONFIG`: the config file | `configFile`, `loadConfig`, `ticket` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
+| `JOB_RUNNER_PI`, `JOB_RUNNER_TMUX`, `JOB_RUNNER_SYSCTL`: stand-in binaries | `bin` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61): the tests |
+| `JOB_RUNNER_SCRATCH`: a stand-in for `/tmp`, where the reaper looks for scratch folders | `scratch` | [ALE-1379](https://linear.app/aaalexliu/issue/ALE-1379): the tests, so a pass never reads this Mac's real `/tmp` |
+| `/tmp/runner-backpressure` (`JOB_RUNNER_BACKPRESSURE`): while it exists no lead starts; its first line says why | `slowedDown`, `startBlock`, `poll` | [ALE-1371](https://linear.app/aaalexliu/issue/ALE-1371): the start check knew nothing of a slowdown it did not see in its own reading |
+| `PI_AUTH_PROFILE`, `PI_CODING_AGENT_DIR`, `JOB_RUNNER_CONFIG`: the variables a lead keeps | `KEEP_ENV`, `envScript`, `agentDir` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68); `JOB_RUNNER_CONFIG` so `ticket.ts` reads the runner's config |
+| `--dry-run` | `main`, `poll` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
+| `--once` | `main` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
+| Ticket line `Lead model:` or `Implement model:` | `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61), [#68](https://github.com/aaalexliu/pstack-pi/pull/68) |
+| Ticket line `Review model:` | `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
+| Ticket line `Needs: screen` | `needsScreen`, `runningEntry`, `startMessage` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). [#108](https://github.com/aaalexliu/pstack-pi/pull/108) made it a note for other leads |
+| Ticket line `Start at:` | `startHold`, `nextMove` | [ALE-542](https://linear.app/aaalexliu/issue/ALE-542): a one-off meant for a later day sat in Backlog, or undelegated, until someone moved it |
+| Linear: the ticket's "blocked by" relations (`inverseRelations` of type `blocks`) | `blockersOf`, `nextMove`, `poll` | [ALE-452](https://linear.app/aaalexliu/issue/ALE-452): a ticket queued behind another had to sit in Backlog until someone moved it |
+| Linear: the ticket's priority (`priority`: 1 Urgent to 4 Low, 0 none) | `poll` | [ALE-541](https://linear.app/aaalexliu/issue/ALE-541): the runner started any Todo ticket when a slot was free, so leads parked "not now" follow-ups in Backlog |
+| tmux: each pane's session and folder (`list-panes -a`). A folder `<lead worktree>-<KEY>` in a lead's session is a sub-lead, which holds a lead slot | `subLeads`, `poll` | [ALE-1378](https://linear.app/aaalexliu/issue/ALE-1378): on 2026-12-17, with `maxLeads` 4, four leads ran with 5 sub-leads beside them |
+| `review.ts`'s round files in `$TMPDIR/job-runner-reviews`, and each reviewer's Pi session log: a running reviewer holds a lead slot | `reviewers`, `reviewsDir`, `poll` | [ALE-1378](https://linear.app/aaalexliu/issue/ALE-1378): the same evening 2 reviewers ran beside them |
+| The repo label | `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
 
 ### Timers and schedules
 
-| Mechanism | Where | Paid for by | Fired |
-| --- | --- | --- | --- |
-| Poll every `pollSeconds`, with no webhook | `main` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | Ran until 2026-11-17 09:56 EST. Passes: log does not show it |
-| Routine check, then the checkout update, every `pollSeconds` | `main`, `createDueRoutines`, `redeploy` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70), [#160](https://github.com/aaalexliu/pstack-pi/pull/160) | Runs; 0 routines to file. Checkout update: new, no history |
-| Heartbeat every 30 s, with a webhook | `main`, `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) | Since 2026-11-17 09:56 EST. Log does not show it |
-| Backup poll every 10 minutes, with a webhook | `main`, `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110). None found | Every 10 minutes for 10 minutes; 0 "missed:" lines |
-| Quiet limit while idle: `stallMinutes` | `checkStall`, `heartbeat` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105): a lead sat idle for 21 hours | 1 nudge |
-| Quiet limit while busy: `toolQuietMinutes`; a reviewer's log quiet that long no longer holds a lead slot | `checkStall`, `heartbeat`, `reviewers` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105) | 0 |
-| 500 ms between Escape and the nudge | `checkStall` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105) | 1 |
-| An event the lead's log does not show is typed again at most once in 60 s | `pass` | [#112](https://github.com/aaalexliu/pstack-pi/pull/112): a dialog can swallow typed text | New, no history |
-| Webhook timestamp window: 60 s | `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110): the endpoint is public, so a replay must fail | Log does not show it |
-| Linear 429: wait `Retry-After` or 60 s, then try again, with no limit | `gql` | [#107](https://github.com/aaalexliu/pstack-pi/pull/107) | 0 "rate limit hit" lines |
-| A state or assignee change within 2 s after an integration's link is the integration's | `eventsOf` | [#107](https://github.com/aaalexliu/pstack-pi/pull/107): an opened PR looked like a person's move | Log does not show it |
-| Routine Linear call and token command: 30 s limit | `createDueRoutines` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) | 0 |
-| Routine schedule: `daily HH:MM`, `weekly Mon HH:MM` | `parseSchedule`, `lastDue` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) | 0 |
-| Ping: 10 s limit, then one log line | `ping` | [#220](https://github.com/aaalexliu/pstack-pi/pull/220): a ping must never hold up the runner | New, no history |
-| A failed pass waits for the next pass | `poll`, `main` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) | 0 "failed" lines |
-| A failed start waits for a new event | `poll`, `writeState` | [#109](https://github.com/aaalexliu/pstack-pi/pull/109): 62 asks in 26 minutes | 0 failed starts on disk |
+| Mechanism | Where | Paid for by |
+| --- | --- | --- |
+| Poll every `pollSeconds`, with no webhook | `main` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
+| Routine check, then the checkout update, every `pollSeconds` | `main`, `createDueRoutines`, `redeploy` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70), [#160](https://github.com/aaalexliu/pstack-pi/pull/160) |
+| Heartbeat every 30 s, with a webhook | `main`, `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) |
+| Backup poll every 10 minutes, with a webhook | `main`, `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110). None found |
+| Quiet limit while idle: `stallMinutes` | `checkStall`, `heartbeat` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105): a lead sat idle for 21 hours |
+| Quiet limit while busy: `toolQuietMinutes`; a reviewer's log quiet that long no longer holds a lead slot | `checkStall`, `heartbeat`, `reviewers` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105) |
+| 500 ms between Escape and the nudge | `checkStall` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105) |
+| An event the lead's log does not show is typed again at most once in 60 s | `pass` | [#112](https://github.com/aaalexliu/pstack-pi/pull/112): a dialog can swallow typed text |
+| Webhook timestamp window: 60 s | `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110): the endpoint is public, so a replay must fail |
+| Linear 429: wait `Retry-After` or 60 s, then try again, with no limit | `gql` | [#107](https://github.com/aaalexliu/pstack-pi/pull/107) |
+| A state or assignee change within 2 s after an integration's link is the integration's | `eventsOf` | [#107](https://github.com/aaalexliu/pstack-pi/pull/107): an opened PR looked like a person's move |
+| Routine Linear call and token command: 30 s limit | `createDueRoutines` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) |
+| Routine schedule: `daily HH:MM`, `weekly Mon HH:MM` | `parseSchedule`, `lastDue` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) |
+| Ping: 10 s limit, then one log line | `ping` | [#220](https://github.com/aaalexliu/pstack-pi/pull/220): a ping must never hold up the runner |
+| A failed pass waits for the next pass | `poll`, `main` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
+| A failed start waits for a new event | `poll`, `writeState` | [#109](https://github.com/aaalexliu/pstack-pi/pull/109): 62 asks in 26 minutes |
 
 Size limits are not in the ledger: 100 sub-issues, 50 relations to a ticket (a Todo ticket with more waits, and says why), pages of 25, a 1 MB webhook body, a 1 MB log tail and a passed event cut at 1,500 characters.
 
@@ -558,9 +548,9 @@ The tests use a fake Linear behind an injected `fetch`, stub `pi`, `tmux` and `s
 
 The runner is meant to stay thin. [budget.test.ts](budget.test.ts) holds it to [budget.json](budget.json) in two ways, and CI runs it on every pull request and on `main`.
 
-- **Counts are strict: one in, one out.** The budgets cover four counts: writes and processes, remembered facts, timers and schedules, and config fields. The first three are the row counts of the [mechanism ledger](#mechanism-ledger); the fourth is the `Config` type. A PR that adds one must remove one of the same kind.
-- **Sizes are loose ceilings.** `runner.ts` fails above 1,150 lines and `prompts/lead.md` above 1,700 words. They are alarms, set well above today's sizes, so a bug fix never meets them.
+- **A new mechanism needs Alex's yes.** The budgets cover four counts: writes and processes, remembered facts, timers and schedules, and config fields. The first three are the row counts of the [mechanism ledger](#mechanism-ledger); the fourth is the `Config` type. A PR that adds one gets Alex's yes first, as a row in the decision log, and then raises that count by one. A PR that removes one lowers the count.
+- **One cap covers all prompts.** The files in `prompts/` may total 4,700 words, so words cannot move from one file to another. A PR that adds prompt text cuts as much elsewhere, or gets Alex's row in the decision log first and then raises the cap.
 
-An ordinary PR does not touch `budget.json`. A PR that cuts mechanisms lowers the count budgets to match. To raise a budget or a ceiling, get Alex to record the new number in the decision log of `~/dev/agent-memory/orchestration/README.md` first.
+The decision log is in `~/dev/agent-memory/orchestration/README.md`. A PR that adds or removes no mechanism and stays under the cap does not touch `budget.json`.
 
 What the count check cannot see: [ledger.test.ts](ledger.test.ts) checks the ledger against the code for config fields, state files, Linear mutations and tmux commands. It does not check timers or in-memory facts. Those two counts hold only while review keeps the ledger true.

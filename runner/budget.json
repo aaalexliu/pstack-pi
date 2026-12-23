@@ -6,7 +6,6 @@
     "configFields": 20
   },
   "ceilings": {
-    "runnerLines": 1150,
-    "leadPromptWords": 1700
+    "promptWords": 4700
   }
 }
