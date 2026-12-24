@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, it } from 'node:test';
@@ -25,22 +25,27 @@ function git(cwd, ...args) {
   assert.equal(done.status, 0, String(done.stderr));
 }
 
-/** @param {string[] | undefined} committed @param {string[]} inCheckout */
-function check(committed, inCheckout) {
+/** @param {string[] | undefined} committed @param {string[]} inCheckout @param {string} pinnedInCheckout */
+function check(committed, inCheckout, pinnedInCheckout = '0.3.0') {
   const repository = mkdtempSync(join(tmpdir(), 'check-suppressions-'));
   repositories.push(repository);
+  const pin = (/** @type {string} */ version) =>
+    writeFileSync(join(repository, 'scripts/deslop.sh'), `#!/bin/sh\nset -eu\n\nversion=${version}\n`);
   git(repository, 'init', '--quiet');
+  mkdirSync(join(repository, 'scripts'));
+  pin('0.3.0');
   writeFileSync(join(repository, 'eslint-suppressions.json'), '{}');
   if (committed) writeFileSync(join(repository, LIST), committed.join('\n') + '\n');
   git(repository, 'add', '.');
   git(repository, 'commit', '--quiet', '--message', 'main');
   writeFileSync(join(repository, LIST), ['# a header', ...inCheckout].join('\n') + '\n');
+  pin(pinnedInCheckout);
   const done = spawnSync(process.execPath, [script, 'HEAD'], { cwd: repository, encoding: 'utf8' });
-  return { status: done.status, stderr: done.stderr };
+  return { status: done.status, stderr: done.stderr, stdout: done.stdout };
 }
 
 it('passes a list that names what main names', () => {
-  assert.deepEqual(check(onMain, onMain), { status: 0, stderr: '' });
+  assert.deepEqual(check(onMain, onMain), { status: 0, stderr: '', stdout: '' });
 });
 
 it('refuses a list that names one more finding of a lint than main', () => {
@@ -87,6 +92,17 @@ it('refuses a new finding in the subagents subtree, which we edit by hand', () =
 it('counts a file with a comma in its name as one finding', () => {
   const renamed = onMain.map((line) => line.replace('vm-slot.test/until', 'vm,slot.test/until'));
   assert.equal(check(onMain, renamed).status, 0);
+});
+
+it('passes a longer list when the pinned deslop-please version changed, and says the list starts over', () => {
+  const found = [...onMain, 'time-in-test @aaalexliu/pstack-pi/runner/review.test/wait'];
+  assert.equal(check(onMain, found).status, 1);
+  const { status, stdout } = check(onMain, found, '0.4.0');
+  assert.equal(status, 0);
+  assert.match(
+    stdout,
+    /HEAD pins deslop-please 0\.3\.0 and this checkout pins 0\.4\.0, so the list starts over\. Review every line of it\./,
+  );
 });
 
 it('passes the first list, when main has none', () => {

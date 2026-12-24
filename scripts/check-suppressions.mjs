@@ -6,6 +6,7 @@ import { parseJson } from './json.mjs';
 
 const ESLINT = 'eslint-suppressions.json';
 const DESLOP = '.deslop-please.allow';
+const DESLOP_PINNED_IN = 'scripts/deslop.sh';
 const NOT_OURS = /^(?:@aaalexliu\/pstack-pi\/)?(?:vendor|skills|agents)\//;
 const NAMES_A_GROUP = new Set(['module-cycle', 'tangle']);
 const base = process.argv[2] ?? 'origin/main';
@@ -35,6 +36,9 @@ function oursByLint(list) {
   return named;
 }
 
+/** @param {string} script */
+const pinnedDeslop = (script) => /^version=(\S+)$/m.exec(script)?.[1];
+
 /** @type {Suppressions} */
 const now = parseJson(readFileSync(ESLINT, 'utf8'));
 /** @type {Suppressions} */
@@ -46,8 +50,16 @@ for (const [file, rules] of Object.entries(now)) {
 }
 
 if (git('ls-tree', '--name-only', base, '--', DESLOP) !== '') {
-  const allowed = oursByLint(git('show', `${base}:${DESLOP}`));
-  for (const [lint, count] of oursByLint(readFileSync(DESLOP, 'utf8'))) {
-    refuseGrowth(`${DESLOP}: ${lint} in our code`, count, allowed.get(lint) ?? 0);
+  const was = pinnedDeslop(git('show', `${base}:${DESLOP_PINNED_IN}`));
+  const is = pinnedDeslop(readFileSync(DESLOP_PINNED_IN, 'utf8'));
+  if (was === is) {
+    const allowed = oursByLint(git('show', `${base}:${DESLOP}`));
+    for (const [lint, count] of oursByLint(readFileSync(DESLOP, 'utf8'))) {
+      refuseGrowth(`${DESLOP}: ${lint} in our code`, count, allowed.get(lint) ?? 0);
+    }
+  } else {
+    console.log(
+      `${DESLOP}: ${base} pins deslop-please ${was} and this checkout pins ${is}, so the list starts over. Review every line of it.`,
+    );
   }
 }
