@@ -38,9 +38,10 @@ function oursByLint(list) {
 
 /** @param {string} script @param {string} where */
 function pinnedDeslop(script, where) {
-  const version = /^version=(\d+\.\d+\.\d+)$/m.exec(script)?.[1];
+  const sets = script.split('\n').filter((line) => /^\s*version=/.test(line));
+  const version = sets.length === 1 ? /^version=(\d+\.\d+\.\d+)$/.exec(sets[0] ?? '')?.[1] : undefined;
   if (version === undefined) {
-    console.error(`${DESLOP_PINNED_IN} ${where} has no line version=<number>, such as version=0.3.0.`);
+    console.error(`${DESLOP_PINNED_IN} ${where} must set version once, on a line such as version=0.3.0.`);
     process.exit(1);
   }
   return version;
