@@ -105,6 +105,15 @@ it('passes a longer list when the pinned deslop-please version changed, and says
   );
 });
 
+it('fails when it cannot read the pinned version, and does not take that for a change of version', () => {
+  const found = [...onMain, 'time-in-test @aaalexliu/pstack-pi/runner/review.test/wait'];
+  for (const unreadable of ['0.3.0 ', '"0.3.0" && true']) {
+    const { status, stderr } = check(onMain, found, unreadable);
+    assert.equal(status, 1);
+    assert.match(stderr, /scripts\/deslop\.sh in this checkout has no line version=<number>/);
+  }
+});
+
 it('passes the first list, when main has none', () => {
   assert.equal(check(undefined, onMain).status, 0);
 });

@@ -36,8 +36,15 @@ function oursByLint(list) {
   return named;
 }
 
-/** @param {string} script */
-const pinnedDeslop = (script) => /^version=(\S+)$/m.exec(script)?.[1];
+/** @param {string} script @param {string} where */
+function pinnedDeslop(script, where) {
+  const version = /^version=(\d+\.\d+\.\d+)$/m.exec(script)?.[1];
+  if (version === undefined) {
+    console.error(`${DESLOP_PINNED_IN} ${where} has no line version=<number>, such as version=0.3.0.`);
+    process.exit(1);
+  }
+  return version;
+}
 
 /** @type {Suppressions} */
 const now = parseJson(readFileSync(ESLINT, 'utf8'));
@@ -50,8 +57,8 @@ for (const [file, rules] of Object.entries(now)) {
 }
 
 if (git('ls-tree', '--name-only', base, '--', DESLOP) !== '') {
-  const was = pinnedDeslop(git('show', `${base}:${DESLOP_PINNED_IN}`));
-  const is = pinnedDeslop(readFileSync(DESLOP_PINNED_IN, 'utf8'));
+  const was = pinnedDeslop(git('show', `${base}:${DESLOP_PINNED_IN}`), `at ${base}`);
+  const is = pinnedDeslop(readFileSync(DESLOP_PINNED_IN, 'utf8'), 'in this checkout');
   if (was === is) {
     const allowed = oursByLint(git('show', `${base}:${DESLOP}`));
     for (const [lint, count] of oursByLint(readFileSync(DESLOP, 'utf8'))) {
