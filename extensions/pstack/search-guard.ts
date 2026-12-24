@@ -839,7 +839,7 @@ export function changesCheckout(command: string): boolean {
     const name = base(head.text);
     if (name === 'gh') return ghMerges(args);
     if (name === 'npm') return plainArgs(args)[0] === 'ci';
-    if (name !== 'git') return false;
+    if (name !== 'git' || args.some((arg) => arg.text === '--dry-run')) return false;
     const [subcommand, action] = args.slice(gitSubcommandIndex(args)).map((arg) => arg.text);
     return gitCommandsChangingCheckout.has(subcommand ?? '') || (subcommand === 'worktree' && action === 'add');
   });

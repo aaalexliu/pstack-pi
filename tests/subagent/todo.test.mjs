@@ -210,7 +210,10 @@ test('registered tool follows session branches and persists only mutations', asy
     'tool_result',
     'turn_start',
   ]);
-  assert.deepEqual([...tools.keys()], ['pstack_papercut', 'read', 'pstack_config', 'pstack_sessions', 'pstack_todo']);
+  assert.deepEqual(
+    [...tools.keys()],
+    ['pstack_papercut', 'read', 'bash', 'pstack_config', 'pstack_sessions', 'pstack_todo'],
+  );
   assert.equal(Check(registered(tools, 'pstack_config').parameters, { action: 'get' }), true);
   assert.equal(Check(registered(tools, 'pstack_config').parameters, { action: 'list-models' }), true);
   assert.equal(Check(registered(tools, 'pstack_config').parameters, { action: 'get', extra: true }), false);

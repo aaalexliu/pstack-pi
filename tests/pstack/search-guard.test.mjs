@@ -957,6 +957,7 @@ test('a bash call changes the checkout when any command in it does, and only the
     'git log -1',
     'git diff main',
     'git worktree list',
+    'git push --dry-run origin HEAD',
     'gh pr view 1',
     'npm test',
     'npm run ci',
