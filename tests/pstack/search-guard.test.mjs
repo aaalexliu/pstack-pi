@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import {
   backgroundListHint,
+  changesCheckout,
   findHint,
   grepHint,
   heavySlotCommand,
@@ -927,6 +928,44 @@ test(
     }
   },
 );
+
+test('a bash call changes the checkout when any command in it does, and only then', () => {
+  for (const command of [
+    'git commit -m "one"',
+    'git push',
+    'git merge main',
+    'git rebase origin/main',
+    'git reset --hard',
+    'git checkout -b topic',
+    'git switch topic',
+    'git restore .',
+    'git cherry-pick abc',
+    'git am < a.patch',
+    'git worktree add ../b',
+    'gh pr merge 1 --squash',
+    'npm ci',
+    'npm --prefix web ci',
+    'git -C ../app -c user.name=A commit -m one',
+    'cd ../app && sleep 1 && git push 2>&1 | tail -1',
+    "bash -c 'git push'",
+    'if git push; then echo done; fi',
+    'echo "$(git commit -m one)"',
+  ])
+    assert.equal(changesCheckout(command), true, command);
+  for (const command of [
+    'git status',
+    'git log -1',
+    'git diff main',
+    'git worktree list',
+    'gh pr view 1',
+    'npm test',
+    'npm run ci',
+    'echo "git push"',
+    "rg 'git commit' docs",
+    'git log --grep commit',
+  ])
+    assert.equal(changesCheckout(command), false, command);
+});
 
 test('finds each program run against a shared environment named as its own word or after =', () => {
   for (const [command, writes] of /** @type {[string, [string, string][]][]} */ ([

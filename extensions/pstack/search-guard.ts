@@ -565,9 +565,7 @@ function launch(words: Word[], dir: string, home: string, nestedScripts: number)
   const [head, ...args] = words;
   if (!head || nestedScripts > maxNestedScripts) return [];
   const name = base(head.text);
-  const plain = args
-    .filter((arg, index) => !arg.text.startsWith('-') && !packageValueFlags.has(args[index - 1]?.text ?? ''))
-    .map((arg) => arg.text);
+  const plain = plainArgs(args);
   const found = (what: Launch): Launched[] => [{ launch: what, dir }];
   if (name === 'ffmpeg') return found('`ffmpeg`');
   if (name === 'next') return plain[0] === 'dev' ? found('`next dev`') : [];
@@ -746,6 +744,12 @@ const packageManagers = new Set(['npm', 'pnpm', 'yarn', 'bun']);
 const packageRunners = new Set(['npx', 'pnpx', 'bunx']);
 const packageValueFlags = new Set(['--prefix', '-C', '--dir', '--cwd', '--workspace', '-w', '--filter', '-F']);
 
+function plainArgs(args: Word[]): string[] {
+  return args
+    .filter((arg, index) => !arg.text.startsWith('-') && !packageValueFlags.has(args[index - 1]?.text ?? ''))
+    .map((arg) => arg.text);
+}
+
 const testFile = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 const vitestFlagsWithoutValue = new Set([
   '--run',
@@ -794,15 +798,51 @@ function runsTests(words: Word[]): boolean {
   const [head, ...args] = words as [Word, ...Word[]];
   const name = base(head.text);
   if (suiteRunners.has(name)) return true;
-  const plain = args
-    .filter((arg, index) => !arg.text.startsWith('-') && !packageValueFlags.has(args[index - 1]?.text ?? ''))
-    .map((arg) => arg.text);
+  const plain = plainArgs(args);
   if (packageRunners.has(name)) return suiteRunners.has(base(plain[0] ?? ''));
   if (!packageManagers.has(name)) return false;
   const [first = '', second = ''] = plain;
   if (['exec', 'x', 'dlx'].includes(first)) return suiteRunners.has(base(second));
   const script = ['run', 'run-script'].includes(first) ? second : first;
   return script === 't' || script === 'check' || suiteRunners.has(script) || script.startsWith('test');
+}
+
+type Command = [Word, ...Word[]];
+
+function commandsIn(script: string): Command[] {
+  const visit = (items: Item[]): Command[] =>
+    items.flatMap((item) => {
+      if (item.kind === 'childShell') return visit(item.items);
+      const [head, ...args] = stripPrefixes(item.words);
+      if (!head) return [];
+      const flag = shells.has(base(head.text)) ? args.findIndex((arg) => /^-[a-z]*c[a-z]*$/u.test(arg.text)) : -1;
+      return flag === -1 ? [[head, ...args]] : commandsIn(args[flag + 1]?.text ?? '');
+    });
+  return visit(parseScript(script, 0).items);
+}
+
+const gitCommandsChangingCheckout = new Set([
+  'commit',
+  'push',
+  'merge',
+  'rebase',
+  'reset',
+  'checkout',
+  'switch',
+  'restore',
+  'cherry-pick',
+  'am',
+]);
+
+export function changesCheckout(command: string): boolean {
+  return commandsIn(command).some(([head, ...args]) => {
+    const name = base(head.text);
+    if (name === 'gh') return ghMerges(args);
+    if (name === 'npm') return plainArgs(args)[0] === 'ci';
+    if (name !== 'git') return false;
+    const [subcommand, action] = args.slice(gitSubcommandIndex(args)).map((arg) => arg.text);
+    return gitCommandsChangingCheckout.has(subcommand ?? '') || (subcommand === 'worktree' && action === 'add');
+  });
 }
 
 export function heavySlotCommand(
@@ -812,23 +852,7 @@ export function heavySlotCommand(
 ): string | undefined {
   const run = env.JOB_RUNNER_HEAVY_SLOT;
   if (!run || env.HEAVY_SLOT) return undefined;
-  let suite = false;
-  const visit = (items: Item[]): void => {
-    for (const item of items) {
-      if (item.kind === 'childShell') {
-        visit(item.items);
-        continue;
-      }
-      const words = stripPrefixes(item.words);
-      if (!words[0]) continue;
-      const name = base(words[0].text);
-      const flag = shells.has(name) ? words.findIndex((word) => /^-[a-z]*c[a-z]*$/u.test(word.text)) : -1;
-      if (flag !== -1) visit(parseScript(words[flag + 1]?.text ?? '', 0).items);
-      else if (runsTests(words) && !picksTests(words)) suite = true;
-    }
-  };
-  visit(parseScript(command, 0).items);
-  if (!suite) return undefined;
+  if (!commandsIn(command).some((words) => runsTests(words) && !picksTests(words))) return undefined;
   const wait = timeout && timeout > 0 ? Math.max(1, Math.floor(timeout / 2)) : 1800;
   return `HEAVY_SLOT_REFUSAL=${quote(heavySlotRefusal)} ${run} --wait ${wait} -- bash -c ${quote(command)}`;
 }

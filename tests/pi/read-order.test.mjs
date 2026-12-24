@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
+import { parseJson } from '../../scripts/json.mjs';
 import { runPiSmoke } from './runner.mjs';
 
 /** @param {import('./provider.mjs').WireRequest} request @param {string} id */
@@ -8,6 +11,12 @@ function toolResult(request, id) {
   const result = request.messages.find((message) => message.role === 'tool' && message.tool_call_id === id);
   assert.ok(result, `Missing tool result ${id}`);
   return typeof result.content === 'string' ? result.content : JSON.stringify(result.content);
+}
+
+/** @param {string} profile @param {Record<string, unknown>} added */
+async function addSettings(profile, added) {
+  const path = join(profile, 'settings.json');
+  await writeFile(path, JSON.stringify({ ...parseJson(await readFile(path, 'utf8')), ...added }));
 }
 
 test('packed real Pi reads a file as the bash call before it in the same message left it', async () => {
@@ -187,6 +196,55 @@ test('packed real Pi still runs bash calls that change nothing side by side', as
           check: (request) => {
             assert.equal(toolResult(request, 'one').trim(), 'met', 'the first call sees the second one running');
             assert.equal(toolResult(request, 'two').trim(), 'met');
+          },
+        },
+      ],
+    },
+  });
+});
+
+test('packed real Pi runs bash with the shell and command prefix from settings', async () => {
+  const expected = 'Settings finished.';
+  await runPiSmoke({
+    expectedText: expected,
+    expectedRequests: 2,
+    prompt: 'Print both.',
+    setup: async ({ home, profile }) => {
+      await writeFile(join(home, 'shell'), '#!/bin/sh\nFROM_SHELL=shell exec bash "$@"\n', { mode: 0o755 });
+      await addSettings(profile, { shellPath: '~/shell', shellCommandPrefix: 'FROM_PREFIX=prefix' });
+    },
+    fixture: {
+      script: [
+        {
+          reply: {
+            kind: 'tool',
+            id: 'both',
+            name: 'bash',
+            arguments: { command: 'echo "$FROM_SHELL $FROM_PREFIX"' },
+          },
+        },
+        {
+          reply: { kind: 'text', text: expected },
+          check: (request) => assert.equal(toolResult(request, 'both').trim(), 'shell prefix'),
+        },
+      ],
+    },
+  });
+});
+
+test('packed real Pi offers no bash when the defaultTools setting leaves it out', async () => {
+  const expected = 'No bash.';
+  await runPiSmoke({
+    expectedText: expected,
+    setup: ({ profile }) => addSettings(profile, { defaultTools: ['read'] }),
+    fixture: {
+      script: [
+        {
+          reply: { kind: 'text', text: expected },
+          check: (request) => {
+            const tools = JSON.stringify(request.tools);
+            assert.match(tools, /"name":"read"/u);
+            assert.doesNotMatch(tools, /"name":"bash"/u);
           },
         },
       ],
