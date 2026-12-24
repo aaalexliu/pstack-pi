@@ -94,3 +94,102 @@ test('packed real Pi reads a whole file when offset and limit arrive as the stri
     },
   });
 });
+
+test('packed real Pi runs a bash call after the edit, write or commit before it in the same message ends', async () => {
+  const expected = 'Bash order finished.';
+  const seed = [
+    'git init -q . && git config user.name Test && git config user.email test@example.com',
+    'git commit -q --allow-empty -m old',
+    "{ echo old; yes 'a line that makes the edit slow' | head -n 400000; } > slow.txt",
+    'mkfifo pipe',
+    '(sleep 1; touch reader-came; cat pipe) > /dev/null 2>&1 &',
+  ].join('\n');
+  await runPiSmoke({
+    expectedText: expected,
+    expectedRequests: 5,
+    prompt: 'Change the checkout, then look at it.',
+    fixture: {
+      script: [
+        {
+          reply: {
+            kind: 'tools',
+            calls: [{ id: 'seed', name: 'bash', arguments: { command: seed } }],
+          },
+        },
+        {
+          reply: {
+            kind: 'tools',
+            calls: [
+              { id: 'write', name: 'write', arguments: { path: 'pipe', content: 'held until the reader comes' } },
+              { id: 'after-write', name: 'bash', arguments: { command: 'ls reader-came' } },
+            ],
+          },
+        },
+        {
+          reply: {
+            kind: 'tools',
+            calls: [
+              {
+                id: 'edit',
+                name: 'edit',
+                arguments: { path: 'slow.txt', edits: [{ oldText: 'old', newText: 'new' }] },
+              },
+              { id: 'after-edit', name: 'bash', arguments: { command: 'head -n 1 slow.txt' } },
+            ],
+          },
+        },
+        {
+          reply: {
+            kind: 'tools',
+            calls: [
+              { id: 'commit', name: 'bash', arguments: { command: 'sleep 1 && git commit -q --allow-empty -m new' } },
+              { id: 'after-commit', name: 'bash', arguments: { command: 'git log -1 --format=%s' } },
+            ],
+          },
+        },
+        {
+          reply: { kind: 'text', text: expected },
+          check: (request) => {
+            assert.deepEqual(
+              ['after-write', 'after-edit', 'after-commit'].map((id) => toolResult(request, id).trim()),
+              ['reader-came', 'new', 'new'],
+              'bash runs once the write ended, sees the edited file, and sees the new commit',
+            );
+          },
+        },
+      ],
+    },
+  });
+});
+
+test('packed real Pi still runs bash calls that change nothing side by side', async () => {
+  const expected = 'Side by side finished.';
+  /** @param {string} own @param {string} other */
+  const meet = (own, other) =>
+    `touch ${own}; for i in $(seq 50); do [ -e ${other} ] && echo met && exit; sleep 0.1; done; echo alone`;
+  await runPiSmoke({
+    expectedText: expected,
+    expectedRequests: 2,
+    prompt: 'Run both.',
+    fixture: {
+      script: [
+        {
+          reply: {
+            kind: 'tools',
+            calls: [
+              { id: 'one', name: 'bash', arguments: { command: meet('one', 'two') } },
+              { id: 'two', name: 'bash', arguments: { command: meet('two', 'one') } },
+            ],
+          },
+        },
+        {
+          reply: { kind: 'text', text: expected },
+          check: (request) => {
+            assert.equal(toolResult(request, 'one').trim(), 'met', 'the first call sees the second one running');
+            assert.equal(toolResult(request, 'two').trim(), 'met');
+          },
+        },
+      ],
+    },
+  });
+});
