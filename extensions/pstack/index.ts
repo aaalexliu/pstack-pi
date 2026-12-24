@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { Type } from 'typebox';
 import { roles, loadModelConfig, modelConfigPath, formatModelChoice } from '../subagent/model-config.ts';
 import { registerBashHeadTail } from './bash-head-tail.ts';
+import { registerCallOrder } from './call-order.ts';
 import { registerCodemodeImages } from './codemode-images.ts';
 import { registerDeadLogins } from './dead-logins.ts';
 import { registerExport } from './export-session.ts';
@@ -12,7 +13,6 @@ import { registerImageBudget } from './image-budget.ts';
 import { registerMaskCredentials } from './mask-credentials.ts';
 import { registerPapercuts } from './papercuts.ts';
 import { registerReadCloseMatches } from './read-close-matches.ts';
-import { registerReadOrder } from './read-order.ts';
 import { registerSearchGuard } from './search-guard.ts';
 import {
   disabledModeState,
@@ -119,7 +119,7 @@ export default function pstack(pi: ExtensionAPI): void {
   registerMaskCredentials(pi);
   registerPapercuts(pi);
   registerReadCloseMatches(pi);
-  registerReadOrder(pi);
+  registerCallOrder(pi);
   registerSearchGuard(pi);
   registerExport(pi);
   registerImageBudget(pi);
