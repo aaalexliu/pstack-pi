@@ -606,9 +606,15 @@ describe("a real Pi child that calls subagent_done", () => {
     }
   });
 
-  it("without writing its report is asked for it, and the parent gets that report", perTest, async () => {
+  const passesReport = { tool: "subagent_done", args: { report } };
+  for (const [how, replies, expected = report] of [
+    ["without its report is asked for it, and the parent gets the text it then writes", [{ tool: "subagent_done" }, { text: report }]],
+    ["without its report is asked for it, and the parent gets the report argument of the second call", [{ tool: "subagent_done" }, passesReport]],
+    ["with a report argument exits on that call, and the parent gets the report", [passesReport]],
+    ["with text beside its report argument gives the parent both", [{ text: "Checks:", ...passesReport }], `Checks:\n${report}`],
+  ] as Array<[string, Reply[], string?]>) it(how, perTest, async () => {
     let heard = false;
-    const root = await setup([working, { tool: "subagent_done" }, { text: report }],
+    const root = await setup([working, ...replies],
       // The parent reads the session once the child says it is done, so a reply after that comes too late.
       () => !heard && !existsSync(join(root, "child.jsonl.exit")));
     const { sessionFile, exited } = startOpenChild(root, { PI_SUBAGENT_SESSION: join(root, "child.jsonl") });
@@ -616,7 +622,7 @@ describe("a real Pi child that calls subagent_done", () => {
       statusState: createStatusState({ source: "pi", startTimeMs: Date.now() }) };
     const result = await (subagentsModule as any).__test__.watchSubagent(running, new AbortController().signal);
     heard = true;
-    assert.equal(result.summary, report);
+    assert.equal(result.summary, expected);
     assert.equal(await exited, 0);
   });
 

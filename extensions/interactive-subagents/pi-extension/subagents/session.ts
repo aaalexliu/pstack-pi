@@ -93,7 +93,8 @@ export function getNewEntries(sessionFile: string, afterLine: number): SessionEn
 }
 
 /**
- * Find the last assistant message text in a list of entries.
+ * Find the last assistant message text in a list of entries. The `report` a child
+ * passes to `subagent_done` counts as text of that message.
  *
  * Falls back to the `errorMessage` field when the last assistant message has
  * `stopReason: "error"` and no usable text content — this happens when
@@ -108,13 +109,14 @@ export function findLastAssistantMessage(entries: SessionEntry[]): string | null
     if (msg.message.role !== "assistant") continue;
 
     const texts = msg.message.content
-      .filter(
-        (block) =>
-          block.type === "text" && typeof block.text === "string" && block.text.trim() !== "",
+      .map((block) =>
+        block.type === "toolCall" && block.name === "subagent_done"
+          ? (block.arguments as { report?: unknown } | undefined)?.report
+          : block.type === "text" && block.text,
       )
-      .map((block) => block.text as string);
+      .filter((text): text is string => typeof text === "string" && text.trim() !== "");
 
-    if (texts.length > 0 && texts.join("").trim()) return texts.join("\n");
+    if (texts.length > 0) return texts.join("\n");
 
     const stopReason = (msg.message as { stopReason?: unknown }).stopReason;
     const errorMessage = (msg.message as { errorMessage?: unknown }).errorMessage;

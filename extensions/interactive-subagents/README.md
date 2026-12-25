@@ -372,7 +372,7 @@ Defaults to `true` for any named agent; set `auto-exit: false` to keep the sessi
 - If the user sends **any input** before the agent finishes, auto-exit is permanently disabled for that session — the user takes over interactively
 - The modeHint injected into the agent's task is adjusted accordingly: autonomous agents see "Complete your task autonomously." rather than instructions to call `subagent_done`
 
-A session that stays open closes when the agent calls `subagent_done`. If the agent has written no text since its last other tool call, the first `subagent_done` is refused and asks for the report. The session then closes when that turn ends, and the parent gets the report.
+A session that stays open closes when the agent calls `subagent_done`, and the parent gets the `report` it passes. With no `report`, and no text since its last other tool call, the first `subagent_done` is refused and asks for one. The session then closes on the next `subagent_done` or when that turn ends.
 
 **When to use:**
 
