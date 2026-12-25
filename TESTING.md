@@ -27,7 +27,7 @@ GitHub sometimes has no Mac free, and cancels the `macos` job after 15 to 20 min
 
 The `check` job first runs `gitleaks git` over every commit up to the one it tests, so a secret that a later commit deletes still fails it. `.gitleaks.toml` allows one made-up secret in the tests; the others are joined from pieces, so that scanners do not flag them. `npm run check` leaves this scan out, because it also runs where there is no `.git`.
 
-CI runs once for each push to a pull request, and once for each push to `main`. A push to a branch with no pull request runs nothing. The `macos` job takes about 16 minutes, the others under 5.
+CI runs once for each push to a pull request, and once for each push to `main`. A push to a branch with no pull request runs nothing. A new push to a pull request cancels the run of its older commit, so that run stops holding a Mac; a run on `main` is never cancelled. A rerun cancels nothing: it waits for the pull request's newer run to end. The `macos` job takes about 16 minutes, the others under 5.
 
 ## Lint
 
