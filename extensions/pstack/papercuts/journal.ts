@@ -1,11 +1,6 @@
 import { appendFile, mkdir, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import {
-  decodePapercutRecord,
-  papercutKey,
-  type CurrentPapercutRecord,
-  type PapercutRecord,
-} from './papercut-model.ts';
+import { decodePapercutRecord, papercutKey, type CurrentPapercutRecord, type PapercutRecord } from './model.ts';
 
 function safeFilenamePart(value: string): string {
   const safe = value.replace(/[^a-zA-Z0-9._-]+/gu, '-').replace(/^-+|-+$/gu, '');

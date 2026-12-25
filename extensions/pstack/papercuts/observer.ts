@@ -1,4 +1,4 @@
-import { formatDuration } from './papercut-model.ts';
+import { formatDuration } from './model.ts';
 
 const slowToolCallMs = 10_000;
 

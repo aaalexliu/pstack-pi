@@ -2,7 +2,6 @@
 # Fixing an entry here never fails CI; new issues not listed here fail.
 shallow-module @aaalexliu/pstack-pi/skills/statechart/scripts/passes
 shallow-module @aaalexliu/pstack-pi/vendor/cursor-pstack/skills/statechart/scripts/passes
-wide-directory extensions/pstack/
 wide-directory runner/
 long-file extensions/interactive-subagents/pi-extension/subagents/index.ts
 long-file extensions/interactive-subagents/test/test.ts

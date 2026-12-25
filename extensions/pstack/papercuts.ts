@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { getAgentDir, type AgentToolResult, type ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { Text } from '@earendil-works/pi-tui';
-import { formatRecentPapercuts, parsePapercutsCommand } from './papercut-list.ts';
-import { PapercutJournal } from './papercut-journal.ts';
+import { formatRecentPapercuts, parsePapercutsCommand } from './papercuts/list.ts';
+import { PapercutJournal } from './papercuts/journal.ts';
 import {
   normalizePapercutNote,
   papercutKey,
@@ -16,8 +16,8 @@ import {
   papercutParameters,
   papercutRecordVersion,
   type CurrentPapercutRecord,
-} from './papercut-model.ts';
-import { PapercutObserver } from './papercut-observer.ts';
+} from './papercuts/model.ts';
+import { PapercutObserver } from './papercuts/observer.ts';
 
 export const papercutToolName = 'pstack_papercut';
 

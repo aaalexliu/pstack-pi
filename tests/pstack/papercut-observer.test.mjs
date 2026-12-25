@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { PapercutObserver } from '../../extensions/pstack/papercut-observer.ts';
+import { PapercutObserver } from '../../extensions/pstack/papercuts/observer.ts';
 
 test('trails a call of 10 seconds or more with its time alone', () => {
   const observer = new PapercutObserver();

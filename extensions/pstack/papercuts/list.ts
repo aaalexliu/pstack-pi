@@ -1,10 +1,4 @@
-import {
-  formatBytes,
-  formatDuration,
-  papercutLabel,
-  papercutRecordVersion,
-  type PapercutRecord,
-} from './papercut-model.ts';
+import { formatBytes, formatDuration, papercutLabel, papercutRecordVersion, type PapercutRecord } from './model.ts';
 
 export type PapercutScope = Readonly<{ kind: 'project'; cwd: string } | { kind: 'all' }>;
 
