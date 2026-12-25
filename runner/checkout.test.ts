@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -23,7 +33,7 @@ function fakeTools(root: string) {
   const log = path.join(root, 'tools.log');
   writeFileSync(
     path.join(bin, 'npm'),
-    `#!/bin/sh\necho "npm $* in $PWD" >> ${JSON.stringify(log)}\nmkdir -p node_modules && git rev-parse HEAD > node_modules/installed\n`,
+    `#!/bin/sh\necho "npm $* in $PWD" >> ${JSON.stringify(log)}\nif [ -f npm.fail ]; then echo "npm error code E404" >&2; exit 1; fi\nmkdir -p node_modules && git rev-parse HEAD > node_modules/installed\n`,
     { mode: 0o755 },
   );
   writeFileSync(
@@ -124,6 +134,66 @@ test('a pushed ticket branch is checked out again when its copy is gone, and npm
     ['pstack-pi', 'job-ale-1-job-number-1'],
     "the seed installs main's lockfile, the copy its branch's",
   );
+});
+
+function pushLocks(repo: string, locks: Record<string, string>) {
+  writeFileSync(path.join(repo, '.gitignore'), 'node_modules/\n');
+  for (const [folder, text] of Object.entries(locks)) {
+    mkdirSync(path.join(repo, folder), { recursive: true });
+    writeFileSync(path.join(repo, folder, 'package-lock.json'), text);
+  }
+  git(repo, 'add', '-A');
+  git(repo, '-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'lockfiles');
+  git(repo, 'push', '-q', 'origin', 'main');
+  return git(repo, 'rev-parse', 'HEAD');
+}
+
+test('a repo whose only lockfile is one folder down gets that folder installed in the seed, and its copies look installed', async (c) => {
+  const t = setup([issue(1), issue(2)]);
+  const tools = fakeTools(t.root);
+  c.after(tools.restore);
+  const main = pushLocks(t.repo, { 'wp-poc': '{"v":1}\n' });
+  await t.run('--once');
+  for (const n of [1, 2]) {
+    const app = path.join(t.dirOf(n), 'wp-poc');
+    const installed = path.join(app, 'node_modules', 'installed');
+    assert.equal(readFileSync(installed, 'utf8').trim(), main, `ALE-${n} has the seed's dependencies`);
+    assert.ok(
+      statSync(path.join(app, 'package-lock.json')).mtimeMs <= statSync(installed).mtimeMs,
+      `ALE-${n}'s lockfile is no newer than its install, or tools that compare the two install again`,
+    );
+    assert.ok(!existsSync(path.join(t.dirOf(n), 'node_modules')), 'nothing is installed at the root');
+  }
+  assert.deepEqual(
+    tools.npm().map((l) => l.replace(/.* in .*\/(\S+\/\S+)$/, '$1')),
+    ['pstack-pi/wp-poc'],
+    'npm ci ran once, in the seed',
+  );
+});
+
+test('with several lockfiles, a start reinstalls the changed ones only, and a failed install leaves none of them stale', async (c) => {
+  const t = setup([issue(1)]);
+  const tools = fakeTools(t.root);
+  c.after(tools.restore);
+  const installedIn = (n: number) =>
+    ['a', 'b', 'c'].map((folder) =>
+      readFileSync(path.join(t.dirOf(n), folder, 'node_modules', 'installed'), 'utf8').trim(),
+    );
+  const first = pushLocks(t.repo, { a: '1', b: '1', c: '1' });
+  await t.run('--once');
+  assert.deepEqual(installedIn(1), [first, first, first]);
+
+  writeFileSync(path.join(t.repo, 'a', 'npm.fail'), '');
+  pushLocks(t.repo, { a: '2', b: '2' });
+  t.addIssue(issue(2));
+  await t.run('--once');
+  assert.match(t.leads().at(-1)!.input, /npm error code E404/, 'the lead hears why it got a linked worktree');
+
+  rmSync(path.join(t.repo, 'a', 'npm.fail'));
+  const fixed = pushLocks(t.repo, {});
+  t.addIssue(issue(3));
+  await t.run('--once');
+  assert.deepEqual(installedIn(3), [fixed, fixed, first], 'c kept its install, as its lockfile never changed');
 });
 
 test('two repos with the same folder name get their own seeds, and a seed whose origin changed is made again', async () => {
