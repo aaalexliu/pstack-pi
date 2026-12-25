@@ -5,11 +5,12 @@
     "extensions/{media,profiles,pstack,recap,title}/index.ts!",
     "runner/{fires,proof-media,review,routines,runner,slowdown,ticket}.ts!",
     "runner/model/view-ticket.ts!",
+    "evals/agent/{run,gate}.ts!",
     "scripts/{check-content,check-suppressions,poteto-fanout,run-tests,sync-upstream}.mjs!",
     "tests/profiles/e2e/mock-anthropic.mjs"
   ],
   "project": [
-    "{extensions,runner}/**/*.ts!",
+    "{extensions,runner,evals}/**/*.ts!",
     "scripts/**/*.mjs!",
     "!extensions/interactive-subagents/**!",
     "!runner/{ledger,*.test}.ts!",
@@ -21,11 +22,12 @@
     "entry": ["tests/**/*.test.mjs", "runner/*.test.ts"]
   },
   "ignoreIssues": {
-    "runner/model/view-ticket.ts": ["exports"]
+    "runner/model/view-ticket.ts": ["exports"],
+    "evals/agent/gate.ts": ["exports"]
   },
   "ignore": ["extensions/interactive-subagents/**", "vendor/**"],
   "ignoreDependencies": ["@earendil-works/pi-coding-agent", "@earendil-works/pi-tui", "typebox", "yaml"],
-  "ignoreBinaries": ["file"],
+  "ignoreBinaries": ["file", "sandbox-exec"],
   "includeEntryExports": true,
   "include": [
     "files",

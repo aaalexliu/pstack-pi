@@ -15,6 +15,7 @@
 | `npm run test:pi` | Pi harness tests and packed real-Pi tests |
 | `npm run test:pi:unit` | Pi harness tests without launching Pi |
 | `node scripts/poteto-fanout.mjs` | For each Pi session that ran `/skill:poteto-mode`: the subagents it started, the most that ran at once, and which of them tried to start their own. It counts every branch of a session, skips a session that only lists the skill among others, and ignores a last line that Pi has not finished writing. `--help` lists its arguments |
+| `node evals/agent/run.ts` | Scores recurring agent mistakes on a git ref with real Pi and a real model. Not a test, and CI does not run it; `evals/agent/README.md` says how. `--check` judges each case's examples with no model |
 | `scripts/check-python.sh` | Ruff's lint and format, a check for `#` comments, and basedpyright on our Python files. Needs `uv` |
 
 `test:fast` runs the sync, content, pstack, subagent, profiles, title, recap, media, interactive-subagents, and Pi harness test files in one Node test invocation. Files keep separate processes and run concurrently. It skips packed real-Pi tests. `npm test` runs that same set, then the packed tests without repeating the harness tests.
@@ -131,6 +132,8 @@ These are observations, not timeout limits. CPU load and cold starts affect them
 `tests/title` checks the session title extension against a fake Pi and model: the first prompt names the session, follow-ups keep the name and new tasks replace it, a `/name` wins, a resumed session keeps renaming, a newer prompt cancels an older request, the Haiku and session-model choice, failures, reply parsing, and the terminal title with no `π - ` prefix and a spinner while the agent works.
 
 `tests/recap` checks the recap extension against a fake Pi, model, and clock: one recap three minutes after a run settles, cancellation by typing, `!` commands, a new run, or typing during the request, no repeat without new conversation, `/recap`, the TUI-only and Pi-version guards, the warning on failure, the renderer, and the transcript and reply cleanup.
+
+`tests/evals` checks the agent eval's rules with no model: each case judges its own examples as it says, a command rule matches only a command the shell would start, and a call that would reach a shared system ends a trial.
 
 `tests/media` checks cited images, videos, and PDFs in reply order against a fake Pi. It covers fenced code, path resolution, skipped files, deduplication, snapshot bytes after a source changes, repeat settles, prompt guidance, and image-capable and text-only renderers. Real loopback HTTP tests cover the token, Host check, HEAD, Range, feed order, conditional polling, and page headers. A fake DOM runs the page script to check that a caption names the file once when the alt text is the file name. Fake cmux tests cover pane reuse, reopening, remote denial, branch rebuilds, resume, shutdown, and header links. The full check does not inspect the page in cmux or test its remote proxy.
 

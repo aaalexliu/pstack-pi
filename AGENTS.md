@@ -14,6 +14,7 @@ This repository packages Lauren Tan's Cursor pstack for Pi. Read this file befor
 | `extensions/interactive-subagents/` | Squashed `git subtree` of HazAT/pi-interactive-subagents plus reviewed pstack-pi commits | Yes, as commits on top. Update upstream with `git subtree pull` from `SYNCING.md`, and list each change in `ADAPTATIONS.md`. |
 | `extensions/pstack/`, `extensions/subagent/`, `extensions/profiles/`, `extensions/title/`, `extensions/recap/`, `extensions/media/`, `extensions/shared/` | Pi extensions: todo, config, sessions, papercuts, delegation, auth profiles, session titles, recaps, cited media, and their shared model helpers | Yes. |
 | `scripts/` | Sync, content checks, demo | Yes. |
+| `evals/agent/` | Recurring agent mistakes as cases, scored on any git ref with real Pi and a model. `evals/agent/README.md` says how | Yes. |
 | `tests/` | Content, sync, extension, and packed real-Pi tests | Yes. |
 
 ## Rules

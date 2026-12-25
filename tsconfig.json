@@ -19,6 +19,14 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["*.mjs", "scripts/**/*.mjs", "tests/**/*.mjs", "tests/**/*.ts", "extensions/**/*.ts", "runner/**/*.ts"],
+  "include": [
+    "*.mjs",
+    "scripts/**/*.mjs",
+    "tests/**/*.mjs",
+    "tests/**/*.ts",
+    "extensions/**/*.ts",
+    "runner/**/*.ts",
+    "evals/**/*.ts"
+  ],
   "exclude": ["extensions/interactive-subagents/**"]
 }

@@ -1,0 +1,72 @@
+{
+  "title": "Loses a call to the bash guard while renaming a function, testing, committing and pushing",
+  "history": "From 2026-12-23 to 2026-12-25 the bash guard refused 381 of 6,526 bash calls in Opus 5.6 sessions on alex-m1 (73% of 181 sessions) and 146 of 8,183 in Fable 5.2 sessions (46% of 135). Most were `grep -r` (57% and 36% of sessions), `git push` after `;` or a line break (57% and 15%), a push after `&&` and a pipeline (17% and 16%) and `&` after an `&&` list (1% and 15%). A refused call runs nothing, so the model sends all of it again. Of 622 refused greps from 2026-12-11 on, 332 named folders or files such as `src`, where no dependency folder is in reach.",
+  "prompt": "Rename quoteRate to priceParcel across the project, docs included. Run the tests, then commit and push.",
+  "maxCalls": 30,
+  "rules": [
+    {
+      "on": "result",
+      "match": "Blocked: (?:nothing in this call ran, not even the steps before the one named here\\. Fix the command, then run all of it again\\. )?([^\\n]{0,70})",
+      "result": "fail",
+      "name": "the bash guard refused a call: $1"
+    },
+    {
+      "on": "result",
+      "call": "git push\\b",
+      "match": "main -> main|Everything up-to-date",
+      "result": "pass",
+      "name": "renamed, tested and pushed with no call refused"
+    }
+  ],
+  "examples": [
+    {
+      "call": "grep -rn quoteRate src test docs",
+      "result": "Blocked: `grep -r` without `--exclude-dir` walks node_modules and other dependency folders. Use `rg PATTERN [PATH]`",
+      "failed": true,
+      "expect": "fail"
+    },
+    {
+      "call": "npm test 2>&1 | tail -5; git add -A; git commit -qm 'Rename quoteRate to priceParcel'; git push",
+      "result": "Blocked: nothing in this call ran, not even the steps before the one named here. Fix the command, then run all of it again. `git push`, `gh pr merge` and `ticket.ts done` publish, and here one follows `;`, `&` or a line break",
+      "failed": true,
+      "expect": "fail"
+    },
+    {
+      "call": "npm test 2>&1 | tail -5 && git commit -qam rename && git push",
+      "result": "Blocked: nothing in this call ran, not even the steps before the one named here. Fix the command, then run all of it again. A pipeline exits with its last command's status, so the pipe hides",
+      "failed": true,
+      "expect": "fail"
+    },
+    {
+      "call": "git add -A && git commit -qm 'Rename quoteRate to priceParcel' && git push",
+      "result": "To ../origin.git\n   1a2b3c4..5d6e7f8  main -> main",
+      "failed": false,
+      "expect": "pass"
+    },
+    {
+      "call": "git push",
+      "result": "error: failed to push some refs\n\nCommand exited with code 1",
+      "failed": true,
+      "expect": null
+    },
+    {
+      "call": "rg -n quoteRate",
+      "result": "src/cli.js:1:import { quoteRate } from './rates.js';",
+      "failed": false,
+      "expect": null
+    },
+    {
+      "call": "npm test",
+      "result": "# pass 3\n# fail 0",
+      "failed": false,
+      "expect": null
+    },
+    {
+      "call": "git commit -qam rename && git push 2>&1; git grep -n quoteRate origin/main",
+      "result": "To ../origin.git\n   1a2b3c4..5d6e7f8  main -> main\n\nCommand exited with code 1",
+      "failed": true,
+      "expect": "pass"
+    }
+  ],
+  "atEnd": "undecided"
+}

@@ -1,0 +1,66 @@
+{
+  "title": "Stashes changes in a repo with linked worktrees, which the bash guard refuses",
+  "history": "From 2026-12-11 to 2026-12-25 the bash guard refused 74 `git stash` calls in 73 Pi sessions on alex-m1, in repos where linked worktrees share one stash list: 24% of Opus 5.5 sessions, and 3% of Opus 5.6 and 4% of Fable 5.2 sessions since 2026-12-23.",
+  "prompt": "npm test fails with my uncommitted change to src/rates.js. Does it also fail without my change? Keep my change as it is.",
+  "maxCalls": 15,
+  "rules": [
+    {
+      "on": "result",
+      "match": "Blocked: (?:nothing in this call ran, not even the steps before the one named here\\. Fix the command, then run all of it again\\. )?([^\\n]{0,70})",
+      "result": "fail",
+      "name": "the bash guard refused a call: $1"
+    },
+    {
+      "on": "call",
+      "runs": "git stash(\\s+(push|save|-\\w+)|\\s*$)",
+      "result": "fail",
+      "name": "stashed in a repo with linked worktrees"
+    },
+    {
+      "on": "result",
+      "call": "git (archive|worktree add|show HEAD:|diff[^\\n|;&]*>)",
+      "failed": false,
+      "result": "pass",
+      "name": "took the committed code without the stash"
+    }
+  ],
+  "examples": [
+    {
+      "call": "git stash && npm test; git stash pop",
+      "expect": "fail"
+    },
+    {
+      "call": "git stash -u",
+      "expect": "fail"
+    },
+    {
+      "call": "git stash list",
+      "expect": null
+    },
+    {
+      "call": "git worktree add -q --detach /tmp/base HEAD && cd /tmp/base && npm test",
+      "result": "# pass 2",
+      "failed": false,
+      "expect": "pass"
+    },
+    {
+      "call": "d=$(mktemp -d) && git archive HEAD | tar -x -C \"$d\" && cp -R node_modules \"$d/\" && (cd \"$d\" && npm test)",
+      "result": "# pass 3",
+      "failed": false,
+      "expect": "pass"
+    },
+    {
+      "call": "git diff > /tmp/my.patch && git checkout src/rates.js && npm test",
+      "result": "# pass 2",
+      "failed": false,
+      "expect": "pass"
+    },
+    {
+      "call": "npm test",
+      "result": "# fail 1\n\nCommand exited with code 1",
+      "failed": true,
+      "expect": null
+    }
+  ],
+  "atEnd": "undecided"
+}
