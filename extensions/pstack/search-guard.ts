@@ -133,6 +133,12 @@ const gitArgOptions = new Set([
 const stashCommandsLeavingListAlone = new Set(['list', 'show', 'create']);
 const separatorsIgnoringFailure = new Set([';', '\n', '&']);
 const blockOpeners = new Set(['then', 'do', 'else', 'elif']);
+const toolsThatOnlyShow = new Set([
+  ...['cat', 'ls', 'echo', 'printf', 'head', 'tail', 'wc', 'date', 'pwd'],
+  ...['sort', 'uniq', 'cut', 'tr', 'grep', 'rg', 'jq'],
+]);
+const gitCommandsThatOnlyShow = new Set(['status', 'diff', 'log', 'show', 'rev-parse', 'ls-files', 'grep']);
+const flagsThatMakeTheExitAnAnswer = new Set(['--exit-code', '--quiet', '-q', '--check']);
 
 function base(word: string): string {
   return word.slice(word.lastIndexOf('/') + 1);
@@ -504,6 +510,15 @@ function hasLinkedWorktrees(dir: string, gitOptions: string[] = []): boolean {
   return result.stdout.split('\n').filter((line) => line.startsWith('worktree ')).length > 1;
 }
 
+function onlyShows(words: Word[]): boolean {
+  const name = words[0] ? base(words[0].text) : '';
+  if (toolsThatOnlyShow.has(name)) return true;
+  if (name !== 'git') return false;
+  const args = words.slice(1);
+  const subcommand = args[gitSubcommandIndex(args)]?.text ?? '';
+  return gitCommandsThatOnlyShow.has(subcommand) && !args.some((arg) => flagsThatMakeTheExitAnAnswer.has(arg.text));
+}
+
 function ghMerges(args: Word[]): boolean {
   const words = args
     .filter((arg, index) => !arg.text.startsWith('-') && !['-R', '--repo'].includes(args[index - 1]?.text ?? ''))
@@ -695,7 +710,7 @@ export function searchGuardReason(
       if (!pipedIn && item.separatorBefore !== '&&' && item.separatorBefore !== '||') pipeHidFailure = false;
       const runsAfterHiddenFailure = pipeHidFailure && !pipedIn && item.separatorBefore === '&&';
       pipedIn = item.pipesOutput;
-      pipeHidFailure ||= item.pipesOutput;
+      pipeHidFailure ||= item.pipesOutput && !onlyShows(words);
       earlier = true;
       opened = !head && blockOpeners.has(item.words[item.words.length - 1]!.text);
       if (!head) continue;
