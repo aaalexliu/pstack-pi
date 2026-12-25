@@ -165,10 +165,8 @@ export const gitOnBranch = counted(
   async (dir: string) => (await git('spawnResult', dir, ['symbolic-ref', '-q', 'HEAD'])).code === 0,
 );
 
-export const gitDiff = counted(
-  'gitDiff',
-  <By extends keyof GitBy>(by: By, dir: string, from: string, to: string, ...paths: string[]) =>
-    git(by, dir, ['diff', '--quiet', from, to, '--', ...paths]),
+export const gitDiff = counted('gitDiff', <By extends keyof GitBy>(by: By, dir: string, ...args: string[]) =>
+  git(by, dir, ['diff', ...args]),
 );
 
 export const gitStatus = counted('gitStatus', <By extends keyof GitBy>(by: By, dir: string, ...args: string[]) =>
@@ -237,7 +235,7 @@ export const npmCi = counted('npmCi', (dir: string) => stdoutOf('npm', ['ci', '-
 export const copyFolder = counted('copyFolder', (from: string, to: string) =>
   stdoutOf(
     'cp',
-    process.platform === 'darwin' ? ['-c', '-R', from, to] : ['-R', '--reflink=auto', from, to],
+    process.platform === 'darwin' ? ['-c', '-R', from, to] : ['-Rp', '--reflink=auto', from, to],
     path.dirname(to),
   ),
 );
@@ -246,8 +244,8 @@ const removeNow = (dir: string) => rmSync(dir, { recursive: true, force: true })
 
 export const removeStaleSeed = counted('removeStaleSeed', (seed: string) => removeNow(seed));
 
-export const removeFailedInstall = counted('removeFailedInstall', (seed: string) =>
-  removeNow(path.join(seed, 'node_modules')),
+export const removeFailedInstall = counted('removeFailedInstall', (folder: string) =>
+  removeNow(path.join(folder, 'node_modules')),
 );
 
 export const removeCopiedRunnerFolder = counted('removeCopiedRunnerFolder', (dir: string) =>

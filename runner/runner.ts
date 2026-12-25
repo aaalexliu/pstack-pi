@@ -352,7 +352,7 @@ export async function deploy(dir = CHECKOUT): Promise<boolean> {
     );
   await gitCheckout('spawn', dir, '--quiet', '--detach', to);
   console.log(`Moved the runner checkout ${dir} from ${from.slice(0, 7)} to origin/main ${to.slice(0, 7)}`);
-  return (await gitDiff('spawnResult', dir, from, to, 'runner/*.ts', ':!runner/*.test.ts')).code !== 0;
+  return (await gitDiff('spawnResult', dir, '--quiet', from, to, '--', 'runner/*.ts', ':!runner/*.test.ts')).code !== 0;
 }
 
 async function redeploy(config: Config, stop: () => Promise<unknown>) {

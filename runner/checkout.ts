@@ -17,6 +17,7 @@ import {
   gitResetBisect,
   gitRevParse,
   gitSetOrigin,
+  gitStatus,
   makeCheckoutsFolder,
   makeSeedsFolder,
   npmCi,
@@ -60,8 +61,27 @@ export async function copiesOff(
   return false;
 }
 
-const locksChanged = async (dir: string, from: string, to: string) =>
-  !(await succeeds(gitDiff('execFile', dir, from, to, ':(glob)**/package-lock.json')));
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+
+const lockFolders = async (dir: string, from: string) =>
+  (await gitDiff('execFile', dir, '--name-only', '--diff-filter=d', from, 'HEAD', '--', ':(glob)**/package-lock.json'))
+    .split('\n')
+    .filter(Boolean)
+    .map((lock) => path.join(dir, path.dirname(lock)));
+
+async function installStale(dir: string, from: string) {
+  const changed = await lockFolders(dir, from);
+  const stale = (await lockFolders(dir, EMPTY_TREE)).filter(
+    (folder) => changed.includes(folder) || !existsSync(path.join(folder, 'node_modules')),
+  );
+  for (const [done, folder] of stale.entries())
+    try {
+      await npmCi(folder);
+    } catch (error) {
+      stale.slice(done).forEach(removeFailedInstall);
+      throw error;
+    }
+}
 
 export async function refreshSeed(repo: Repo, seed: string) {
   const origin = await gitGetOrigin('execFile', repo.path);
@@ -77,17 +97,7 @@ export async function refreshSeed(repo: Repo, seed: string) {
   await gitFetch('execFile', seed, '-q', 'origin', repo.base);
   await gitCheckout('execFile', seed, '-q', '-f', '--detach', `origin/${repo.base}`);
   await succeeds(gitDeleteBranches(seed, repo.base));
-  if (
-    !existsSync(path.join(seed, 'package-lock.json')) ||
-    (existsSync(path.join(seed, 'node_modules')) && !(await locksChanged(seed, from, 'HEAD')))
-  )
-    return;
-  try {
-    await npmCi(seed);
-  } catch (error) {
-    removeFailedInstall(seed);
-    throw error;
-  }
+  await installStale(seed, from);
 }
 
 export async function copyCheckout(src: string, dir: string, branch: string, base: string) {
@@ -103,11 +113,12 @@ export async function copyCheckout(src: string, dir: string, branch: string, bas
   const pushed = await succeeds(
     gitFetch('execFile', dir, '-q', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`),
   );
+  await gitStatus('execFile', dir, '--untracked-files=no');
   await gitCheckout('execFile', dir, '-q', '-f', '-B', branch, `origin/${pushed ? branch : base}`);
   await gitResetBisect(dir, branch);
   await gitClean(dir);
   await gitClearStash(dir);
   const others = (await gitListBranches(dir)).split('\n').filter((name) => name !== branch);
   if (others.length) await gitDeleteBranches(dir, '--', ...others);
-  if (existsSync(path.join(dir, 'node_modules')) && (await locksChanged(dir, from, 'HEAD'))) await npmCi(dir);
+  await installStale(dir, from);
 }
