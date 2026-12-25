@@ -2,6 +2,8 @@
 
 `npm run test:pi` runs the harness tests, then Pi 1.5.2 against a bounded loopback provider. The runner packs the real package once per packed suite, checks its tar inventory and bytes, and extracts it into a fresh isolated profile for each test. Custom fixture packages always pack again.
 
+The harness puts this checkout's `node_modules/.bin` first on the `PATH` of each run, so a test file run by name uses the pinned Pi whatever `pi` your shell finds.
+
 ## Files
 
 `harness/` holds the harness and its own tests, which start no Pi. The test files beside this one run the packed package in real Pi.

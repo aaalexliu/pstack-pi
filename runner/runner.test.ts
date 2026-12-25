@@ -557,6 +557,45 @@ test('a pending tool call keeps the lead alive for toolQuietMinutes, then gets E
   }
 });
 
+test('a subagent at work in a folder outside the worktree holds off the nudge and the investigator, and once it is quiet too the lead gets the nudge', async () => {
+  const t = setup([issue(1, { state: 'In Progress' })], { stallMinutes: 5 });
+  const agent = path.join(t.root, 'agent');
+  process.env.PI_CODING_AGENT_DIR = agent;
+  try {
+    await t.run('--once');
+    t.setLive('ALE-1');
+    patchState(t.config, 1, { seen: new Date(clock.ms - 120 * 60000).toISOString() });
+    sessionLog(agent, t.dirOf(1), 'lead', 70, IDLE);
+    const leadSessions = path.join(agent, 'sessions', readdirSync(path.join(agent, 'sessions'))[0]!);
+    const activity = path.join(leadSessions, 'artifacts', 'lead', 'subagent-activity');
+    mkdirSync(activity, { recursive: true });
+    const subagent = (minutesAgo: number, phase: 'active' | 'waiting' | 'done') =>
+      writeFileSync(
+        path.join(activity, '018a70f8.json'),
+        JSON.stringify({ version: 1, runningChildId: '018a70f8', updatedAt: clock.ms - minutesAgo * 60000, phase }),
+      );
+    const nudges = () => t.tmux().filter((a) => a[0] === 'send-keys' && a.includes('-l')).length;
+    const investigators = () => t.tmux().filter((a) => a[0] === 'new-session' && a.includes('ALE-1-stall')).length;
+
+    subagent(2, 'waiting');
+    await t.run('--once');
+    assert.equal(nudges(), 0, 'it did something 2 minutes ago');
+    subagent(20, 'active');
+    await t.run('--once');
+    assert.equal(nudges(), 0, 'it is 20 minutes into one tool call');
+    patchState(t.config, 1, { stall: { nudgedAt: clock.ms - 30 * 60000 } });
+    await t.run('--once');
+    assert.equal(investigators(), 0, 'the same tool call after an earlier nudge');
+
+    patchState(t.config, 1, { stall: undefined });
+    subagent(6, 'done');
+    await t.run('--once');
+    assert.equal(nudges(), 1, 'it ended 6 minutes ago, and nothing has happened anywhere since');
+  } finally {
+    delete process.env.PI_CODING_AGENT_DIR;
+  }
+});
+
 test('a page that says more follows but gives no cursor fails the poll, and nothing starts or dies', async () => {
   const t = setup([issue(1)]);
   t.faults.push('NoCursor');

@@ -73,6 +73,11 @@ function createTestDir(): string {
   return mkdtempSync(join(tmpdir(), "subagents-test-"));
 }
 
+// Every test starts from this agent folder, so a child it launches never writes its session into the real ~/.pi/agent.
+const testAgentDir = createTestDir();
+process.env.PI_CODING_AGENT_DIR = testAgentDir;
+after(() => rmSync(testAgentDir, { recursive: true, force: true }));
+
 function createSessionFile(dir: string, entries: object[]): string {
   const file = join(dir, "test-session.jsonl");
   const content = entries.map((e) => JSON.stringify(e)).join("\n") + "\n";
@@ -2222,9 +2227,7 @@ describe("concurrency cap", () => {
       cmux.update((state) => { state.fail = { send: "send failed" }; });
       const dir = createTestDir();
       const savedScript = process.argv[1];
-      const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
       process.argv[1] = fileURLToPath(new URL("./fake-pi.mjs", import.meta.url));
-      process.env.PI_CODING_AGENT_DIR = join(dir, "agent");
       const sessionFile = join(dir, "parent.jsonl");
       writeFileSync(sessionFile, "");
       const ctx = {
@@ -2241,7 +2244,6 @@ describe("concurrency cap", () => {
         assert.match(result.summary, /^done /);
       } finally {
         process.argv[1] = savedScript;
-        restoreEnvVar("PI_CODING_AGENT_DIR", savedAgentDir);
         testApi.spawnSlots.clear();
         rmSync(dir, { recursive: true, force: true });
       }
