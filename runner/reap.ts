@@ -69,7 +69,7 @@ function leftovers(procs: Proc[], dirs: string[], self = process.pid): (Proc & {
 const DELETING_SUFFIX = '.deleting';
 
 export async function reap(
-  candidates: { key: string; dir: string }[],
+  candidates: { key: string; dir: string; closed: boolean }[],
   procs: Proc[],
   ticket: (key: string) => Promise<{ closed: boolean; delegated: boolean } | null>,
   say: (line: string) => void,
@@ -99,9 +99,8 @@ export async function reap(
     }
   };
   for (const { key, dir } of candidates
-    .filter((c) => existsSync(c.dir))
+    .filter((c) => c.closed && existsSync(c.dir))
     .sort((a, b) => Number(linked(b.dir)) - Number(linked(a.dir)))) {
-    if (!(await read(key))?.closed) continue;
     const user = procs.find((p) => !stopped.has(p.pid) && aliases(dir).some((d) => worksInOrNames(p, d)));
     try {
       const why = user
@@ -118,6 +117,7 @@ export async function reap(
           ? await gitRevParse('execFileC', dir, '--path-format=absolute', '--git-common-dir')
           : '';
       const going = dir.endsWith(DELETING_SUFFIX) ? dir : dir + DELETING_SUFFIX;
+      if (!(await ticket(key))?.closed) continue;
       await renameClosedFolder(dir, going);
       await removeClosedFolder(going);
       if (common) await gitPruneWorktrees('execFileC', common).catch(() => {});
