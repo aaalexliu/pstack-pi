@@ -128,6 +128,7 @@ const isAsk = (body: string) => body.startsWith('**Needs Alex:**') || body.start
 export const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 export const lines = (file: string) =>
   existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean) : [];
+const tabbed = (rows: string[][]) => rows.map((row) => `${row.join('\t')}\n`).join('');
 const wireComment = (c: FakeComment) => ({ parentId: null, botActor: null, reactions: [], ...c });
 const CHANGE = {
   actor: null,
@@ -231,24 +232,48 @@ fs.appendFileSync(${JSON.stringify(file('pi.log'))}, JSON.stringify({
   );
   writeFileSync(
     file('tmux'),
-    `#!/usr/bin/env node
-const fs = require('node:fs');
-const { execFileSync } = require('node:child_process');
-const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(file('tmux.log'))}, JSON.stringify(args) + '\\n');
-const liveFile = ${JSON.stringify(file('live.json'))};
-const tagsFile = ${JSON.stringify(file('tags.json'))};
-const pathsFile = ${JSON.stringify(file('paths.json'))};
-const panesFile = ${JSON.stringify(file('panes.json'))};
-const paths = fs.existsSync(pathsFile) ? JSON.parse(fs.readFileSync(pathsFile, 'utf8')) : {};
-const live = fs.existsSync(liveFile) ? JSON.parse(fs.readFileSync(liveFile, 'utf8')) : [];
-const target = args[args.indexOf('-t') + 1]?.replace(/^=|:$/g, '');
-if (args[0] === 'new-session') { fs.writeFileSync(pathsFile, JSON.stringify({ ...paths, [args[args.indexOf('-s') + 1]]: args[args.indexOf('-c') + 1] })); if (fs.existsSync(liveFile.replace(/live.json$/, 'live-on-start'))) fs.writeFileSync(liveFile, JSON.stringify([...live, args[args.indexOf('-s') + 1]])); try { execFileSync('sh', ['-c', args.at(-1)], { cwd: args[args.indexOf('-c') + 1], stdio: 'ignore' }); } catch {} }
-else if (args[0] === 'has-session') process.exit(live.includes(target) ? 0 : 1);
-else if (args[0] === 'kill-session') { if (!live.includes(target)) process.exit(1); fs.writeFileSync(liveFile, JSON.stringify(live.filter((k) => k !== target))); }
-else if (args[0] === 'set-option') { if (!/^=.+:$/.test(args[args.indexOf('-t') + 1] ?? '') || fs.existsSync(tagsFile + '.fail')) { console.error('no such session'); process.exit(1); } const tags = fs.existsSync(tagsFile) ? JSON.parse(fs.readFileSync(tagsFile, 'utf8')) : {}; fs.writeFileSync(tagsFile, JSON.stringify({ ...tags, [target]: args.at(-1) })); }
-else if (args[0] === 'list-panes') { const tags = fs.existsSync(tagsFile) ? JSON.parse(fs.readFileSync(tagsFile, 'utf8')) : {}; const panes = fs.existsSync(panesFile) ? JSON.parse(fs.readFileSync(panesFile, 'utf8')) : []; const fields = { session_name: ([k]) => k, '@job-runner': ([k]) => tags[k] ?? '', session_path: ([k]) => paths[k] ?? ${JSON.stringify(file('worktrees'))} + '/job-' + k.toLowerCase() + '-job-number-' + k.slice(4), pane_current_path: ([, p]) => p }; console.log(panes.map((pane) => args[args.indexOf('-F') + 1].replace(/#\\{([^}]+)\\}/g, (_, name) => fields[name](pane))).join('\\n')); }
-else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? JSON.parse(fs.readFileSync(tagsFile, 'utf8')) : {}; const fields = { session_name: (k) => k, '@job-runner': (k) => tags[k] ?? '', session_path: (k) => paths[k] ?? ${JSON.stringify(file('worktrees'))} + '/job-' + k.toLowerCase() + '-job-number-' + k.slice(4) }; console.log(live.map((k) => args[args.indexOf('-F') + 1].replace(/#\\{([^}]+)\\}/g, (_, name) => fields[name](k)).replace(/[\\x00-\\x1f]/g, '_')).join('\\n')); }
+    String.raw`#!/usr/bin/perl
+use strict;
+use warnings;
+(my $root = $0) =~ s{/[^/]*$}{};
+my @args = @ARGV;
+sub after { my ($flag) = @_; for my $i (0 .. $#args - 1) { return $args[$i + 1] if $args[$i] eq $flag } return '' }
+sub rows { open(my $in, '<', "$root/$_[0]") or return (); return map { chomp; [split /\t/, $_, 2] } <$in> }
+sub save { my ($name, @rows) = @_; open(my $out, '>', "$root/$name") or die "$name: $!"; print $out join("\t", @$_), "\n" for @rows; close $out }
+open(my $log, '>>', "$root/tmux.log") or die "tmux.log: $!";
+print $log join("\x1f", @args), "\x1e\n";
+close $log;
+my $verb = $args[0] // '';
+my @live = map { $_->[0] } rows('live');
+my %tags = map { $_->[0] => $_->[1] } rows('tags');
+my %paths = map { $_->[0] => $_->[1] } rows('paths');
+(my $target = after('-t')) =~ s/^=|:$//g;
+my $is_live = grep { $_ eq $target } @live;
+my %field = (
+  session_name => sub { $_[0] },
+  '@job-runner' => sub { $tags{$_[0]} // '' },
+  session_path => sub { $paths{$_[0]} // "$root/worktrees/job-" . lc($_[0]) . '-job-number-' . substr($_[0], 4) },
+);
+sub shown { my ($key, $path) = @_; (my $line = after('-F')) =~ s/#\{([^}]+)\}/($field{$1} or die "no field $1")->($key, $path)/ge; return $line }
+if ($verb eq 'new-session') {
+  my ($name, $dir) = (after('-s'), after('-c'));
+  save('paths', (grep { $_->[0] ne $name } rows('paths')), [$name, $dir]);
+  save('live', (map { [$_] } @live), [$name]) if -e "$root/live-on-start";
+  if (chdir $dir) { open(STDIN, '<', '/dev/null'); open(STDOUT, '>', '/dev/null'); open(STDERR, '>', '/dev/null'); system('sh', '-c', $args[-1]) }
+} elsif ($verb eq 'has-session') {
+  exit($is_live ? 0 : 1);
+} elsif ($verb eq 'kill-session') {
+  exit 1 unless $is_live;
+  save('live', map { [$_] } grep { $_ ne $target } @live);
+} elsif ($verb eq 'set-option') {
+  if (after('-t') !~ /^=.+:$/ or -e "$root/tags.fail") { print STDERR "no such session\n"; exit 1 }
+  save('tags', (grep { $_->[0] ne $target } rows('tags')), [$target, $args[-1]]);
+} elsif ($verb eq 'list-panes') {
+  $field{pane_current_path} = sub { $_[1] };
+  print join("\n", map { shown(@$_) } rows('panes')), "\n";
+} elsif ($verb eq 'list-sessions') {
+  print join("\n", map { (my $line = shown($_)) =~ s/[\x00-\x1f]/_/g; $line } @live), "\n";
+}
 `,
     { mode: 0o755 },
   );
@@ -776,16 +801,23 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
         stdin: () => 'From standard input.\n',
       }),
     leads: () => lines(file('pi.log')).map((line) => JSON.parse(line) as Lead),
-    tmux: () => lines(file('tmux.log')).map((line) => JSON.parse(line) as string[]),
+    tmux: () =>
+      (existsSync(file('tmux.log')) ? readFileSync(file('tmux.log'), 'utf8') : '')
+        .split('\x1e\n')
+        .filter(Boolean)
+        .map((call) => call.split('\x1f')),
     asks: (id = 'id-1') => issues.find((i) => i.id === id)!.comments.filter((c) => isAsk(c.body)),
     addIssue: (x: FakeIssue) => {
       issues.push(x);
     },
     issue: (key: string) => issues.find((i) => i.identifier === key),
-    setLive: (...keys: string[]) => writeFileSync(file('live.json'), JSON.stringify(keys)),
-    panes: (...panes: [string, string][]) => writeFileSync(file('panes.json'), JSON.stringify(panes)),
-    tag: (...keys: string[]) =>
-      writeFileSync(file('tags.json'), JSON.stringify(Object.fromEntries(keys.map((k) => [k, k])))),
+    setLive: (...keys: string[]) => writeFileSync(file('live'), keys.map((k) => `${k}\n`).join('')),
+    live: () => lines(file('live')),
+    panes: (...panes: [string, string][]) => writeFileSync(file('panes'), tabbed(panes)),
+    tag: (...keys: string[]) => writeFileSync(file('tags'), tabbed(keys.map((k) => [k, k]))),
+    tags: () => Object.fromEntries(lines(file('tags')).map((line) => line.split('\t'))) as Record<string, string>,
+    failTagging: () => writeFileSync(file('tags.fail'), ''),
+    sessionPath: (key: string, dir: string) => writeFileSync(file('paths'), tabbed([[key, dir]])),
     setSwapMBPerRead: (...mb: number[]) => writeFileSync(file('swapmb'), `${mb.join('\n')}\n`),
     slowDown: (why: string | null) =>
       why === null ? rmSync(file('backpressure'), { force: true }) : writeFileSync(file('backpressure'), why),
