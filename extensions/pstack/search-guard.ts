@@ -166,6 +166,7 @@ function parseScript(command: string, start: number, closer?: ')' | '`'): Parsed
   let piped = false;
   let separatorBefore = '';
   let andOr = false;
+  let onlyChangedFolder = true;
   const heredocs: { delimiter: string; strip: boolean }[] = [];
 
   const endWord = (): void => {
@@ -190,12 +191,17 @@ function parseScript(command: string, start: number, closer?: ')' | '`'): Parsed
         words,
         inChildShell: piped || pipes || separator === '&',
         separatorBefore,
-        backgroundsList: separator === '&' && andOr,
+        backgroundsList: separator === '&' && andOr && !onlyChangedFolder && words[0]?.text !== '{',
         pipesOutput: pipes,
       });
+    const changesFolder = words[0]?.text === 'cd' && !piped && separator === '&&';
     words = [];
     piped = pipes;
-    if (pipes) return;
+    if (pipes) {
+      onlyChangedFolder = false;
+      return;
+    }
+    onlyChangedFolder = changesFolder && (onlyChangedFolder || !andOr);
     andOr = separator === '&&' || separator === '||';
     separatorBefore = separator;
   };
