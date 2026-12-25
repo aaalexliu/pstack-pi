@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { parseJson } from '../../scripts/json.mjs';
-import { until } from '../until.mjs';
+import { parseJson } from '../../../scripts/json.mjs';
+import { until } from '../../until.mjs';
 
 export const FIXTURE_TEXT = 'Pi package smoke ✓\u2028LF framing\u2029verified.';
 export const FIXTURE_MODEL = 'pi-smoke-model';

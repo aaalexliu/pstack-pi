@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { crc32, deflateSync } from 'node:zlib';
 import { parseJson } from '../../scripts/json.mjs';
-import { runPiSmoke } from './runner.mjs';
-import { FIXTURE_KEY, FIXTURE_MODEL } from './provider.mjs';
+import { runPiSmoke } from './harness/runner.mjs';
+import { FIXTURE_KEY, FIXTURE_MODEL } from './harness/provider.mjs';
 
 function incompressiblePng() {
   const side = 16;

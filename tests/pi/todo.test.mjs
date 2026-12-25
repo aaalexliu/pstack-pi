@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { runPiSmoke } from './runner.mjs';
+import { runPiSmoke } from './harness/runner.mjs';
 
-/** @param {import('./provider.mjs').WireRequest} request @param {string} id */
+/** @param {import('./harness/provider.mjs').WireRequest} request @param {string} id */
 function toolResult(request, id) {
   assert.ok(Array.isArray(request.messages));
   const result = request.messages.find((message) => message.role === 'tool' && message.tool_call_id === id);

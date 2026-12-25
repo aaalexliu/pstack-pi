@@ -9,9 +9,9 @@ import { jsonlParser } from './jsonl.mjs';
 export { jsonlParser } from './jsonl.mjs';
 import { fileURLToPath } from 'node:url';
 import { FIXTURE_KEY, FIXTURE_MODEL, FIXTURE_TEXT, FIXTURE_USAGE, startProvider } from './provider.mjs';
-import { parseJson } from '../../scripts/json.mjs';
-import { until } from '../until.mjs';
-import { checkContent, checkPackedContent, expectedPackFiles, isExecutable } from '../../scripts/check-content.mjs';
+import { parseJson } from '../../../scripts/json.mjs';
+import { until } from '../../until.mjs';
+import { checkContent, checkPackedContent, expectedPackFiles, isExecutable } from '../../../scripts/check-content.mjs';
 
 /** @typedef {Record<string, unknown> & { type: string }} PiEvent */
 /** @typedef {PiEvent & { skills: { name: string, baseDir: string, disableModelInvocation: boolean }[], diagnostics: unknown[], extensions: string[], errors: unknown[] }} PiResources */
@@ -35,7 +35,7 @@ import { checkContent, checkPackedContent, expectedPackFiles, isExecutable } fro
 
 const MAX_OUTPUT = 1024 * 1024;
 const MAX_LINE = 64 * 1024;
-const repository = fileURLToPath(new URL('../../', import.meta.url));
+const repository = fileURLToPath(new URL('../../../', import.meta.url));
 
 /**
  * @typedef {object} PreparedPackage
@@ -108,7 +108,7 @@ after(async () => {
 });
 
 /**
- * @param {{ sourceRoot: string, files: string[], content?: import('../../scripts/check-content.mjs').ContentInventory | undefined, hold?: string }} options
+ * @param {{ sourceRoot: string, files: string[], content?: import('../../../scripts/check-content.mjs').ContentInventory | undefined, hold?: string }} options
  * @returns {Promise<PreparedPackage>}
  */
 async function packOnce({ sourceRoot, files, content, hold }) {
@@ -161,7 +161,7 @@ async function packOnce({ sourceRoot, files, content, hold }) {
 }
 
 /**
- * @param {{ sourceRoot: string, files: string[], content?: import('../../scripts/check-content.mjs').ContentInventory | undefined }} options
+ * @param {{ sourceRoot: string, files: string[], content?: import('../../../scripts/check-content.mjs').ContentInventory | undefined }} options
  * @returns {Promise<PreparedPackage>}
  */
 export async function preparePackedPackage({ sourceRoot, files, content }) {

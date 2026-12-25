@@ -4,11 +4,10 @@ shallow-module @aaalexliu/pstack-pi/skills/statechart/scripts/passes
 shallow-module @aaalexliu/pstack-pi/vendor/cursor-pstack/skills/statechart/scripts/passes
 wide-directory extensions/pstack/
 wide-directory runner/
-wide-directory tests/pi/
 long-file extensions/interactive-subagents/pi-extension/subagents/index.ts
 long-file extensions/interactive-subagents/test/test.ts
-time-in-test @aaalexliu/pstack-pi/tests/pi/production-observer/start
-time-in-test @aaalexliu/pstack-pi/tests/pi/runner/runPiSmoke
+time-in-test @aaalexliu/pstack-pi/tests/pi/harness/production-observer/start
+time-in-test @aaalexliu/pstack-pi/tests/pi/harness/runner/runPiSmoke
 time-in-test @aaalexliu/pstack-pi/tests/until/until
 time-in-test @aaalexliu/pstack-pi/vendor/cursor-pstack/skills/statechart/scripts/test/cli.test/assertEmpty
 time-in-test @aaalexliu/pstack-pi/vendor/cursor-pstack/skills/statechart/scripts/test/cli.test/assertGone

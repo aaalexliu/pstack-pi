@@ -7,9 +7,9 @@ import { fileURLToPath } from 'node:url';
 const repository = fileURLToPath(new URL('..', import.meta.url));
 
 export const PI_UNIT_TESTS = [
-  'tests/pi/concurrent-provider.test.mjs',
-  'tests/pi/provider.test.mjs',
-  'tests/pi/unit.test.mjs',
+  'tests/pi/harness/concurrent-provider.test.mjs',
+  'tests/pi/harness/provider.test.mjs',
+  'tests/pi/harness/unit.test.mjs',
 ];
 
 export const SUBTREE_TESTS = [
