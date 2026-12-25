@@ -598,7 +598,7 @@ CI runs `node --test runner/*.test.ts` on Ubuntu and macOS for every pull reques
 node --test runner/review.test.ts
 ```
 
-The tests use a fake Linear behind an injected `fetch`, stub `pi`, `tmux` and `sysctl` scripts, and real git repos in a temp directory. They make no network calls.
+The tests use a fake Linear behind an injected `fetch` ([tests/fake-runner.ts](../tests/fake-runner.ts)), stub `pi`, `tmux` and `sysctl` scripts, and real git repos in a temp directory. They make no network calls.
 
 ### Budgets
 
