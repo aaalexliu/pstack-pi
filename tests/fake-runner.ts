@@ -327,6 +327,8 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     asked: newestBy(x, (c) => c.user?.name === RUNNER && isAsk(c.body)),
     answered: newestBy(x, (c) => c.user?.name === ALEX),
   });
+  const neverAnswers = (signal?: AbortSignal | null) =>
+    new Promise<Response>((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason as Error)));
   const fakeFetch = (async (url: string | URL, init?: Omit<RequestInit, 'body'> & { body?: string }) => {
     if (String(url) !== 'https://api.linear.app/graphql') {
       pings.push(String(url));
@@ -334,10 +336,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
         throw new TypeError(`fetch failed ${String(url)}`, {
           cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }),
         });
-      if (pingCheck.fail === 'hang')
-        return new Promise<Response>((_, reject) =>
-          init?.signal?.addEventListener('abort', () => reject(init.signal!.reason as Error)),
-        );
+      if (pingCheck.fail === 'hang') return neverAnswers(init?.signal);
       return new Response('OK', { status: pingCheck.status });
     }
     assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-token');
@@ -347,6 +346,10 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     if (faults.includes(op)) {
       faults.splice(faults.indexOf(op), 1);
       throw new Error(`injected ${op} failure`);
+    }
+    if (faults.includes('NoAnswer')) {
+      faults.splice(faults.indexOf('NoAnswer'), 1);
+      return neverAnswers(init?.signal);
     }
     if (faults.includes('RateLimit')) {
       faults.splice(faults.indexOf('RateLimit'), 1);

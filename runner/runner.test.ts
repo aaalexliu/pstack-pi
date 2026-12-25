@@ -18,6 +18,7 @@ import { commands, deploy, nextMove, readState, renderStatus } from './runner.ts
 import { loadConfig, type Config } from './config.ts';
 import type { Ticket } from './linear.ts';
 import { stateFiles } from './state-files.ts';
+import { timers } from './timers.ts';
 import {
   ALEX,
   clock,
@@ -338,6 +339,28 @@ test('a 429 waits Retry-After, logs it and tries again', async () => {
   assert.equal(t.leads().length, 1);
   assert.equal(t.printed.logs.filter((l) => l === 'Linear rate limit hit; waiting 0.01 s').length, 1);
 });
+
+test(
+  'a Linear call that never answers is given up at the call limit, so ticket show fails and the next poll starts the lead',
+  { timeout: 60_000 },
+  async (c) => {
+    const usual = timers.routineCall;
+    timers.routineCall = 50 as typeof usual;
+    c.after(() => (timers.routineCall = usual));
+    const t = setup([issue(1)]);
+    t.printed.expectErrors = true;
+    t.faults.push('NoAnswer');
+    await t.run('--once');
+    assert.deepEqual(t.errorLines(), [
+      'poll failed DOMException [TimeoutError]: The operation was aborted due to timeout',
+    ]);
+    assert.equal(t.leads().length, 0);
+    await t.run('--once');
+    assert.equal(t.leads().length, 1);
+    t.faults.push('NoAnswer');
+    await assert.rejects(t.ticket(t.dirOf(1), 'show'), { name: 'TimeoutError' });
+  },
+);
 
 test('NoSpin across a crash: a Todo ticket whose move to In Progress fails is started once, not on every poll', async () => {
   const job = issue(1);
