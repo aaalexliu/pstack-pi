@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { runPiSmoke } from './runner.mjs';
+import { runPiSmoke } from './harness/runner.mjs';
 
 const delegation = ['subagent', 'subagent_interrupt', 'subagent_resume', 'subagents_list'];
 
-/** @param {import('./provider.mjs').WireRequest} request */
+/** @param {import('./harness/provider.mjs').WireRequest} request */
 function toolNames(request) {
   return Array.isArray(request.tools) ? request.tools.map((tool) => tool.function.name) : [];
 }
 
-/** @param {import('./provider.mjs').WireRequest} request @param {string} id */
+/** @param {import('./harness/provider.mjs').WireRequest} request @param {string} id */
 function toolResult(request, id) {
   assert.ok(Array.isArray(request.messages));
   return JSON.stringify(

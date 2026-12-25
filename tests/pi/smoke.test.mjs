@@ -96,7 +96,7 @@ async function productionInventory() {
   });
 }
 
-/** @param {import('./runner.mjs').PiTestRun} run */
+/** @param {import('./harness/runner.mjs').PiTestRun} run */
 function assertOnlyDeclaredTools(run) {
   assert.deepEqual(run.diagnostics, []);
   const runtime = run.pack.files.includes('extensions/pstack/index.ts');
@@ -125,9 +125,9 @@ function assertOnlyDeclaredTools(run) {
   ]);
   assert.ok(!run.events.some((event) => event.type.startsWith('tool_execution')));
 }
-import { PiTestError, runPiSmoke } from './runner.mjs';
+import { PiTestError, runPiSmoke } from './harness/runner.mjs';
 
-/** @param {import("./runner.mjs").PiTestRun} run */
+/** @param {import("./harness/runner.mjs").PiTestRun} run */
 function assertClean(run) {
   assert.equal(run.cleanup.groupAlive, false);
   assert.deepEqual(run.cleanup.remainingPids, []);
@@ -197,7 +197,7 @@ test('deadline kills the owned Pi process group', async () => {
   });
 });
 
-/** @param {import('./runner.mjs').PiTestRun} run @returns {string} */
+/** @param {import('./harness/runner.mjs').PiTestRun} run @returns {string} */
 function requestUserText(run) {
   const request = run.provider?.decodedRequests[0];
   assert.ok(request && Array.isArray(request.messages));

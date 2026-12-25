@@ -4,17 +4,17 @@ import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { until } from '../until.mjs';
-import { runPiSmoke } from './runner.mjs';
-import { startConcurrentProvider } from './concurrent-provider.mjs';
-import { FIXTURE_MODEL } from './provider.mjs';
-import { ProductionObserver } from './production-observer.mjs';
+import { runPiSmoke } from './harness/runner.mjs';
+import { startConcurrentProvider } from './harness/concurrent-provider.mjs';
+import { FIXTURE_MODEL } from './harness/provider.mjs';
+import { ProductionObserver } from './harness/production-observer.mjs';
 
-/** @param {import('./provider.mjs').WireRequest} request */
+/** @param {import('./harness/provider.mjs').WireRequest} request */
 function tools(request) {
   assert.ok(Array.isArray(request.tools));
   return request.tools.map((tool) => tool.function.name);
 }
-/** @param {import('./provider.mjs').WireRequest} request @param {string} id */
+/** @param {import('./harness/provider.mjs').WireRequest} request @param {string} id */
 function result(request, id) {
   assert.ok(Array.isArray(request.messages));
   const message = request.messages.find((message) => message.role === 'tool' && message.tool_call_id === id);
@@ -27,7 +27,7 @@ function observation(t, maxLivePi = 2) {
   t.after(() => observer.rescue());
   return observer;
 }
-/** @param {import('node:test').TestContext} t @param {ProductionObserver} observer @param {import('./runner.mjs').PiTestRun} run */
+/** @param {import('node:test').TestContext} t @param {ProductionObserver} observer @param {import('./harness/runner.mjs').PiTestRun} run */
 async function verified(t, observer, run) {
   observer.verifyGone();
   assert.equal(run.timeout.expired, false);
@@ -174,7 +174,7 @@ test(
     const observer = observation(t, 3);
     const prompt = 'simultaneous-parent';
     const arrived = new Set();
-    /** @type {import('./concurrent-provider.mjs').ConcurrentRoute[]} */
+    /** @type {import('./harness/concurrent-provider.mjs').ConcurrentRoute[]} */
     const routes = [
       {
         marker: prompt,
@@ -216,7 +216,7 @@ test(
           {
             model: FIXTURE_MODEL,
             reply: /** @type {const} */ ({ kind: 'text', text: index === 0 ? 'Leaf one.' : 'Leaf two.' }),
-            check: async (/** @type {import('./provider.mjs').WireRequest} */ request) => {
+            check: async (/** @type {import('./harness/provider.mjs').WireRequest} */ request) => {
               assert.ok(!tools(request).includes('subagent'));
               arrived.add(marker);
               const bothChildrenRunAtOnce = () => arrived.size === 2;
@@ -264,7 +264,7 @@ test(
       wait: true,
     }));
     const arrived = new Set();
-    /** @type {import('./concurrent-provider.mjs').ConcurrentRoute[]} */
+    /** @type {import('./harness/concurrent-provider.mjs').ConcurrentRoute[]} */
     const routes = [
       {
         marker: prompt,
@@ -290,7 +290,7 @@ test(
         ],
       },
       ...tasks.map((task, index) => {
-        /** @type {import('./concurrent-provider.mjs').ConcurrentStep[]} */
+        /** @type {import('./harness/concurrent-provider.mjs').ConcurrentStep[]} */
         const steps = [
           {
             model: FIXTURE_MODEL,

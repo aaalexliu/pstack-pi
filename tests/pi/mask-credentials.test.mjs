@@ -3,7 +3,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { parseJson } from '../../scripts/json.mjs';
-import { runPiSmoke } from './runner.mjs';
+import { runPiSmoke } from './harness/runner.mjs';
 
 const fake = {
   access: 'ya29.Fak3NestedAccessTokenValue',
@@ -32,7 +32,7 @@ const file = [
   `${ordinary.sha256}  empty.txt`,
 ].join('\n');
 
-/** @param {import('./provider.mjs').WireRequest} request @param {string} id */
+/** @param {import('./harness/provider.mjs').WireRequest} request @param {string} id */
 function toolText(request, id) {
   assert.ok(Array.isArray(request.messages));
   const result = request.messages.find((message) => message.role === 'tool' && message.tool_call_id === id);

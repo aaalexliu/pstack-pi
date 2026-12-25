@@ -15,11 +15,11 @@ import {
   repositoryRevision,
   runPiSmoke,
 } from './runner.mjs';
-import { checkContent, expectedPackFiles } from '../../scripts/check-content.mjs';
-import { classifyTestFiles, listTestFiles, PI_UNIT_TESTS, SUBTREE_TESTS } from '../../scripts/run-tests.mjs';
+import { checkContent, expectedPackFiles } from '../../../scripts/check-content.mjs';
+import { classifyTestFiles, listTestFiles, PI_UNIT_TESTS, SUBTREE_TESTS } from '../../../scripts/run-tests.mjs';
 import { fileURLToPath } from 'node:url';
 
-const repository = fileURLToPath(new URL('../../', import.meta.url));
+const repository = fileURLToPath(new URL('../../../', import.meta.url));
 
 /** @param {import("./runner.mjs").PiTestRun} run */
 function assertClean(run) {
@@ -96,8 +96,8 @@ test('run-tests classifies packed Pi files apart from the unified nonpacked set'
   const files = await listTestFiles(repository);
   const { packed, nonpacked } = classifyTestFiles(files);
   assert.equal(files.length, packed.length + nonpacked.length);
-  assert.equal(nonpacked.includes('tests/pi/unit.test.mjs'), true);
-  assert.equal(packed.includes('tests/pi/unit.test.mjs'), false);
+  assert.equal(nonpacked.includes('tests/pi/harness/unit.test.mjs'), true);
+  assert.equal(packed.includes('tests/pi/harness/unit.test.mjs'), false);
   for (const file of [...PI_UNIT_TESTS, ...SUBTREE_TESTS]) assert.equal(nonpacked.includes(file), true);
   assert.equal(nonpacked.includes('tests/pi/smoke.test.mjs'), false);
   assert.equal(packed.includes('tests/pi/smoke.test.mjs'), true);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { parseJson } from '../../scripts/json.mjs';
+import { parseJson } from '../../../scripts/json.mjs';
 import { FIXTURE_KEY, FIXTURE_USAGE } from './provider.mjs';
 
 /** @typedef {{prompt_tokens: number, completion_tokens: number, total_tokens: number, prompt_tokens_details?: {cached_tokens: number}, completion_tokens_details?: {reasoning_tokens: number}}} WireUsage */

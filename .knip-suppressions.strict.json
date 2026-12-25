@@ -280,19 +280,19 @@
           "why": "tests/content/content.test.mjs imports it; the code uses it only in this file"
         },
         "checkContent": {
-          "why": "tests/content/additions.test.mjs, tests/content/content.test.mjs, tests/content/production.test.mjs, tests/pi/runner.mjs, tests/pi/smoke.test.mjs, tests/pi/unit.test.mjs import it; the code uses it only in this file"
+          "why": "tests/content/additions.test.mjs, tests/content/content.test.mjs, tests/content/production.test.mjs, tests/pi/harness/runner.mjs, tests/pi/smoke.test.mjs, tests/pi/harness/unit.test.mjs import it; the code uses it only in this file"
         },
         "checkPackedContent": {
-          "why": "tests/content/additions.test.mjs, tests/content/content.test.mjs, tests/pi/runner.mjs import it; the code uses it only in this file"
+          "why": "tests/content/additions.test.mjs, tests/content/content.test.mjs, tests/pi/harness/runner.mjs import it; the code uses it only in this file"
         },
         "contentInventory": {
           "why": "tests/content/content.test.mjs imports it; the code uses it only in this file"
         },
         "expectedPackFiles": {
-          "why": "tests/content/additions.test.mjs, tests/content/content.test.mjs, tests/pi/runner.mjs, tests/pi/smoke.test.mjs, tests/pi/unit.test.mjs import it; the code uses it only in this file"
+          "why": "tests/content/additions.test.mjs, tests/content/content.test.mjs, tests/pi/harness/runner.mjs, tests/pi/smoke.test.mjs, tests/pi/harness/unit.test.mjs import it; the code uses it only in this file"
         },
         "isExecutable": {
-          "why": "tests/pi/runner.mjs imports it; the code uses it only in this file"
+          "why": "tests/pi/harness/runner.mjs imports it; the code uses it only in this file"
         },
         "parseSkill": {
           "why": "tests/content/content.test.mjs imports it; the code uses it only in this file"
@@ -312,16 +312,16 @@
     "scripts/run-tests.mjs": {
       "exports": {
         "PI_UNIT_TESTS": {
-          "why": "tests/pi/unit.test.mjs imports it; the code uses it only in this file"
+          "why": "tests/pi/harness/unit.test.mjs imports it; the code uses it only in this file"
         },
         "SUBTREE_TESTS": {
-          "why": "tests/pi/unit.test.mjs imports it; the code uses it only in this file"
+          "why": "tests/pi/harness/unit.test.mjs imports it; the code uses it only in this file"
         },
         "classifyTestFiles": {
-          "why": "tests/pi/unit.test.mjs imports it; the code uses it only in this file"
+          "why": "tests/pi/harness/unit.test.mjs imports it; the code uses it only in this file"
         },
         "listTestFiles": {
-          "why": "tests/pi/unit.test.mjs imports it; the code uses it only in this file"
+          "why": "tests/pi/harness/unit.test.mjs imports it; the code uses it only in this file"
         }
       }
     },

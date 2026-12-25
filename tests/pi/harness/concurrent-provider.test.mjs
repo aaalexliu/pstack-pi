@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { until } from '../until.mjs';
+import { until } from '../../until.mjs';
 import { FIXTURE_KEY } from './provider.mjs';
 import { startConcurrentProvider } from './concurrent-provider.mjs';
 
