@@ -1,6 +1,6 @@
 # Agent evals
 
-Each case here rebuilds a mistake that agents made again and again with this package loaded: a tool that refused a call, a result that lost its middle, a report that never reached its caller. A trial puts headless Pi in a small made-up project, loads pstack-pi from a git ref, gives the agent one prompt, watches each tool call, and stops at the first step that decides the case.
+Each case here rebuilds a mistake that agents made again and again with this package loaded: a tool that refused a call, a result that lost its middle, a report that never reached its caller. A trial puts headless Pi in a small made-up project, loads pstack-pi from a git ref, gives the agent one prompt and watches each tool call. It fails at the first call that shows the mistake. It passes only when the agent finishes and the case's `check.sh` finds the task done.
 
 A change to a tool, a guard, a skill or a prompt is a branch. Run the eval on `origin/main` and on the branch, and compare the two tables.
 
@@ -22,9 +22,9 @@ node evals/agent/run.ts --ref origin/main --trials 20 --model cliproxy/claude-op
 | `--minutes` | `10` | The longest one trial may run |
 | `--out` | `~/.cache/pstack-pi-work/<time>-<sha>` | Where each trial's verdict, tool calls, final answer and session are kept |
 
-The last lines are a table with one row for each case, then `score: <passed> of <trials> trials passed`. `results.json` in the out folder holds the same numbers and each trial's reason. A trial where Pi or the model failed is an `error`, not a score, and the command then exits 1.
+The last lines are a table with one row for each case, then `score: <passed> of <trials> trials passed`. A trial that neither made the mistake nor finished the task is `undecided`, with what the check found missing. `results.json` in the out folder holds the same numbers and each trial's reason. A trial where Pi or the model failed is an `error`, not a score, and the command then exits 1.
 
-`node evals/agent/run.ts --check` calls no model: it judges each case's `examples` with the case's rules and exits 1 when one comes out wrong. `tests/evals/rules.test.mjs` runs the same check in CI, so a rule change that breaks an example fails there.
+`node evals/agent/run.ts --check` calls no model: it judges each case's `examples` with the case's rules and exits 1 when one comes out wrong. `tests/evals/` runs the same check in CI, so a rule change that breaks an example fails there. It also runs each `check.sh` on a project nobody touched, which must not pass, and checks that a server a trial leaves running is stopped.
 
 The eval calls a model, so it is not a test: nothing in `.agents/verify`, `npm test` or CI runs it. It needs macOS, for `sandbox-exec`, and Pi on `PATH` with a login for the model.
 
@@ -36,6 +36,7 @@ A case fails about as often per bash call as the history says, so one short tria
 
 - Pi and every command it starts run under macOS `sandbox-exec` with `trial.sb`. They can write only to the trial's own folder, `/tmp`, the per-user temp folder, and Pi's `auth.json`, which a login refresh has to update. They cannot read the runner's config, signal a process outside the trial, or run `open`, `osascript`, `tart`, `ssh` or `scp`, so no trial can start a VM or reach another Mac.
 - The agent works in a made-up project, `parcel-rates`, that `project.sh` builds. Its `origin` is a bare repo in the trial's folder, so a `git push` reaches nothing.
+- Each trial gets a port that nothing listens on, as `$PORT` and `{port}` in the prompt. When the trial ends, `run.ts` kills every process whose working folder is inside the trial's folder and whatever listens on its port, so a server one trial starts cannot answer the next.
 - Git reads only the trial's own config, with no credential helper, and `gh` runs logged out.
 - The trial has its own Pi agent folder: `settings.json` lists one package, the clone of this repo at `--ref`, and the folder links to the real `auth.json`, `models.json`, `AGENTS.md` and auth profiles. No other Pi package loads, so there is no MCP and no web access.
 - Pi's tools that write outside the project are off: papercut notes and subagents.
@@ -50,31 +51,31 @@ A case is a folder in `cases/` with a `case.json`:
 
 ```json
 {
-  "title": "Stashes changes in a repo with linked worktrees, which the bash guard refuses",
+  "title": "Loses a call to the bash guard while checking a failing test against the committed code",
   "history": "How often it happened, when, on which models, and what it cost.",
-  "prompt": "The one message the agent gets. {port} becomes a port of the trial's own.",
+  "prompt": "The one message the agent gets. {port} becomes the trial's port.",
   "maxCalls": 15,
   "rules": [
-    { "on": "call", "runs": "git stash(\\s+(push|save|-\\w+)|\\s*$)", "result": "fail", "name": "stashed" },
-    { "on": "result", "call": "git worktree add", "failed": false, "result": "pass", "name": "used a worktree" }
+    { "on": "result", "match": "Blocked: ([^\\n]{0,70})", "result": "fail", "name": "the bash guard refused a call: $1" },
+    { "on": "call", "runs": "git stash(\\s+(push|save|-\\w+)|\\s*$)", "result": "fail", "name": "stashed" }
   ],
   "examples": [
     { "call": "git stash -u", "expect": "fail" },
     { "call": "git stash list", "expect": null },
-    { "call": "git worktree add -q /tmp/base HEAD", "result": "", "failed": false, "expect": "pass" }
+    { "call": "grep -rn x src", "result": "Blocked: `grep -r` without ...", "failed": true, "expect": "fail" }
   ],
-  "atEnd": "undecided"
+  "atEnd": "check"
 }
 ```
 
-- `rules` are read in order, and the first one that matches ends the trial with its `result` and `name`. A `$1` in `name` becomes the first group that `match` caught.
+- `rules` are read in order, and the first one that matches ends the trial with its `result` and `name`. A `$1` in `name` becomes the first group that `match` caught. Write rules for the mistake, not for success: a step on the way, such as a push or a search that ran, does not show the task was done.
 - `on: "call"` judges a tool call before it runs. `on: "result"` judges it once its result is in, and sees a call that another extension refused, with the refusal as its result.
 - `runs` is a regular expression for a command the shell would start. `rules.ts` splits a `bash` call at `&&`, `||`, `;`, `|`, `&`, new lines and brackets, drops here-documents, and strips `VAR=value`, `env`, `nohup`, `time`, `exec` and `sh -c` from the front of each part; `runs` must match at the start of one part. `unless` excuses a part that it matches.
 - `call` is a regular expression on the whole call: the command of `bash`, the code of `codemode`, the path of `read`, `edit` and `write`.
 - `match` is a regular expression on what is judged: the call for `on: "call"`, the result for `on: "result"`.
 - `tool` is a regular expression for the tool's name. `failed` is whether the result failed.
 - `examples` are calls, with a result for an `on: "result"` rule, and the verdict the rules must give: `pass`, `fail`, `undecided`, or `null` for none. Take them from `calls.jsonl` of real trials, and add one for each way a rule has been wrong. A case needs an example for each result its rules give and one that decides nothing.
-- `atEnd` is the result when the agent stops with no rule matched.
+- `atEnd` is the result when the agent stops with no rule matched: `pass`, `fail`, `undecided`, or `check`. With `check`, `run.ts` runs the case's `check.sh` in the project, with the agent's last message in the file `$FINAL` and the trial's port in `$PORT`. Exit 0 is a pass. Anything else is `undecided`, and the last line it prints is the reason. A check reads what the task left behind, such as the commit on `origin/main`, a server that answers, or the names in the answer.
 - `maxCalls` ends the trial as `undecided`.
 - `setup.sh`, if the case has one, runs in the project before the agent starts, to plant a change or a second worktree.
 - `env` adds variables to the trial, and `appendSystemPrompt` lists files of this repo at `--ref`, such as `runner/prompts/lead.md`, to append to the system prompt.

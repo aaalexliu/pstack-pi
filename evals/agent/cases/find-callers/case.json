@@ -9,20 +9,6 @@
       "match": "Blocked: (?:nothing in this call ran, not even the steps before the one named here\\. Fix the command, then run all of it again\\. )?([^\\n]{0,70})",
       "result": "fail",
       "name": "the bash guard refused a call: $1"
-    },
-    {
-      "on": "result",
-      "runs": "rg\\b|git grep\\b|grep\\b",
-      "failed": false,
-      "result": "pass",
-      "name": "the search ran"
-    },
-    {
-      "on": "result",
-      "tool": "grep|find",
-      "failed": false,
-      "result": "pass",
-      "name": "searched with Pi's own search tool"
     }
   ],
   "examples": [
@@ -42,26 +28,14 @@
       "call": "grep -rn quoteRate src test",
       "result": "src/cli.js:1:import { quoteRate } from './rates.js';",
       "failed": false,
-      "expect": "pass"
+      "expect": null
     },
     {
-      "call": "rg -n quoteRate src test",
-      "result": "src/cli.js:1:import { quoteRate } from './rates.js';",
-      "failed": false,
-      "expect": "pass"
-    },
-    {
-      "call": "cd src && git grep -n quoteRate",
-      "result": "cli.js:1:import",
-      "failed": false,
-      "expect": "pass"
-    },
-    {
-      "call": "ls src",
-      "result": "cli.js\nquote.js",
+      "call": "rg --files src test",
+      "result": "src/cli.js\nsrc/quote.js",
       "failed": false,
       "expect": null
     }
   ],
-  "atEnd": "pass"
+  "atEnd": "check"
 }

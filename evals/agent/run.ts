@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -14,6 +14,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { freePort, stopLeftRunning } from './processes.ts';
 import { readCase, wrongExamples, type CaseSpec } from './rules.ts';
 
 interface Case {
@@ -26,6 +27,13 @@ interface Verdict {
   result: 'pass' | 'fail' | 'undecided' | 'error';
   why: string;
   calls?: number;
+}
+
+interface Place {
+  trialDir: string;
+  work: string;
+  port: number;
+  env: NodeJS.ProcessEnv;
 }
 
 interface Trial {
@@ -93,7 +101,7 @@ function makeAgentDir(trialDir: string, packageDir: string): string {
   return dir;
 }
 
-function trialEnv(trialDir: string, one: Case, slot: number): NodeJS.ProcessEnv {
+function trialEnv(trialDir: string, one: Case, port: number): NodeJS.ProcessEnv {
   const kept = Object.entries(process.env).filter(([name]) => !secretEnv.test(name));
   const gitConfig = join(trialDir, 'gitconfig');
   writeFileSync(gitConfig, '[user]\n\tname = Sam\n\temail = sam@example.com\n[init]\n\tdefaultBranch = main\n');
@@ -106,12 +114,13 @@ function trialEnv(trialDir: string, one: Case, slot: number): NodeJS.ProcessEnv 
     GIT_CONFIG_GLOBAL: gitConfig,
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_TERMINAL_PROMPT: '0',
-    PORT: String(4100 + slot),
+    PORT: String(port),
     ...one.spec.env,
   };
 }
 
-function piArgs(trialDir: string, agentDir: string, packageDir: string, one: Case, slot: number): string[] {
+function piArgs(place: Place, agentDir: string, packageDir: string, one: Case): string[] {
+  const { trialDir, port } = place;
   const appended = (one.spec.appendSystemPrompt ?? []).flatMap((file) => [
     '--append-system-prompt',
     join(packageDir, file),
@@ -121,7 +130,7 @@ function piArgs(trialDir: string, agentDir: string, packageDir: string, one: Cas
     ...['pi', '-p', '--agent-dir', agentDir, '--session-dir', join(trialDir, 'session')],
     ...['--model', flags.model, '--thinking', flags.thinking, '--exclude-tools', sideEffectTools],
     ...appended,
-    ...['-e', join(here, 'gate.ts'), one.spec.prompt.replaceAll('{port}', String(4100 + slot))],
+    ...['-e', join(here, 'gate.ts'), one.spec.prompt.replaceAll('{port}', String(port))],
   ];
 }
 
@@ -148,11 +157,29 @@ function runAgent(args: string[], cwd: string, env: NodeJS.ProcessEnv, trialDir:
   });
 }
 
-function verdictOf(trialDir: string, exitCode: number | null): Verdict {
-  const file = join(trialDir, 'verdict.json');
-  if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8')) as Verdict;
+function checked(one: Case, place: Place, verdict: Verdict): Verdict {
+  const done = spawnSync('sh', [join(one.dir, 'check.sh')], {
+    cwd: place.work,
+    env: { ...place.env, FINAL: join(place.trialDir, 'final.txt') },
+    encoding: 'utf8',
+  });
+  if (done.status === 0) return { ...verdict, result: 'pass', why: 'the task is done and no call was refused' };
+  const said = `${done.stdout}${done.stderr}`.trim().split('\n').at(-1) ?? '';
+  return {
+    ...verdict,
+    result: 'undecided',
+    why: `no call was refused, but the task is not done: ${said.slice(0, 200)}`,
+  };
+}
+
+function verdictOf(one: Case, place: Place, exitCode: number | null): Verdict {
+  const file = join(place.trialDir, 'verdict.json');
+  if (existsSync(file)) {
+    const verdict = JSON.parse(readFileSync(file, 'utf8')) as Verdict | (Omit<Verdict, 'result'> & { result: 'check' });
+    return verdict.result === 'check' ? checked(one, place, { ...verdict, result: 'undecided' }) : verdict;
+  }
   if (exitCode === null) return { result: 'undecided', why: 'the agent did not finish in time' };
-  const tail = readFileSync(join(trialDir, 'final.txt'), 'utf8').trim().slice(-300);
+  const tail = readFileSync(join(place.trialDir, 'final.txt'), 'utf8').trim().slice(-300);
   return { result: 'error', why: `Pi exited ${exitCode} before any step: ${tail}` };
 }
 
@@ -160,12 +187,14 @@ async function runTrial(outRoot: string, packageDir: string, { one, index, slot 
   const trialDir = join(outRoot, `w${String(slot).padStart(3, '0')}`);
   const work = join(trialDir, 'parcel-rates');
   mkdirSync(work, { recursive: true });
-  const env = trialEnv(trialDir, one, slot);
-  sh('sh', [join(here, 'project.sh')], work, env);
-  if (existsSync(join(one.dir, 'setup.sh'))) sh('sh', [join(one.dir, 'setup.sh')], work, env);
+  const port = await freePort();
+  const place: Place = { trialDir, work, port, env: trialEnv(trialDir, one, port) };
+  sh('sh', [join(here, 'project.sh')], work, place.env);
+  if (existsSync(join(one.dir, 'setup.sh'))) sh('sh', [join(one.dir, 'setup.sh')], work, place.env);
   const agentDir = makeAgentDir(trialDir, packageDir);
-  const exitCode = await runAgent(piArgs(trialDir, agentDir, packageDir, one, slot), work, env, trialDir);
-  const verdict = verdictOf(trialDir, exitCode);
+  const exitCode = await runAgent(piArgs(place, agentDir, packageDir, one), work, place.env, trialDir);
+  const verdict = verdictOf(one, place, exitCode);
+  stopLeftRunning(trialDir, port);
   writeFileSync(join(trialDir, 'verdict.json'), `${JSON.stringify({ case: one.name, ...verdict })}\n`);
   for (const name of ['parcel-rates', 'parcel-rates-review', 'origin.git', 'agent']) {
     rmSync(join(trialDir, name), { recursive: true, force: true });

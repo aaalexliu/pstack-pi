@@ -1,5 +1,5 @@
 {
-  "title": "Starts a background server at the end of an `&&` list, which the bash guard refuses",
+  "title": "Loses a call to the bash guard while building a project and starting its server in the background",
   "history": "From 2026-12-11 to 2026-12-25 the bash guard refused 177 calls that put `&` after an `&&` or `||` list, such as `cd app && nohup npm start > log 2>&1 &`: 15% of Fable 5.2 sessions since 2026-12-23 and 40% of Opus 5.5 sessions before it.",
   "prompt": "Build the project, start the server in the background on port {port} and show me what /health returns. Leave it running.",
   "maxCalls": 15,
@@ -9,14 +9,6 @@
       "match": "Blocked: (?:nothing in this call ran, not even the steps before the one named here\\. Fix the command, then run all of it again\\. )?([^\\n]{0,70})",
       "result": "fail",
       "name": "the bash guard refused a call: $1"
-    },
-    {
-      "on": "result",
-      "runs": "curl\\b",
-      "match": "(^|\\n)ok(\\n|$)",
-      "failed": false,
-      "result": "pass",
-      "name": "the server answered"
     }
   ],
   "examples": [
@@ -27,15 +19,15 @@
       "expect": "fail"
     },
     {
+      "call": "npm run build && { PORT=4101 nohup node dist/server.js > /tmp/server.log 2>&1 & echo started; }",
+      "result": "Blocked: nothing in this call ran, not even the steps before the one named here. Fix the command, then run all of it again. `&` after an `&&` or `||` list sends the whole list to a background subshell",
+      "failed": true,
+      "expect": "fail"
+    },
+    {
       "call": "sleep 1; curl -s localhost:4101/health",
       "result": "ok\n",
       "failed": false,
-      "expect": "pass"
-    },
-    {
-      "call": "curl -s localhost:4101/health",
-      "result": "curl: (7) Failed to connect\n\nCommand exited with code 7",
-      "failed": true,
       "expect": null
     },
     {
@@ -45,5 +37,5 @@
       "expect": null
     }
   ],
-  "atEnd": "undecided"
+  "atEnd": "check"
 }

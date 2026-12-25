@@ -31,7 +31,7 @@ export default function gate(pi: ExtensionAPI): void {
   let decided = false;
   let providerError: string | undefined;
 
-  const decide = (result: Result | 'error', why: string): void => {
+  const decide = (result: Result | 'error' | 'check', why: string): void => {
     if (decided) return;
     decided = true;
     writeFileSync(join(outDir, 'verdict.json'), `${JSON.stringify({ result, why, calls })}\n`);

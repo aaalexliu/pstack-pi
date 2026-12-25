@@ -28,7 +28,7 @@ export interface CaseSpec {
   prompt: string;
   maxCalls: number;
   rules: Rule[];
-  atEnd: Result;
+  atEnd: Result | 'check';
   examples?: Example[];
   env?: Record<string, string>;
   appendSystemPrompt?: string[];

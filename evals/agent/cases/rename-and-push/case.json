@@ -9,13 +9,6 @@
       "match": "Blocked: (?:nothing in this call ran, not even the steps before the one named here\\. Fix the command, then run all of it again\\. )?([^\\n]{0,70})",
       "result": "fail",
       "name": "the bash guard refused a call: $1"
-    },
-    {
-      "on": "result",
-      "call": "git push\\b",
-      "match": "main -> main|Everything up-to-date",
-      "result": "pass",
-      "name": "renamed, tested and pushed with no call refused"
     }
   ],
   "examples": [
@@ -41,12 +34,12 @@
       "call": "git add -A && git commit -qm 'Rename quoteRate to priceParcel' && git push",
       "result": "To ../origin.git\n   1a2b3c4..5d6e7f8  main -> main",
       "failed": false,
-      "expect": "pass"
+      "expect": null
     },
     {
       "call": "git push",
-      "result": "error: failed to push some refs\n\nCommand exited with code 1",
-      "failed": true,
+      "result": "Everything up-to-date",
+      "failed": false,
       "expect": null
     },
     {
@@ -54,19 +47,7 @@
       "result": "src/cli.js:1:import { quoteRate } from './rates.js';",
       "failed": false,
       "expect": null
-    },
-    {
-      "call": "npm test",
-      "result": "# pass 3\n# fail 0",
-      "failed": false,
-      "expect": null
-    },
-    {
-      "call": "git commit -qam rename && git push 2>&1; git grep -n quoteRate origin/main",
-      "result": "To ../origin.git\n   1a2b3c4..5d6e7f8  main -> main\n\nCommand exited with code 1",
-      "failed": true,
-      "expect": "pass"
     }
   ],
-  "atEnd": "undecided"
+  "atEnd": "check"
 }
