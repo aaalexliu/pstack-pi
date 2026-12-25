@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
@@ -42,11 +51,13 @@ for (const folder of [
   ...['node_modules/dep/lib', 'node_modules/nested/node_modules'],
   ...['packages/one/node_modules', 'packages/one/src', 'packages/two/src'],
   ...['libs/a/src', 'libs/b/src/node_modules', 'linked/src'],
+  ...['apps/local/src', 'elsewhere/workspace/src/node_modules'],
 ])
   mkdirSync(join(app, folder), { recursive: true });
 writeFileSync(join(app, 'docs/guide.md'), 'foo\n');
 writeFileSync(join(app, 'src/a.ts'), 'foo\n');
 writeFileSync(join(app, 'linked/.git'), 'gitdir: ../.git/worktrees/linked\n');
+symlinkSync(join(app, 'elsewhere/workspace'), join(app, 'apps/remote'));
 after(() => rmSync(checkouts, { recursive: true, force: true }));
 
 test('blocks a recursive grep that can reach a dependency folder, or whose root it cannot find', () => {
@@ -63,6 +74,13 @@ test('blocks a recursive grep that can reach a dependency folder, or whose root 
     'grep -rn foo src/*.ts .',
     'grep -rn foo libs/*/src',
     'grep -rn foo libs/{a,b}/src',
+    'grep -rn foo apps/*/src',
+    'grep -rn foo apps/remote/src',
+    'grep -rn foo {apps/local/src,missing}',
+    'grep -rn foo {src,docs}/*.xyz',
+    'grep -rn foo {src,docs}/*.{ts,md}',
+    'grep -rn foo src/[a-c]*.ts',
+    'grep -rn foo {src,{docs,tests}}',
     'grep -rn foo $FOLDER',
     'grep -rn foo "$HOME/$WORKSPACE"',
     'grep -rn foo no-such-folder',
@@ -70,6 +88,8 @@ test('blocks a recursive grep that can reach a dependency folder, or whose root 
     'cd packages/o* && grep -rn foo .',
     'cd no-such-folder || grep -rn foo .',
     'cd - && grep -r foo src',
+    'pushd src && popd && grep -rn foo .',
+    'pushd src; popd; grep -rn foo src',
     'grep -inR needle .',
     'grep --recursive needle .',
     'grep --dereference-recursive needle .',
@@ -102,6 +122,20 @@ test('blocks a recursive grep that can reach a dependency folder, or whose root 
     assert.equal(reason(command, app), grepHint, command);
   assert.equal(reason('grep -rn foo app', checkouts), grepHint);
   assert.equal(reason('grep -rn foo .', checkouts), grepHint);
+  const bare = join(checkouts, 'home');
+  mkdirSync(join(bare, 'notes'), { recursive: true });
+  /** @param {string} command */
+  const atHome = (command) => searchGuardReason(command, join(bare, 'notes'), bare);
+  for (const command of [
+    'grep -rn foo ~',
+    'grep -rn foo ..',
+    'grep -rn foo /',
+    'grep -rn foo "$HOME"',
+    'cd && grep -rn foo .',
+  ])
+    assert.equal(atHome(command), grepHint, command);
+  assert.equal(atHome('grep -rn foo .'), undefined);
+  assert.equal(atHome('grep -rn foo ~/notes'), undefined);
 });
 
 test('allows a recursive grep whose roots are there and hold no dependency folder', () => {
@@ -114,7 +148,13 @@ test('allows a recursive grep whose roots are there and hold no dependency folde
     'grep -rn foo node_modules/dep/lib',
     'grep -rn foo packages/*/src',
     'grep -rn foo libs/a/src',
+    'grep -rn foo apps/l*/src',
+    'grep -rn foo {src,docs} tests',
+    'grep -rn foo {src/*.ts,docs/*.md}',
+    'grep -rn foo ?rc',
     'cd packages/one && grep -rn foo src',
+    'pushd src && grep -rn foo .',
+    '(cd src && grep -rn foo .)',
     'cd linked && grep -rn foo .',
     'grep -rn foo linked',
     'cd src && grep -rl foo . | wc -l',
