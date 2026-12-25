@@ -389,6 +389,93 @@ test('blocks git stash only in a repo with a linked worktree', (t) => {
   assert.equal(check('git stash', root), undefined, 'outside any repo');
 });
 
+for (const shell of ['/bin/bash', '/bin/sh', '/bin/zsh'].filter((path) => existsSync(path)))
+  test(`git reset --soft runs only onto a base the branch contains when the reset runs, in ${shell}`, (t) =>
+    checkSoftReset(t, shell));
+
+/** @param {import('node:test').TestContext} t @param {string} shell */
+async function checkSoftReset(t, shell) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'reset-guard-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 't',
+    GIT_AUTHOR_EMAIL: 't@t',
+    GIT_COMMITTER_NAME: 't',
+    GIT_COMMITTER_EMAIL: 't@t',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+  };
+  /** @type {Map<string, Handler>} */
+  const handlers = new Map();
+  registerSearchGuard(
+    /** @type {any} */ ({
+      on(/** @type {string} */ name, /** @type {Handler} */ fn) {
+        handlers.set(name, fn);
+      },
+    }),
+  );
+  /** @param {string} command @param {string} cwd */
+  const runAsPi = async (command, cwd) => {
+    const input = { command };
+    assert.equal(await handlers.get('tool_call')?.({ toolName: 'bash', input }, { cwd }), undefined, command);
+    return spawnSync(shell, ['-c', input.command], { cwd, env, encoding: 'utf8' });
+  };
+  /** @param {string} cwd @param {string} script */
+  const sh = (cwd, script) => execFileSync('/bin/bash', ['-ec', script], { cwd, env, encoding: 'utf8' }).trim();
+
+  const upstream = join(root, 'upstream');
+  sh(root, `git init -q -b main upstream && cd upstream && echo old > theirs && git add . && git commit -qm base`);
+  /** @param {string} name */
+  const branch = (name) => {
+    sh(root, `git clone -q upstream ${name} && cd ${name} && git switch -qc job && echo mine > mine`);
+    sh(join(root, name), 'git add . && git commit -qm one && echo more >> mine && git commit -qam two');
+    return join(root, name);
+  };
+  const behind = branch('behind');
+  const unfetched = branch('unfetched');
+  const current = branch('current');
+  const rebasesFirst = branch('rebases-first');
+  sh(upstream, 'echo new > theirs && git commit -qam theirs');
+  sh(behind, 'git fetch -q');
+  sh(current, 'git fetch -q && git rebase -q origin/main');
+  sh(rebasesFirst, 'git fetch -q');
+
+  const squash = 'git reset -q && git add -A && git commit -qm squashed';
+  const tip = sh(behind, 'git rev-parse HEAD');
+  for (const command of [
+    `git reset -q --soft origin/main && ${squash}`,
+    `git reset origin/main --soft && ${squash}`,
+    `B=$(git rev-parse origin/main); git reset --soft $B && ${squash}`,
+    `cd / && git -C '${behind}' -c core.pager=cat reset --soft origin/main && cd '${behind}' && ${squash}`,
+  ]) {
+    const refused = await runAsPi(command, behind);
+    assert.notEqual(refused.status, 0, command);
+    assert.match(refused.stderr, /git rebase \S/u, command);
+    assert.match(refused.stderr, /git reset --soft \$\(git merge-base HEAD \S+\)/u, command);
+    assert.equal(sh(behind, 'git rev-parse HEAD'), tip, command);
+  }
+  const fetchedFirst = await runAsPi(`git fetch -q && git reset -q --soft origin/main && ${squash}`, unfetched);
+  assert.match(fetchedFirst.stderr, /git rebase origin\/main/u, 'a base that moved earlier in the same call');
+
+  for (const [dir, command] of /** @type {const} */ ([
+    [current, `git reset -q --soft origin/main && ${squash}`],
+    [rebasesFirst, `git rebase -q origin/main && git reset -q --soft origin/main && ${squash}`],
+    [unfetched, `git reset -q --soft $(git merge-base HEAD origin/main) && ${squash}`],
+  ])) {
+    const ran = await runAsPi(command, dir);
+    assert.equal(ran.status, 0, `${command}: ${ran.stderr}`);
+    assert.equal(sh(dir, 'git diff --name-only origin/main...HEAD'), 'mine', command);
+    assert.equal(sh(dir, 'git rev-list --count $(git merge-base HEAD origin/main)..HEAD'), '1', command);
+  }
+  for (const undo of ['ORIG_HEAD', 'HEAD@{1}']) {
+    const undone = await runAsPi(`git reset -q --soft HEAD~1 && git reset -q --soft ${undo}`, behind);
+    assert.equal(undone.status, 0, undone.stderr);
+    assert.equal(sh(behind, 'git rev-parse HEAD'), tip, undo);
+  }
+  const unknown = await runAsPi('git reset --soft nowhere', behind);
+  assert.match(unknown.stderr, /ambiguous argument 'nowhere'/u, "git's own error for a base that does not exist");
+}
+
 test('the tool_call hook blocks only bash calls that trip the guard', async () => {
   /** @type {Map<string, Handler>} */
   const handlers = new Map();
