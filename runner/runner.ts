@@ -750,11 +750,8 @@ async function poll(
   if (!dryRun && !opts.only) await reapClosed(ctx, issues, say);
   const only = opts.only ?? [];
   let all = !opts.only;
-  const mine = (i: Issue) =>
-    all ||
-    only.includes(i.id) ||
-    i.children.nodes.some((c) => only.includes(c.id)) ||
-    !!blockersOf(i)?.some((b) => only.includes(b.id));
+  const named = (i: Issue) => only.includes(i.id) || i.children.nodes.some((c) => only.includes(c.id));
+  const mine = (i: Issue) => all || named(i) || !!blockersOf(i)?.some((b) => only.includes(b.id));
   for (const i of issues) all ||= mine(i) && !(await live(workFor(config, i)));
   for (const issue of issues) {
     const w = workFor(config, issue);
@@ -773,13 +770,15 @@ async function poll(
     if (lost && !dryRun) writeState(config, w.key, state!);
     const since = state?.seen ?? '',
       at = touched(issue),
-      mark = `${since} ${at}`;
+      mark = `${since} ${at} ${issue.children.nodes.map((c) => c.id).join()}`;
     const quiet = ctx.memory.quiet.get(w.key),
-      fresh = at > since && quiet?.mark !== mark;
+      fresh = at > since && (quiet?.mark !== mark || named(issue));
     const seen = fresh
       ? await linear.events(issue, since)
-      : { events: [], mine: quiet?.mark === mark ? quiet.mine : [] };
-    if (fresh && seen && !seen.events.length) ctx.memory.quiet.set(w.key, { mark, mine: seen.mine });
+      : quiet?.mark === mark
+        ? quiet.read
+        : { events: [], mine: [] };
+    if (fresh && seen && (ctx.webhook || !seen.events.length)) ctx.memory.quiet.set(w.key, { mark, read: seen });
     const asking = (issue.asked.nodes[0]?.createdAt ?? '') > (issue.answered.nodes[0]?.createdAt ?? '');
     if (!dryRun && isLive && !asking && issue.assignee?.name === config.askAssignee) await linear.unassign(issue.id);
     const ticket = seen && {

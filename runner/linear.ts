@@ -67,6 +67,7 @@ export type Ticket = {
   events: Event[];
   blockers: Blocker[] | null;
 };
+export type Read = Pick<Ticket, 'events' | 'mine'>;
 const NEWEST = 'updatedAt comments(first: 1) { nodes { createdAt } }';
 const ASK_STARTS = [marks.ask.beforeMentions, marks.ask.mention]
   .map((start) => `{ body: { startsWith: "${start}" } }`)
@@ -177,12 +178,7 @@ async function ticketByKey(config: Config, gql: Gql, key: string): Promise<{ clo
   };
 }
 
-async function eventsSince(
-  config: Config,
-  gql: Gql,
-  issue: Issue,
-  since: string,
-): Promise<Pick<Ticket, 'events' | 'mine'> | null> {
+async function eventsSince(config: Config, gql: Gql, issue: Issue, since: string): Promise<Read | null> {
   const ids = [issue, ...issue.children.nodes].filter((i) => newest(i) > since).map((i) => i.id);
   type Wire = { id: string; identifier: string; comments: Page<Comment>; history: Page<Change> };
   const found = (

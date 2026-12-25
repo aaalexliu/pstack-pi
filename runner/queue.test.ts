@@ -191,6 +191,101 @@ test('a waiting ticket filed already delegated, with no history, gets one ack ho
   }
 });
 
+test('with a webhook, a pass reads only the waiting tickets that changed, and each lead starts with the events it waited on', async () => {
+  const blocked = { inverse: [{ type: 'blocks', from: 'id-3' }] };
+  const [first, second, blocker] = [issue(1, blocked), issue(2, blocked), issue(3, { delegate: null })];
+  const t = setup([first, second, blocker]);
+  const srv = await t.serve();
+  try {
+    await srv.audit();
+    await srv.audit();
+    t.eventReads.length = 0;
+    await srv.audit();
+    await srv.post({ type: 'Issue', data: { id: 'id-3' } });
+    assert.deepEqual(t.eventReads, [], 'neither ticket changed, so neither is read');
+    second.comments.push({ id: 'c1', body: 'Use the blue icon.', createdAt: later(), user: { name: ALEX } });
+    await srv.audit();
+    assert.deepEqual(t.eventReads, [['id-2']], 'the ticket with the new comment, and not the other');
+    await srv.audit();
+    await srv.audit();
+    const reads = t.eventReads.length;
+    blocker.state = 'Done';
+    await srv.post({ type: 'Issue', data: { id: 'id-3' } });
+    assert.equal(t.eventReads.length, reads, 'the starts read nothing again');
+    const inputs = t.leads().map((l) => l.input);
+    assert.equal(inputs.length, 2);
+    assert.match(inputs[0]!, /Issue ALE-1:[\s\S]*- \S+ ALE-1: Alex Example delegated it to runner test\n/);
+    assert.match(
+      inputs[1]!,
+      /Issue ALE-2:[\s\S]*- \S+ ALE-2: Alex Example delegated it to runner test\n- \S+ ALE-2: Alex Example commented: Use the blue icon\.\n/,
+    );
+    assert.deepEqual(
+      [first, second].map((job) => job.comments.filter((c) => c.body.startsWith('Seen.')).map((c) => c.parentId)),
+      [[undefined], [undefined, 'c1']],
+      'one reply for each event that waited, however many passes',
+    );
+    assert.equal(second.comments.find((c) => c.id === 'c1')!.reactions!.length, 1, 'and one 👀');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('a webhook for a ticket or its sub-issue reads the ticket again, so a lead starts with a waiting comment as Alex last edited it', async () => {
+  const job = issue(1, { inverse: [{ type: 'blocks', from: 'id-2' }] });
+  const blocker = issue(2, { delegate: null });
+  const sub = issue(50, { parent: 'id-1', delegate: null, labels: [], createdAt: '2026-01-01T00:00:02Z', history: [] });
+  const t = setup([job, blocker, sub]);
+  const mine = { id: 'c1', body: 'Use the blue icon.', createdAt: later(), user: { name: ALEX } };
+  const subs = { id: 'c2', body: 'Make it square.', createdAt: later(), user: { name: ALEX } };
+  job.comments.push(mine);
+  sub.comments.push(subs);
+  const srv = await t.serve();
+  try {
+    await srv.audit();
+    await srv.audit();
+    t.eventReads.length = 0;
+    mine.body = 'Use the red icon.';
+    await srv.post({ type: 'Comment', action: 'update', data: { id: 'c1', issueId: 'id-1' } });
+    assert.deepEqual(t.eventReads, [['id-1', 'id-50']]);
+    subs.body = 'Make it round.';
+    await srv.post({ type: 'Comment', action: 'update', data: { id: 'c2', issueId: 'id-50' } });
+    assert.deepEqual(t.eventReads, [
+      ['id-1', 'id-50'],
+      ['id-1', 'id-50'],
+    ]);
+    blocker.state = 'Done';
+    await srv.post({ type: 'Issue', data: { id: 'id-2' } });
+    assert.equal(t.eventReads.length, 2, 'the webhook names the blocker, so the ticket it blocks is not read again');
+    assert.equal(t.leads().length, 1);
+    assert.match(t.leads()[0]!.input, /commented: Use the red icon\.\n[\s\S]*commented: Make it round\.\n/);
+    assert.doesNotMatch(t.leads()[0]!.input, /blue|square/);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('a sub-issue moved off a waiting ticket takes its events with it', async () => {
+  const job = issue(1, { inverse: [{ type: 'blocks', from: 'id-2' }] });
+  const blocker = issue(2, { delegate: null });
+  const sub = issue(50, { parent: 'id-1', delegate: null, labels: [], createdAt: '2026-01-01T00:00:02Z', history: [] });
+  const t = setup([job, blocker, sub]);
+  sub.comments.push({ id: 'c1', body: 'Make it square.', createdAt: later(), user: { name: ALEX } });
+  job.comments.push({ id: 'c2', body: 'Use the blue icon.', createdAt: later(), user: { name: ALEX } });
+  const srv = await t.serve();
+  try {
+    await srv.audit();
+    await srv.audit();
+    sub.parent = null;
+    blocker.state = 'Done';
+    await srv.post({ type: 'Issue', data: { id: 'id-2' } });
+    assert.equal(t.leads().length, 1);
+    assert.match(t.leads()[0]!.input, /commented: Use the blue icon\.\n/);
+    assert.doesNotMatch(t.leads()[0]!.input, /square/);
+  } finally {
+    await srv.close();
+  }
+});
+
 test('a ticket with a Start at line starts no lead before its time and gets one reply naming it; the first pass at its time starts it', async (c) => {
   const job = issue(1, { history: [], description: 'Check the release.\n\nStart at: 2999-01-01 09:00' });
   const t = setup([job]);

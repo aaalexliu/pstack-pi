@@ -1,7 +1,7 @@
-import type { Comment } from './linear.ts';
+import type { Read } from './linear.ts';
 
 export const newMemory = () => ({
-  quiet: new Map<string, { mark: string; mine: Comment[] }>(),
+  quiet: new Map<string, { mark: string; read: Read }>(),
   reacted: new Set<string>(),
   typedAt: new Map<string, number>(),
   handled: new Set<string>(),
