@@ -400,7 +400,7 @@ if (joined) {
       '--model',
       work.models.review,
       '--exclude-tools',
-      'codemode',
+      'codemode,pstack_todo,pstack_config,subagent,subagents_list,subagent_resume,subagent_interrupt',
       '--append-system-prompt',
       REVIEW_PROMPT,
       task,
