@@ -1,13 +1,10 @@
-import type { Config, Ticket } from './runner.ts';
+import type { Config } from './config.ts';
+import { transport, type Fetch, type Gql } from './linear-api.ts';
 import { commentCreate, commentUpdate, issueUpdate, reactionCreate } from './linear-writes.ts';
 import { marks } from './marks.ts';
 import { newMemory, type Memory } from './memory.ts';
-import { limit, sleep, timers } from './timers.ts';
-import { routineTokenCommand, tokenCommand } from './writes.ts';
+import { timers } from './timers.ts';
 
-export type Fetch = typeof fetch;
-export type Gql = <T>(query: string, variables: Record<string, unknown>) => Promise<T>;
-type Answer<T> = { data?: T; errors?: { extensions?: { code?: string } }[] };
 export type Comment = {
   id: string;
   body: string;
@@ -52,12 +49,24 @@ export type Issue = Newest & {
 };
 export type Blocker = { id: string; identifier: string; url: string; state: { type: string } };
 type Page<T> = { nodes: T[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
-export type Child = { id: string; identifier: string; title: string; url: string; createdAt: string };
+type Child = { id: string; identifier: string; title: string; url: string; createdAt: string };
 export type Event = {
   at: string;
   what: string;
   issue?: string;
   comment?: { id: string; issueId: string; thread: string; reacted: boolean; url?: string };
+};
+export type Ticket = {
+  id: string;
+  state: string;
+  priority: number;
+  asking: boolean;
+  description: string;
+  createdAt: string;
+  mine: Comment[];
+  children: Child[];
+  events: Event[];
+  blockers: Blocker[] | null;
 };
 const NEWEST = 'updatedAt comments(first: 1) { nodes { createdAt } }';
 const ASK_STARTS = [marks.ask.beforeMentions, marks.ask.mention]
@@ -72,47 +81,6 @@ const CHANGE =
   'createdAt actor { name } botActor { name } attachment { sourceType } toState { name } toDelegate { name } fromDelegate { name } toAssignee { name } fromAssignee { name } addedLabelIds removedLabelIds toTitle updatedDescription';
 const page = (conn: string, fields: string, after = '') =>
   `${conn}(first: 25${after}) { nodes { ${fields} } pageInfo { hasNextPage endCursor } }`;
-
-async function send<T>(
-  fetchFn: Fetch,
-  token: string,
-  body: Record<string, unknown>,
-  signal?: ReturnType<typeof limit>,
-) {
-  const res = await fetchFn('https://api.linear.app/graphql', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    ...(signal ? { signal } : {}),
-  });
-  return { res, body: (await res.json()) as Answer<T> };
-}
-
-function dataOf<T>({ res, body }: { res: Response; body: Answer<T> }): T {
-  if (!res.ok || body.errors || !body.data)
-    throw new Error(`Linear ${res.status}: ${JSON.stringify(body.errors ?? body)}`);
-  return body.data;
-}
-
-const transport =
-  (config: Config, fetchFn: Fetch): Gql =>
-  async <T>(query: string, variables: Record<string, unknown>) => {
-    for (;;) {
-      const answer = await send<T>(fetchFn, await tokenCommand(config.linearTokenCommand), { query, variables });
-      const { res, body } = answer;
-      if (res.status !== 429 && !body.errors?.some((e) => e.extensions?.code === 'RATELIMITED')) return dataOf(answer);
-      const retryAfter = res.headers.get('Retry-After');
-      console.log(`Linear rate limit hit; waiting ${timers.rateLimitWait(retryAfter) / 1000} s`);
-      await sleep(timers.rateLimitWait(retryAfter));
-    }
-  };
-
-export const routineTransport =
-  (linearTokenCommand: string, fetchFn: Fetch): Gql =>
-  async <T>(query: string, variables: Record<string, unknown>) => {
-    const token = routineTokenCommand(linearTokenCommand);
-    return dataOf(await send<T>(fetchFn, token, { query, variables }, limit(timers.routineCall)));
-  };
 
 function moveText(h: Change) {
   if (h.toState) return `moved it to ${h.toState.name}`;

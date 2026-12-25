@@ -21,20 +21,9 @@ import { format } from 'node:util';
 import { createHmac } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { until } from '../tests/until.mjs';
-import {
-  commands,
-  deploy,
-  loadConfig,
-  main,
-  nextMove,
-  readState,
-  renderStatus,
-  serve,
-  signed,
-  startBlock,
-  type Config,
-  type Ticket,
-} from './runner.ts';
+import { commands, deploy, main, nextMove, readState, renderStatus, serve, signed, startBlock } from './runner.ts';
+import { loadConfig, type Config } from './config.ts';
+import type { Ticket } from './linear.ts';
 import { ticket as ticketCommand } from './ticket.ts';
 import { copiesOff } from './checkout.ts';
 import { saveFires } from './fire-log.ts';

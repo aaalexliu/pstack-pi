@@ -5,7 +5,8 @@ import { existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeF
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { configFile, linearClient, loadConfig } from './runner.ts';
+import { configFile, loadConfig } from './config.ts';
+import { linearClient } from './linear.ts';
 import { reviewsDir } from './sessions.ts';
 import { findWork } from './ticket.ts';
 

@@ -85,7 +85,7 @@ const bannedGlobals = [
     names: ['globalThis', 'global'],
     message: 'Name the global itself, where the rules on globals see it.',
   },
-  { home: 'linear', names: ['fetch'], message: 'Use the fetchFn that main passes in.' },
+  { home: 'linear-api', names: ['fetch'], message: 'Use the fetchFn that main passes in.' },
   {
     home: 'timers',
     names: ['AbortSignal', 'setInterval', 'setTimeout'],

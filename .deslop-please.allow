@@ -1,6 +1,5 @@
 # Existing architectural debt suppressed by `deslop-please --allow`.
 # Fixing an entry here never fails CI; new issues not listed here fail.
-module-cycle @aaalexliu/pstack-pi/runner/checkout,@aaalexliu/pstack-pi/runner/linear,@aaalexliu/pstack-pi/runner/linear-writes,@aaalexliu/pstack-pi/runner/routines,@aaalexliu/pstack-pi/runner/runner
 shallow-module @aaalexliu/pstack-pi/skills/statechart/scripts/passes
 shallow-module @aaalexliu/pstack-pi/vendor/cursor-pstack/skills/statechart/scripts/passes
 wide-directory extensions/pstack/

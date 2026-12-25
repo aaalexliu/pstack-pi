@@ -614,7 +614,7 @@ The decision log is in `~/dev/agent-memory/orchestration/README.md`. A PR that a
 | `writes` | The exports of [linear-writes.ts](linear-writes.ts), one per Linear mutation, and of [writes.ts](writes.ts), one per command, and per file or folder made or removed outside `.runner/`. `tmuxRead` there takes only the tmux commands that change nothing, and does not count | A GraphQL `mutation` string, `node:child_process`, `createServer`, and the global `fetch`, which only [linear.ts](linear.ts) and the line of `main` that passes it in may name |
 | `facts` | The keys of `stateFiles` in [state-files.ts](state-files.ts), of the object `newMemory` returns in [memory.ts](memory.ts), and of `marks` in [marks.ts](marks.ts) | A write through `node:fs`, which `writes.ts` may also make; a module-level `let`, `Map` or `Set` |
 | `timers` | The keys of `timers` in [timers.ts](timers.ts) | `setTimeout`, `setInterval` and `AbortSignal`. The type check refuses `sleep`, `every` and `limit`, which take their place, any wait but an entry |
-| `configFields` | The top-level fields of the `Config` type in `runner.ts` | |
+| `configFields` | The top-level fields of the `Config` type in `config.ts` | |
 
 The rules cover every `.ts` file in `runner/` but the tests, `ledger.ts`, `ticket.ts`, `review.ts`, `slowdown.ts` and `proof-media.ts`. The helpers in `writes.ts` that run any command are private, so a new process needs a new export. No covered file may name `globalThis` or load a built-in module other than by an `import` at the top, since a rule would miss what came in that way.
 

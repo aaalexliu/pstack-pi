@@ -12,7 +12,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { loadConfig } from './runner.ts';
+import { loadConfig } from './config.ts';
 import { step } from './slowdown.ts';
 
 const T0 = Date.parse('2026-12-17T21:40:00Z');

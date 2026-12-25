@@ -5,7 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkouts, processes, scratchNameCapturingNumber, SHARED_PROGRAMS, type Proc } from './reap.ts';
-import { configFile, linearClient, loadConfig, type Config } from './runner.ts';
+import { configFile, loadConfig, type Config } from './config.ts';
+import { linearClient } from './linear.ts';
 
 const exec = promisify(execFile);
 const out = async (cmd: string, args: string[]) => (await exec(cmd, args, { maxBuffer: 64 << 20 })).stdout;

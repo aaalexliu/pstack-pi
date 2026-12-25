@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { proofMedia } from './proof-media.ts';
-import type { Config } from './runner.ts';
+import type { Config } from './config.ts';
 
 const config = {
   linearTokenCommand: 'echo token',

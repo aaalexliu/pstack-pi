@@ -6,7 +6,9 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { copiesOff, copyCheckout, copyOff } from './checkout.ts';
-import { configFile, linearClient, loadConfig, repoLabels, type Config, type Work } from './runner.ts';
+import { configFile, loadConfig, repoLabels, type Config } from './config.ts';
+import { linearClient } from './linear.ts';
+import type { Work } from './runner.ts';
 
 const USAGE = `usage: ticket show [KEY]
        ticket comment <file> [KEY | COMMENT ID]

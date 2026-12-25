@@ -1,26 +1,18 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copiesOff, copyCheckout, refreshSeed } from './checkout.ts';
+import { configFile, loadConfig, repoLabels, type Config, type Repo } from './config.ts';
 import { saveFires } from './fire-log.ts';
-import {
-  linearClient,
-  message,
-  newest,
-  type Blocker,
-  type Child,
-  type Comment,
-  type Event,
-  type Fetch,
-  type Issue,
-} from './linear.ts';
+import { linearClient, message, newest, type Blocker, type Event, type Issue, type Ticket } from './linear.ts';
+import type { Fetch } from './linear-api.ts';
 import { marks } from './marks.ts';
 import { newMemory, type Memory } from './memory.ts';
 import { checkouts, processes, reap, scratch } from './reap.ts';
-import { createDueRoutines, parseSchedule, startHold, type Routine } from './routines.ts';
+import { createDueRoutines } from './routines.ts';
+import { startHold } from './schedule.ts';
 import { agentDir, lastMessage, reviewers, sessionFolder } from './sessions.ts';
 import { exactSession, shQuote } from './shell.ts';
 import { heldByPerson, makeRunnerFolder, runnerFolder, stateFiles } from './state-files.ts';
@@ -56,43 +48,6 @@ import {
   webhookServer,
 } from './writes.ts';
 
-export { linearClient };
-
-export type Repo = { path: string; base: string; worktreeRoot?: string; merge?: boolean };
-export type Config = {
-  linearTokenCommand: string;
-  ghTokenCommand?: string;
-  team: string;
-  runnerUser: string;
-  askAssignee: string;
-  repos: Record<string, Repo>;
-  models: { lead: string; review: string };
-  thinking: string;
-  pollSeconds: number;
-  webhookSecretCommand?: string;
-  webhookPort: number;
-  maxLeads: number;
-  maxSwapInsPerMinute: number;
-  vmLocalFallbackSlots?: number;
-  stallMinutes: number;
-  toolQuietMinutes: number;
-  host: string;
-  worktreeRoot: string;
-  routines?: Routine[];
-  pingUrl?: string;
-};
-export type Ticket = {
-  id: string;
-  state: string;
-  priority: number;
-  asking: boolean;
-  description: string;
-  createdAt: string;
-  mine: Comment[];
-  children: Child[];
-  events: Event[];
-  blockers: Blocker[] | null;
-};
 export type Work = {
   id: string;
   key: string;
@@ -117,59 +72,8 @@ const SUBAGENT_DONE = fileURLToPath(
   new URL('../extensions/interactive-subagents/pi-extension/subagents/subagent-done.ts', import.meta.url),
 );
 const KEEP_ENV = ['PI_AUTH_PROFILE', 'PI_CODING_AGENT_DIR', 'JOB_RUNNER_CONFIG'];
-export const repoLabels = (config: Config) =>
-  Object.entries(config.repos)
-    .map(([label, repo]) => `${label} (${path.basename(repo.path)})`)
-    .join(', ');
-export const configFile = () =>
-  process.env.JOB_RUNNER_CONFIG ?? path.join(os.homedir(), '.config', 'job-runner', 'config.json');
 const slowedDown = (f = process.env.JOB_RUNNER_BACKPRESSURE ?? '/tmp/runner-backpressure') =>
   existsSync(f) ? readFileSync(f, 'utf8').split('\n')[0]!.trim() || `${f} exists` : null;
-
-type Defaulted =
-  | 'thinking'
-  | 'pollSeconds'
-  | 'webhookPort'
-  | 'maxLeads'
-  | 'maxSwapInsPerMinute'
-  | 'stallMinutes'
-  | 'toolQuietMinutes'
-  | 'host';
-type ConfigFile = Omit<Config, Defaulted> & Partial<Pick<Config, Defaulted>>;
-
-export function loadConfig(file: string): Config {
-  const raw = JSON.parse(readFileSync(file, 'utf8')) as ConfigFile;
-  for (const key of [
-    'linearTokenCommand',
-    'team',
-    'runnerUser',
-    'askAssignee',
-    'repos',
-    'models',
-    'worktreeRoot',
-  ] as const) {
-    if (!raw[key]) throw new Error(`${file}: missing "${key}"`);
-  }
-  if (!raw.models.lead || !raw.models.review) throw new Error(`${file}: "models" needs "lead" and "review"`);
-  for (const [label, r] of Object.entries(raw.repos)) {
-    if ('merge' in r && typeof r.merge !== 'boolean')
-      throw new Error(`${file}: "repos.${label}.merge" must be true or false`);
-    if ('worktreeRoot' in r && !(typeof r.worktreeRoot === 'string' && path.isAbsolute(r.worktreeRoot)))
-      throw new Error(`${file}: "repos.${label}.worktreeRoot" must be an absolute path`);
-  }
-  for (const r of raw.routines ?? []) parseSchedule(r.schedule);
-  return {
-    thinking: 'high',
-    pollSeconds: 30,
-    webhookPort: 8787,
-    maxLeads: 2,
-    maxSwapInsPerMinute: 150_000,
-    stallMinutes: 5,
-    toolQuietMinutes: 60,
-    host: os.hostname().replace(/\.local$/, ''),
-    ...raw,
-  };
-}
 
 const tail = (text: string, lines: number) => text.trimEnd().split('\n').slice(-lines).join('\n');
 

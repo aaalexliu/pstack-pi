@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { writeEntries } from './entries.ts';
 import { firstDayOf, readFires } from './fire-log.ts';
-import { configFile, loadConfig } from './runner.ts';
+import { configFile, loadConfig } from './config.ts';
 import { stateFiles } from './state-files.ts';
 
 const SHOWN_DAYS = 30;
