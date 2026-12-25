@@ -295,6 +295,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
   const deletedMidPoll = new Set<string>();
   const missingStates = new Set<string>();
   const ops: string[] = [];
+  const eventReads: string[][] = [];
   const faults: string[] = [];
   writeFileSync(file('token'), 'test-token\n');
   const newestFirst25PerPage = (all: (FakeComment | FakeChange)[], after?: string) => {
@@ -419,6 +420,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
         },
       });
     if (op === 'IssueById') {
+      eventReads.push(v.ids);
       const found = issues.filter((x) => v.ids.includes(x.id) && !deletedMidPoll.has(x.id));
       const wire = (x: FakeIssue) => ({
         id: x.id,
@@ -693,6 +695,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
   return {
     config,
     ops,
+    eventReads,
     faults,
     root,
     repo,
