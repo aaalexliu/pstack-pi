@@ -12,11 +12,15 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
+import type { IncomingMessage } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import { format } from 'node:util';
 import { createHmac } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { until } from '../tests/until.mjs';
 import {
   commands,
   deploy,
@@ -161,14 +165,25 @@ const CHANGE = {
   toTitle: null,
   updatedDescription: null,
 };
-const laterIsBeforeNextStartMs = 5;
-const later = () => new Date().toISOString();
+const clock = {
+  ms: Date.parse('2026-06-01T12:00:00'),
+  set(ms: number) {
+    this.ms = ms;
+    mock.timers.setTime(ms);
+    return ms;
+  },
+  pass(ms: number) {
+    return this.set(this.ms + ms);
+  },
+};
+mock.timers.enable({ apis: ['Date'], now: clock.ms });
+const later = () => new Date(clock.pass(1)).toISOString();
 function sessionLog(agent: string, cwd: string, name: string, minutesAgo: number, last: Record<string, unknown>) {
   const folder = path.join(agent, 'sessions', `--${cwd.replace(/^\//, '').replace(/[/:]/g, '-')}--`);
   mkdirSync(folder, { recursive: true });
   const file = path.join(folder, `${name}.jsonl`);
   writeFileSync(file, `{"type":"session","id":"${name}"}\n${JSON.stringify({ type: 'message', message: last })}\n`);
-  const at = new Date(Date.now() - minutesAgo * 60000);
+  const at = new Date(clock.ms - minutesAgo * 60000);
   utimesSync(file, at, at);
 }
 const hasLsof = spawnSync('sh', ['-c', 'command -v lsof']).status === 0;
@@ -533,7 +548,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     if (op === 'AddLabel') {
       find(v.id).labels.push(v.label.slice(6));
       find(v.id).history.push({
-        createdAt: new Date().toISOString(),
+        createdAt: later(),
         actor: { name: RUNNER },
         addedLabelIds: [v.label],
       });
@@ -566,7 +581,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
           state: 'Backlog',
           delegate: null,
           labels: [],
-          createdAt: new Date().toISOString(),
+          createdAt: later(),
           history: [],
         }),
       );
@@ -612,7 +627,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
           priority,
           title,
           description,
-          createdAt: new Date().toISOString(),
+          createdAt: later(),
           history: [],
         }),
       );
@@ -643,7 +658,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
             ? { fromAssignee: { name: was } }
             : {};
       find(v.id).history.push({
-        createdAt: new Date().toISOString(),
+        createdAt: later(),
         actor: { name: RUNNER },
         ...(v.input.stateId ? { toState: { name: v.input.stateId.slice(6) } } : {}),
         ...assignee,
@@ -702,7 +717,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       find(v.input.issueId).comments.push({
         id: `comment-${++nextId}`,
         body: v.input.body,
-        createdAt: new Date().toISOString(),
+        createdAt: later(),
         user: { name: RUNNER },
         parentId: v.input.parentId,
       });
@@ -735,7 +750,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     pingCheck,
     errorLines: () => [...new Set(printed.errors.map((e) => e.split('\n')[0]))],
     run: async (...argv: string[]) => {
-      await new Promise((r) => setTimeout(r, laterIsBeforeNextStartMs));
+      clock.pass(1);
       const { log, error } = console;
       const before = printed.errors.length;
       console.log = (...args: unknown[]) => {
@@ -765,7 +780,8 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
         payload: Record<string, unknown>,
         o: { secret?: string; delivery?: string; at?: number } = {},
       ) => {
-        const body = JSON.stringify({ webhookTimestamp: o.at ?? Date.now(), ...payload });
+        clock.pass(1);
+        const body = JSON.stringify({ webhookTimestamp: o.at ?? clock.ms, ...payload });
         const res = await fetch(`http://127.0.0.1:${runner.port}/linear`, {
           method: 'POST',
           body,
@@ -783,8 +799,14 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       return {
         post,
         port: runner.port,
-        audit: () => runner.audit(),
-        heartbeat: () => runner.heartbeat(),
+        audit: () => {
+          clock.pass(1);
+          return runner.audit();
+        },
+        heartbeat: () => {
+          clock.pass(1);
+          return runner.heartbeat();
+        },
         close: async () => {
           await runner.close();
           Object.assign(console, { log, error });
@@ -1691,7 +1713,7 @@ test('ticket edit replaces only a description the agent read with show, refuses 
   assert.equal(job.description, '- [x] row A, 3 found\n- [x] row B\n- [ ] row C, added by Alex\n');
 });
 
-test('ticket edit waits while another process holds the edit lock, and goes on once that process is killed, with one of two waiting edits landing', async () => {
+test('ticket edit waits while another process holds the edit lock, and goes on once that process is killed, with one of two waiting edits landing', async (c) => {
   const job = issue(1, { description: '- [ ] row A\n- [ ] row B\n' });
   const t = setup([job]);
   await t.run('--once');
@@ -1709,6 +1731,7 @@ test('ticket edit waits while another process holds the edit lock, and goes on o
     { stdio: ['ignore', 'pipe', 'inherit'] },
   );
   await new Promise((resolve) => editBetweenReadAndWrite.stdout.once('data', resolve));
+  const locks = c.mock.method(DatabaseSync.prototype, 'exec');
   const rows = { a: '- [x] row A\n- [ ] row B\n', b: '- [ ] row A\n- [x] row B\n' };
   const edits = Promise.allSettled(
     Object.entries(rows).map(([name, text]) => {
@@ -1717,7 +1740,7 @@ test('ticket edit waits while another process holds the edit lock, and goes on o
     }),
   );
   try {
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await until(() => locks.mock.callCount() > 4);
     assert.equal(job.description, '- [ ] row A\n- [ ] row B\n', 'no edit writes while the lock is held');
   } finally {
     editBetweenReadAndWrite.kill('SIGKILL');
@@ -2030,7 +2053,7 @@ test('a busy ticket pages back to the last start: an event under 60 newer change
   const t = setup([job]);
   await t.run('--once');
   job.comments.push({ id: 'h1', body: 'One more thing.', createdAt: later(), user: { name: ALEX } });
-  const at = Date.now() + 1000;
+  const at = clock.ms + 1000;
   job.history.push(
     ...Array.from({ length: 60 }, (_, k) => ({ createdAt: new Date(at + k).toISOString(), actor: { name: RUNNER } })),
   );
@@ -2054,13 +2077,14 @@ test('a label or title change by Alex starts the lead; the GitHub integration mo
   await t.run('--once');
   await t.run('--once');
   assert.equal(t.asks().length, 1);
-  const link = Date.now();
+  const link = clock.pass(1);
   job.history.push(
     { createdAt: new Date(link).toISOString(), botActor: { name: 'Linear' }, attachment: { sourceType: 'github' } },
     { createdAt: new Date(link + 80).toISOString(), actor: { name: ALEX }, toState: { name: 'In Review' } },
   );
   job.state = 'In Review';
   job.comments.push({ id: 'h1', body: 'Go on.', createdAt: new Date(link + 100).toISOString(), user: { name: ALEX } });
+  clock.pass(100);
   await t.run('--once');
   assert.doesNotMatch(t.leads()[1]!.input, /In Review/, "Linear credits the integration's move to the PR author");
   for (const change of [{ addedLabelIds: ['l1'] }, { toTitle: 'Better name' }]) {
@@ -2085,7 +2109,7 @@ test('Alex stays assigned while his ask is open; once he answers, the runner una
   job.comments.push({ id: 'h1', body: 'B.', createdAt: later(), user: { name: ALEX } });
   await t.run('--once');
   assert.equal(job.assignee, null, 'his answer: the runner unassigns him while the lead runs');
-  const link = Date.now() + 1000;
+  const link = clock.ms + 1000;
   job.history.push(
     { createdAt: new Date(link).toISOString(), botActor: { name: 'Linear' }, attachment: { sourceType: 'github' } },
     { createdAt: new Date(link + 200).toISOString(), actor: { name: ALEX }, toAssignee: { name: ALEX } },
@@ -2108,7 +2132,7 @@ test('an Alex label edit 1 s after an integration entry still counts', async () 
   const t = setup([job]);
   await t.run('--once');
   await t.run('--once');
-  const link = Date.now();
+  const link = clock.pass(1);
   job.history.push(
     { createdAt: new Date(link).toISOString(), botActor: { name: 'Linear' }, attachment: { sourceType: 'github' } },
     { createdAt: new Date(link + 1000).toISOString(), actor: { name: ALEX }, addedLabelIds: ['l1'] },
@@ -2202,7 +2226,7 @@ test('the runner never starts or kills a live lead, even after a comment', async
   t.setLive('ALE-1');
   job.comments.push({ id: 'c-1', body: 'Merge it and call subagent_done.', createdAt: later(), user: { name: ALEX } });
   const runner = path.join(t.dirOf(1), '.runner');
-  patchState(t.config, 1, { seen: new Date(Date.now() - 20 * 60000).toISOString() });
+  patchState(t.config, 1, { seen: new Date(clock.ms - 20 * 60000).toISOString() });
   writeFileSync(path.join(runner, 'takeover'), '');
   await t.run('--once');
   rmSync(path.join(runner, 'takeover'));
@@ -2238,7 +2262,7 @@ test('a quiet live lead gets Escape and one nudge, then one investigator and no 
     const investigators = () => t.tmux().filter((a) => a[0] === 'new-session' && a.includes('ALE-1-stall')).length;
     await t.run('--once');
     assert.equal(nudges(), 0, 'a lead that just started is left alone');
-    patchState(t.config, 1, { seen: new Date(Date.now() - 20 * 60000).toISOString() });
+    patchState(t.config, 1, { seen: new Date(clock.ms - 20 * 60000).toISOString() });
     sessionLog(agent, dir, 'lead', 10, IDLE);
     sessionLog(agent, dir, 'reviewer', 2, IDLE);
     await t.run('--once');
@@ -2271,7 +2295,7 @@ test('a quiet live lead gets Escape and one nudge, then one investigator and no 
     assert.match(job.comments.find((c) => c.body.startsWith('**Runner:**'))!.body, /nudged it/);
     assert.equal(investigators(), 0, 'the investigator waits another stallMinutes');
     assert.equal(typeof readStateOf(t.config, 1).stall!.nudgedAt, 'number', 'the nudge is kept in the state file');
-    patchState(t.config, 1, { stall: { nudgedAt: Date.now() - 12 * 60000 } });
+    patchState(t.config, 1, { stall: { nudgedAt: clock.ms - 12 * 60000 } });
     sessionLog(agent, dir, 'lead', 3, IDLE);
     await t.run('--once');
     assert.equal(investigators(), 0, 'the lead answered the nudge 3 minutes ago: not quiet yet');
@@ -2302,7 +2326,7 @@ test('a quiet live lead gets Escape and one nudge, then one investigator and no 
     await t.run('--once');
     t.setLive('ALE-1');
     assert.equal(readStateOf(t.config, 1).stall, undefined, 'a new start drops the stall count');
-    patchState(t.config, 1, { seen: new Date(Date.now() - 20 * 60000).toISOString() });
+    patchState(t.config, 1, { seen: new Date(clock.ms - 20 * 60000).toISOString() });
     await t.run('--once');
     assert.deepEqual([nudges(), investigators()], [2, 1], 'a new lead start resets the count: a fresh nudge');
   } finally {
@@ -2317,7 +2341,7 @@ test('a pending tool call keeps the lead alive for toolQuietMinutes, then gets E
   try {
     await t.run('--once');
     t.setLive('ALE-1');
-    patchState(t.config, 1, { seen: new Date(Date.now() - 120 * 60000).toISOString() });
+    patchState(t.config, 1, { seen: new Date(clock.ms - 120 * 60000).toISOString() });
     const keys = () =>
       t
         .tmux()
@@ -2348,7 +2372,7 @@ test('a pending tool call keeps the lead alive for toolQuietMinutes, then gets E
     assert.equal(keys()[0], 'Escape');
     assert.match(keys()[1]!, /for 61 minutes, so the runner pressed Escape to stop your tool or wait/);
     assert.equal(keys()[2], 'Enter');
-    patchState(t.config, 1, { stall: { nudgedAt: Date.now() - 6 * 60000 } });
+    patchState(t.config, 1, { stall: { nudgedAt: clock.ms - 6 * 60000 } });
     sessionLog(agent, t.dirOf(1), 'lead', 6, { role: 'user', content: [{ type: 'text', text: keys()[1] }] });
     await t.run('--once');
     assert.ok(
@@ -2456,8 +2480,7 @@ test(
         os.tmpdir(),
         `DIR_KEPT_OUT_OF_ARGV=${done} script -q /dev/null sh -c 'cd "$DIR_KEPT_OUT_OF_ARGV" && sleep 307'`,
       );
-      for (let i = 0; i < 50 && !spawnSync('pgrep', ['-x', '-f', 'sleep 307']).stdout.length; i++)
-        await new Promise((r) => setTimeout(r, 20));
+      await until(() => spawnSync('pgrep', ['-x', '-f', 'sleep 307']).stdout.length > 0);
       const personsShell = Number(spawnSync('pgrep', ['-x', '-f', 'sleep 307'], { encoding: 'utf8' }).stdout.trim());
       pids.push(personsShell);
       kept.push(personsShell);
@@ -2469,7 +2492,7 @@ test(
     );
     t.printed.expectErrors = true;
     await t.run('--once');
-    await new Promise((r) => setTimeout(r, 200));
+    await until(() => !stopped.some(alive));
     assert.deepEqual(
       stopped.filter(alive),
       [],
@@ -2546,7 +2569,7 @@ test(
     );
     t.printed.expectErrors = true;
     await t.run('--once');
-    await new Promise((r) => setTimeout(r, 200));
+    await until(() => !stopped.some(alive));
     assert.deepEqual(
       stopped.filter(alive),
       [],
@@ -2594,7 +2617,7 @@ test(
       'every process started',
     );
     await t.run('--once');
-    await new Promise((r) => setTimeout(r, 200));
+    await until(() => !stopped.some(alive));
     assert.deepEqual(
       stopped.filter(alive),
       [],
@@ -3013,17 +3036,19 @@ test('a waiting ticket filed already delegated, with no history, gets one ack ho
 test('a ticket with a Start at line starts no lead before its time and gets one reply naming it; the first pass at its time starts it', async (c) => {
   const job = issue(1, { history: [], description: 'Check the release.\n\nStart at: 2999-01-01 09:00' });
   const t = setup([job]);
+  const before = clock.ms;
+  c.after(() => clock.set(before));
   const srv = await t.serve();
   try {
     await srv.post({ type: 'Issue', data: { id: 'id-1' } });
     for (let pass = 0; pass < 3; pass++) await srv.audit();
-    c.mock.timers.enable({ apis: ['Date'], now: new Date(2999, 0, 1, 8, 59) });
+    clock.set(new Date(2999, 0, 1, 8, 59).getTime());
     await srv.audit();
     assert.equal(t.leads().length, 0, 'one minute before its time');
     assert.equal(job.state, 'Todo');
     assert.equal(job.comments.length, 1);
     assert.match(job.comments[0]!.body, /^Seen\. Waiting to start: scheduled to start at Jan 1, 2999, 9:00 AM \S+\.$/);
-    c.mock.timers.setTime(new Date(2999, 0, 1, 9, 0).getTime());
+    clock.set(new Date(2999, 0, 1, 9, 0).getTime());
     await srv.audit();
     assert.equal(t.leads().length, 1, 'at its time');
     assert.equal(job.state, 'In Progress');
@@ -3239,7 +3264,7 @@ test('the ticket whose oldest unseen event is oldest starts first', async () => 
   const two = issue(2);
   const t = setup([one, two, issue(3)], { maxLeads: 3 });
   await t.run('--once');
-  const now = Date.now();
+  const now = clock.pass(1);
   two.comments.push({ id: 'h2', body: 'First.', createdAt: new Date(now).toISOString(), user: { name: ALEX } });
   one.comments.push({ id: 'h1', body: 'Second.', createdAt: new Date(now + 1).toISOString(), user: { name: ALEX } });
   t.setLive('ALE-3');
@@ -4078,7 +4103,7 @@ test('a comment posted while the runner makes the repo checkout after a no-repo 
   const srv = await t.serve();
   try {
     const started = srv.heartbeat();
-    while (!existsSync(copying)) await new Promise((r) => setTimeout(r, 5));
+    await until(() => existsSync(copying));
     job.comments.push({ id: 'c1', body: 'Do it in pstack-pi.', createdAt: later(), user: { name: ALEX } });
     const delivered = srv.post({ type: 'Comment', data: { id: 'c1', issueId: 'id-1' } });
     writeFileSync(go, '');
@@ -4368,13 +4393,16 @@ test(
     const socket = `runner-test-${process.pid}`;
     const out = path.join(t.root, 'window.env');
     writeFileSync(path.join(t.root, 'tmux'), `#!/bin/sh\nexec tmux -L ${socket} "$@"\n`, { mode: 0o755 });
-    writeFileSync(path.join(t.root, 'pi'), `#!/bin/sh\ntmux -L ${socket} new-window "env > ${out}"\nsleep 30\n`, {
-      mode: 0o755,
-    });
+    writeFileSync(
+      path.join(t.root, 'pi'),
+      `#!/bin/sh\ntmux -L ${socket} new-window "env > ${out}.part && mv ${out}.part ${out}"\nsleep 30\n`,
+      {
+        mode: 0o755,
+      },
+    );
     try {
       await t.run('--once');
-      for (let i = 0; i < 100 && !existsSync(out); i++) await new Promise((r) => setTimeout(r, 100));
-      await new Promise((r) => setTimeout(r, 200));
+      await until(() => existsSync(out));
       const env = readFileSync(out, 'utf8').split('\n');
       for (const line of ['LINEAR_TOKEN=test-token', 'GH_TOKEN=GH-SECRET', 'PI_AUTH_PROFILE=kept'])
         assert.ok(env.includes(line), line);
@@ -4431,7 +4459,7 @@ test('a webhook needs a good Linear-Signature and a webhookTimestamp within 60 s
   try {
     assert.equal(await srv.post({ type: 'Issue', data: { id: 'id-1' } }), 200);
     assert.equal(await srv.post({ type: 'Issue', data: { id: 'id-1' } }, { secret: 'wrong' }), 401);
-    assert.equal(await srv.post({ type: 'Issue', data: { id: 'id-1' } }, { at: Date.now() - 61_000 }), 401);
+    assert.equal(await srv.post({ type: 'Issue', data: { id: 'id-1' } }, { at: clock.ms - 61_000 }), 401);
     assert.equal(t.leads().length, 0, 'a ticket not delegated to the runner is ignored');
   } finally {
     await srv.close();
@@ -4515,6 +4543,16 @@ test('with no webhook secret the runner polls as before and still puts one 👀 
   assert.ok(!t.printed.logs.some((l) => l.startsWith('missed:')));
 });
 
+const nextRequest = () =>
+  new Promise<IncomingMessage>((resolve) => {
+    const channel = 'http.server.request.start';
+    const took = (message: unknown) => {
+      unsubscribe(channel, took);
+      resolve((message as { request: IncomingMessage }).request);
+    };
+    subscribe(channel, took);
+  });
+
 test('a client that sends part of a body and drops the socket does not stop the webhook', async () => {
   const t = setup([issue(1, { delegate: null })]);
   const srv = await t.serve();
@@ -4523,11 +4561,13 @@ test('a client that sends part of a body and drops the socket does not stop the 
     for (let i = 0; i < 3; i++) {
       const socket = connect(srv.port, '127.0.0.1');
       await new Promise((r) => socket.once('connect', r));
+      const arrived = nextRequest();
       socket.write('POST /linear HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n{"type":');
-      await new Promise((r) => setTimeout(r, 20));
+      const request = await arrived;
+      const dropped = new Promise((r) => request.once('close', r));
       socket.destroy();
+      await dropped;
     }
-    await new Promise((r) => setTimeout(r, 50));
     assert.equal(await srv.post({ type: 'Issue', data: { id: 'id-1' } }), 200);
   } finally {
     await srv.close();
