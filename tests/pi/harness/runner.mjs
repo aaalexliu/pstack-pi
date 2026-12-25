@@ -329,7 +329,7 @@ export async function runPiSmoke({
   };
   /** @type {NodeJS.ProcessEnv} */
   const env = {
-    PATH: process.env.PATH,
+    PATH: `${join(repository, 'node_modules/.bin')}:${process.env.PATH}`,
     HOME: run.paths.home,
     TMPDIR: root,
     XDG_CONFIG_HOME: join(run.paths.home, '.config'),
@@ -409,12 +409,7 @@ export async function runPiSmoke({
         '-e',
         "process.stdout.write(import.meta.resolve('@earendil-works/pi-coding-agent'))",
       ];
-      let sdk;
-      try {
-        sdk = command(process.execPath, resolveSdk, dirname(cliPath));
-      } catch {
-        sdk = command(process.execPath, resolveSdk, join(dirname(dirname(cliPath)), 'libexec/lib'));
-      }
+      const sdk = command(process.execPath, resolveSdk, dirname(cliPath));
       resolvedPi = { executable, version, sdk };
     }
     run.process.version = resolvedPi.version;
