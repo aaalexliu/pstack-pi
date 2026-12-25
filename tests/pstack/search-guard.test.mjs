@@ -246,7 +246,7 @@ test("in a runner lead's session, blocks gh opening a PR or setting its title or
     assert.equal(searchGuardReason(command, repo, home, lead), undefined, command);
 });
 
-test('blocks an && or || list that ends in &, since the shell sends the whole list to the background', () => {
+test('blocks an && or || list that ends in &, since the shell sends the whole list to the background, unless only cd comes before the job or the job is the first step of a { } group', () => {
   for (const command of [
     'git add -A && git commit -m x && nohup ./run.sh > log 2>&1 &',
     'git commit -m x && nohup ./run.sh > log 2>&1 & echo $!',
@@ -255,9 +255,30 @@ test('blocks an && or || list that ends in &, since the shell sends the whole li
     'git status; npm run build && nohup ./run.sh &',
     'npm run build &&\n  nohup ./run.sh > log 2>&1 &',
     'bash -c "npm run build && nohup ./run.sh &"',
+    'cd app && npm run build && nohup ./run.sh > log 2>&1 &',
+    'npm run build && cd app && nohup ./run.sh > log 2>&1 &',
+    'cd app || nohup ./run.sh > log 2>&1 &',
+    'cd - && nohup ./run.sh > log 2>&1 &',
+    'pushd app && nohup ./run.sh > log 2>&1 &',
+    'cd app | cat && nohup ./run.sh > log 2>&1 &',
+    'ls | cd app && nohup ./run.sh > log 2>&1 &',
+    'echo cd && nohup ./run.sh > log 2>&1 &',
+    'cd app && nohup ./run.sh > log 2>&1 & npm run build && nohup ./other.sh &',
+    'npm run build && { npm test && nohup ./run.sh > log 2>&1 & }',
+    'npm run build && { nohup ./run.sh > log 2>&1 & echo $!; } > group.log 2>&1 & echo $!',
+    'npm run build && {\n  nohup ./run.sh > log 2>&1 &\n  sleep 1\n} &',
+    'npm run build && { echo starting; npm test && nohup ./run.sh > log 2>&1 & echo $!; }',
   ])
     assert.equal(reason(command), backgroundListHint, command);
   for (const command of [
+    'cd app && nohup ./run.sh > log 2>&1 & echo $!',
+    'npm run build && { nohup ./run.sh > log 2>&1 & echo $!; }',
+    'npm run build && { PORT=4100 nohup npm start > log 2>&1 < /dev/null & }; sleep 2; curl -s localhost:4100/health',
+    'npm run build && {\n  nohup ./run.sh > log 2>&1 &\n  sleep 1\n}',
+    '{ nohup ./run.sh > log 2>&1 & echo $!; } > group.log 2>&1 &',
+    'cd app && cd web && nohup ./run.sh > log 2>&1 &',
+    'cd "$A/app" && nohup npx next dev -p 3158 > a.log 2>&1 & echo $! > a.pid\ncd "$B/app" && nohup npx next dev -p 3159 > b.log 2>&1 &',
+    'npm run build; cd app && nohup ./run.sh > log 2>&1 &',
     'nohup ./run.sh > log 2>&1 & echo $!',
     'cd app; nohup ./run.sh > log 2>&1 & echo $!',
     'npm run build && echo built',
@@ -657,6 +678,44 @@ const appWithDevServers = () => {
   writeFileSync(join(dir, 'web/package.json'), JSON.stringify({ scripts: { dev: 'next dev', build: 'next build' } }));
   return dir;
 };
+
+test('a cd that goes to the background with its job does not move the steps after it', () => {
+  const dir = appWithDevServers();
+  const file = join(dir, 'backpressure');
+  const env = { ...lead, JOB_RUNNER_BACKPRESSURE: file };
+  mkdirSync(join(dir, 'tools'), { recursive: true });
+  writeFileSync(join(dir, 'tools', 'package.json'), '{"scripts":{}}');
+  writeFileSync(file, 'swap-ins 900,000 pages a minute\n');
+  try {
+    const refused = { reason: slowdownHint('`next dev`', 'swap-ins 900,000 pages a minute', file) };
+    const job = 'nohup ./run.sh > log 2>&1 & echo $! > worker.pid';
+    assert.deepEqual(launchGuard(`cd tools && ${job}; npm run dev`, dir, home, env), refused);
+    assert.deepEqual(launchGuard(`cd tools && ${job}\nnpm run dev`, dir, home, env), refused);
+    assert.equal(launchGuard(`cd tools; ${job}; npm run dev`, dir, home, env), undefined);
+    assert.equal(launchGuard('cd tools && npm run dev', dir, home, env), undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a job that goes to the background after cd is read in the folder cd names', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'background-cd-')));
+  const file = join(dir, 'backpressure');
+  const env = { ...lead, JOB_RUNNER_BACKPRESSURE: file };
+  mkdirSync(join(dir, 'app'));
+  writeFileSync(join(dir, 'package.json'), '{"scripts":{}}');
+  writeFileSync(join(dir, 'app', 'package.json'), '{"scripts":{"dev":"next dev"}}');
+  writeFileSync(file, 'swap-ins 900,000 pages a minute\n');
+  try {
+    const refused = { reason: slowdownHint('`next dev`', 'swap-ins 900,000 pages a minute', file) };
+    assert.deepEqual(launchGuard('cd app && npm run dev', dir, home, env), refused);
+    assert.deepEqual(launchGuard('cd app && nohup npm run dev > dev.log 2>&1 & echo $!', dir, home, env), refused);
+    assert.deepEqual(launchGuard('cd app && nohup npm run dev > dev.log 2>&1 &\nsleep 2', dir, home, env), refused);
+    assert.equal(launchGuard('cd app && nohup ./run.sh > log 2>&1 & echo $!; npm run dev', dir, home, env), undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('while the backpressure file exists, a runner lead starts no next dev, Playwright or ffmpeg, and the refusal quotes its first line (ALE-1377)', () => {
   const dir = appWithDevServers();

@@ -166,6 +166,9 @@ function parseScript(command: string, start: number, closer?: ')' | '`'): Parsed
   let piped = false;
   let separatorBefore = '';
   let andOr = false;
+  let onlyChangedFolder = true;
+  let listStart = 0;
+  const groupsInList: boolean[] = [];
   const heredocs: { delimiter: string; strip: boolean }[] = [];
 
   const endWord = (): void => {
@@ -184,19 +187,30 @@ function parseScript(command: string, start: number, closer?: ')' | '`'): Parsed
     const listContinues = !words.length && (separator === '\n' || separator === '');
     if (listContinues) return;
     const pipes = separator === '|' || separator === '|&';
+    const first = words[0]?.text;
+    const closesGroupInList = first === '}' && (groupsInList.pop() ?? false);
+    if (first === '{') groupsInList.push(andOr);
+    const backgroundsSteps = separator === '&' && andOr && first !== '{';
     if (words.length)
       items.push({
         kind: 'command',
         words,
         inChildShell: piped || pipes || separator === '&',
         separatorBefore,
-        backgroundsList: separator === '&' && andOr,
+        backgroundsList: (backgroundsSteps && !onlyChangedFolder) || (separator === '&' && closesGroupInList),
         pipesOutput: pipes,
       });
+    if (backgroundsSteps) items.push({ kind: 'childShell', items: items.splice(listStart) });
+    const changesFolder = first === 'cd' && words[1]?.text !== '-' && !piped && separator === '&&';
     words = [];
     piped = pipes;
-    if (pipes) return;
+    if (pipes) {
+      onlyChangedFolder = false;
+      return;
+    }
+    onlyChangedFolder = changesFolder && (onlyChangedFolder || !andOr);
     andOr = separator === '&&' || separator === '||';
+    if (!andOr) listStart = items.length;
     separatorBefore = separator;
   };
   const child = (from: number, close: ')' | '`'): number => {
