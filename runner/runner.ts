@@ -11,7 +11,7 @@ import type { Fetch } from './linear-api.ts';
 import { marks } from './marks.ts';
 import { newMemory, type Memory } from './memory.ts';
 import { checkouts, processes, reap, scratch } from './reap.ts';
-import { createDueRoutines } from './routines.ts';
+import { createDueRoutines, routinesThenUpdates } from './routines.ts';
 import { startHold } from './schedule.ts';
 import { agentDir, lastMessage, reviewers, sessionFolder } from './sessions.ts';
 import { exactSession, shQuote } from './shell.ts';
@@ -1022,13 +1022,7 @@ export async function main(argv: string[], config: Config, fetchFn: Fetch = fetc
       stopHeartbeat();
       return runner.close();
     };
-    void (async () => {
-      for (;;) {
-        await createDueRoutines(config, fetchFn);
-        await redeploy(config, stop);
-        await sleep(timers.routinesAndUpdate(config));
-      }
-    })();
+    void routinesThenUpdates(config, fetchFn, () => redeploy(config, stop));
     for (;;) {
       await runner.audit();
       await sleep(timers.backupPoll);

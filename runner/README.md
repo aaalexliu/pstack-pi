@@ -478,7 +478,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | `repos`, each with optional `worktreeRoot` and `merge` | `workFor`, `launch`, `startMessage`, `loadConfig`, `alexMerges` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61). [#164](https://github.com/aaalexliu/pstack-pi/pull/164) (`worktreeRoot`, `merge`): one runner serves repos that need their own folder and repos you merge |
 | `models` | `workFor` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
 | `thinking` | `launch`, `investigate` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
-| `pollSeconds` | `main` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
+| `pollSeconds` | `main`, `routinesThenUpdates` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
 | `webhookSecretCommand` | `main` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) |
 | `webhookPort` | `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) |
 | `maxLeads` | `startBlock`, `poll` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). |
@@ -517,9 +517,9 @@ A file path with no folder is in `<worktree>/.runner/`.
 | Mechanism | Where | Paid for by |
 | --- | --- | --- |
 | `poll`: every `pollSeconds`, with no webhook | `main` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
-| `routinesAndUpdate`: the routine check, then the checkout update, every `pollSeconds`, with a webhook | `main`, `createDueRoutines`, `redeploy` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70), [#160](https://github.com/aaalexliu/pstack-pi/pull/160) |
+| `checkoutUpdate`: the checkout update, every `pollSeconds`, with a webhook | `routinesThenUpdates`, `redeploy` | [#160](https://github.com/aaalexliu/pstack-pi/pull/160) |
 | `heartbeat`: every 30 s, with a webhook | `main`, `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110) |
-| `backupPoll`: every 10 minutes, with a webhook | `main`, `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110). None found |
+| `backupPoll`: every 10 minutes, with a webhook: the backup poll, and the routine check, which runs at start and then after each 10 minutes of checkout updates | `main`, `serve`, `routinesThenUpdates` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110), [#70](https://github.com/aaalexliu/pstack-pi/pull/70). None found |
 | `quietWhileIdle`: the quiet limit while idle: `stallMinutes` | `checkStall` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105): a lead sat idle for 21 hours |
 | `quietWhileBusy`: the quiet limit while busy: `toolQuietMinutes`; a reviewer's log quiet that long no longer holds a lead slot | `checkStall`, `poll`, `reviewers` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105) |
 | `escapeToNudge`: 500 ms between Escape and the nudge | `checkStall` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105) |
@@ -547,7 +547,7 @@ The runner reads `~/.config/job-runner/config.json`, or the file named by `JOB_R
 | `repos` | Linear label name to `{path, base, worktreeRoot, merge}`. `path` is a local clone with an `origin` remote. `worktreeRoot`, optional, is the folder for that repo's ticket worktrees, for a Mac where git picks the SSH key or Pi picks its login by folder; default the top-level `worktreeRoot`. `merge`, default true: with false, the repo's leads never merge and ask you to, as the merge gate section says |
 | `models` | `lead` and `review`, each a `pi --model` value. The lead passes `review` to its reviewer. Pick `review` from a different model family than `lead`, such as OpenAI against Anthropic, so the reviewer does not share its author's blind spots |
 | `thinking` | The lead's `pi --thinking` level. Default `high` |
-| `pollSeconds` | Seconds between polls with no webhook, and between routine checks and checkout updates. Default 30 |
+| `pollSeconds` | Seconds between polls with no webhook, and between checkout updates with one. Default 30 |
 | `webhookSecretCommand` | Optional. A shell command that prints the Linear webhook signing secret, such as `security find-generic-password -s linear-runner-webhook -w`. Without it the runner polls every `pollSeconds` |
 | `webhookPort` | The port on 127.0.0.1 the webhook listens on, at `/linear`. Default 8787 |
 | `maxLeads` | Leads that run at once. Default 2 |
@@ -560,7 +560,7 @@ The runner reads `~/.config/job-runner/config.json`, or the file named by `JOB_R
 | `pingUrl` | Optional. A [healthchecks.io](https://healthchecks.io) ping URL, such as `https://hc-ping.com/<ping-key>/<host>-job-runner`. The runner fetches it after each pass that succeeds: each backup poll with a webhook, each poll without one. Give the check a period of 10 minutes with a webhook, or a few `pollSeconds` without, so it emails you when the pings stop |
 | `routines` | Optional recurring tickets: `{name, schedule, repo, title, prompt}`. See below. For a one-off, see [Scheduled tickets](#scheduled-tickets) |
 
-Every `pollSeconds`, [routines.ts](routines.ts) files the latest due run of each routine as a Todo issue delegated to the runner, labelled `repo`, titled `<title> (<date>)`, with `prompt` as its description. A `schedule` is `daily HH:MM` or `weekly Mon HH:MM`, in this Mac's local time; the runner refuses to start, `--dry-run` included, on any other. A routine that fails, or whose token command or Linear call passes 30 s, is logged and retried next poll, without holding up tickets. The description ends with the marker `runner-routine <name> <due time>`, and the runner skips a run whose marker already exists, so a restart never files twice. After downtime it files only the latest missed run. From then on it is an ordinary ticket.
+At start and then about every 10 minutes, or every `pollSeconds` with no webhook, [routines.ts](routines.ts) files the latest due run of each routine as a Todo issue delegated to the runner, labelled `repo`, titled `<title> (<date>)`, with `prompt` as its description. A `schedule` is `daily HH:MM` or `weekly Mon HH:MM`, in this Mac's local time; the runner refuses to start, `--dry-run` included, on any other. A routine that fails, or whose token command or Linear call passes 30 s, is logged and retried at the next check, without holding up tickets. With a webhook the check costs one Linear request per routine, so it runs once per 10 minutes of checkout updates, not before each one, and a run is filed up to about 10 minutes after it is due. The check and the update share one loop, so the runner never exits for new code in the middle of filing a run. The description ends with the marker `runner-routine <name> <due time>`, and the runner skips a run whose marker already exists, so a restart never files twice. After downtime it files only the latest missed run. From then on it is an ordinary ticket.
 
 `JOB_RUNNER_PI`, `JOB_RUNNER_TMUX` and `JOB_RUNNER_SYSCTL` replace those binaries, and `JOB_RUNNER_BACKPRESSURE` the backpressure file. The tests use them for stubs.
 
