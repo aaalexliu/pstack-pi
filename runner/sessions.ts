@@ -44,11 +44,33 @@ export function lastMessage(
   }
 }
 
+const list = (dir: string) => (existsSync(dir) ? readdirSync(dir) : []);
+
+export function subagentActivity(folder: string) {
+  const artifacts = path.join(folder, 'artifacts');
+  return list(artifacts).flatMap((session) => {
+    const dir = path.join(artifacts, session, 'subagent-activity');
+    return list(dir)
+      .filter((name) => name.endsWith('.json'))
+      .flatMap((name) => {
+        try {
+          const { updatedAt, phase } = JSON.parse(readFileSync(path.join(dir, name), 'utf8')) as {
+            updatedAt?: unknown;
+            phase?: unknown;
+          };
+          return typeof updatedAt === 'number' ? [{ at: updatedAt, busy: phase === 'active' }] : [];
+        } catch {
+          return [];
+        }
+      });
+  });
+}
+
 export const reviewsDir = () => path.join(os.tmpdir(), 'job-runner-reviews');
 
 export function reviewers(quietMs: number) {
   const dir = reviewsDir();
-  return (existsSync(dir) ? readdirSync(dir) : []).filter((name) => {
+  return list(dir).filter((name) => {
     if (!name.endsWith('.json')) return false;
     try {
       const round = JSON.parse(readFileSync(path.join(dir, name), 'utf8')) as {
