@@ -319,6 +319,10 @@ test('blocks a publishing step joined with && after a pipe, since the pipe hides
     'git diff /tmp/before.txt /tmp/after.txt | cat && git push',
     'git diff ../other/a.txt a.txt | head -3 && git push',
     'git diff ~/notes/a.md a.md | head -3 && git push',
+    'git diff "$before" "$after" | cat && git push',
+    'git diff $before $after --stat | tail -1 && git push',
+    'git diff -- src/a.ts tests/a.test.ts | tail -3 && git push',
+    'git diff origin/main --stat | tail -1 && git push',
     'git log -q -1 | cat && git push',
     'git ls-files --error-unmatch src/a.ts | cat && git push',
     'git rev-parse --verify origin/main | cat && git push',
@@ -356,8 +360,8 @@ test('blocks a publishing step joined with && after a pipe, since the pipe hides
     'git -C app log --oneline HEAD..origin/main | head -3 && git -C app push',
     'git show --stat HEAD | cut -c1-120 | uniq | cat && git push',
     '/usr/bin/git log -3 | cat && git push',
-    'git diff -- src/a.ts tests/a.test.ts | tail -3 && git push',
-    'GIT_PAGER=cat git diff --stat origin/main...HEAD | tail -1 && git push',
+    'GIT_PAGER=cat git diff --stat --cached | tail -1 && git push',
+    'git log --oneline origin/main..HEAD -- src | head -5 && git push',
     'git log -q -1 | cat; git status -sb | head -3 && git commit -qam x && git push',
   ])
     assert.equal(reason(command), undefined, command);

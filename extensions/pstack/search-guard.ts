@@ -514,10 +514,10 @@ function onlyShows(words: Word[], fedByPipe: boolean): boolean {
     flagsThatMakeTheExitAnAnswer.has(text.split('=')[0]!) || /^-[^-]*q/u.test(text);
   if (args.some(exitIsAnAnswer)) return false;
   if (fedByPipe) return filtersThatOnlyReshape.has(name);
-  const comparesOutsideTheRepo = args.some(({ text }) => /^(?:\/|~|\.\.(?:\/|$))/u.test(text));
-  return (
-    name === 'git' && !comparesOutsideTheRepo && gitCommandsThatOnlyShow.has(args[gitSubcommandIndex(args)]?.text ?? '')
-  );
+  const at = gitSubcommandIndex(args);
+  const subcommand = args[at]?.text ?? '';
+  const namesWhatToCompare = subcommand === 'diff' && args.slice(at + 1).some(({ text }) => !/^-./u.test(text));
+  return name === 'git' && !namesWhatToCompare && gitCommandsThatOnlyShow.has(subcommand);
 }
 
 function ghMerges(args: Word[]): boolean {
