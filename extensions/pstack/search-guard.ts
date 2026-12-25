@@ -133,6 +133,9 @@ const gitArgOptions = new Set([
 const stashCommandsLeavingListAlone = new Set(['list', 'show', 'create']);
 const separatorsIgnoringFailure = new Set([';', '\n', '&']);
 const blockOpeners = new Set(['then', 'do', 'else', 'elif']);
+const gitCommandsThatOnlyShow = new Set(['status', 'diff', 'log', 'show']);
+const filtersThatOnlyReshape = new Set(['head', 'tail', 'wc', 'cut', 'tr', 'cat', 'uniq', 'grep', 'rg']);
+const flagsThatMakeTheExitAnAnswer = new Set(['--exit-code', '--quiet', '--silent', '--check', '--no-index']);
 
 function base(word: string): string {
   return word.slice(word.lastIndexOf('/') + 1);
@@ -504,6 +507,19 @@ function hasLinkedWorktrees(dir: string, gitOptions: string[] = []): boolean {
   return result.stdout.split('\n').filter((line) => line.startsWith('worktree ')).length > 1;
 }
 
+function onlyShows(words: Word[], fedByPipe: boolean): boolean {
+  const name = words[0] ? base(words[0].text) : '';
+  const args = words.slice(1);
+  const exitIsAnAnswer = ({ text }: Word): boolean =>
+    flagsThatMakeTheExitAnAnswer.has(text.split('=')[0]!) || /^-[^-]*q/u.test(text);
+  if (args.some(exitIsAnAnswer)) return false;
+  if (fedByPipe) return filtersThatOnlyReshape.has(name);
+  const at = gitSubcommandIndex(args);
+  const subcommand = args[at]?.text ?? '';
+  const namesWhatToCompare = subcommand === 'diff' && args.slice(at + 1).some(({ text }) => !/^-./u.test(text));
+  return name === 'git' && !namesWhatToCompare && gitCommandsThatOnlyShow.has(subcommand);
+}
+
 function ghMerges(args: Word[]): boolean {
   const words = args
     .filter((arg, index) => !arg.text.startsWith('-') && !['-R', '--repo'].includes(args[index - 1]?.text ?? ''))
@@ -694,8 +710,8 @@ export function searchGuardReason(
       const runsAfterFailure = earlier && separatorsIgnoringFailure.has(item.separatorBefore) && !guarded;
       if (!pipedIn && item.separatorBefore !== '&&' && item.separatorBefore !== '||') pipeHidFailure = false;
       const runsAfterHiddenFailure = pipeHidFailure && !pipedIn && item.separatorBefore === '&&';
+      pipeHidFailure ||= item.pipesOutput && !onlyShows(words, pipedIn);
       pipedIn = item.pipesOutput;
-      pipeHidFailure ||= item.pipesOutput;
       earlier = true;
       opened = !head && blockOpeners.has(item.words[item.words.length - 1]!.text);
       if (!head) continue;

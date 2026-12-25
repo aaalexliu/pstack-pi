@@ -302,7 +302,7 @@ test('blocks a publishing step that follows ; & or a line break, since it runs e
   assert.match(publishHint, /&&/u, 'the hint names the fix');
 });
 
-test('blocks a publishing step joined with && after a pipe, since the pipe hides the exit of the steps that feed it', () => {
+test('blocks a publishing step joined with && after a pipe, since the pipe hides the exit of the steps that feed it, unless git only shows something there', () => {
   for (const command of [
     'gh pr merge 1 --squash 2>&1 | tail -2 && ticket.ts done ALE-1',
     'git push 2>&1 | tail -1 && ticket.ts done ALE-1',
@@ -311,6 +311,40 @@ test('blocks a publishing step joined with && after a pipe, since the pipe hides
     'git commit -m x | tail -1 && git push',
     'npm test 2>&1 | tail -5 && git rebase main && git push --force-with-lease',
     'bash -c "gh pr merge 1 | tail -2 && ticket.ts done ALE-1"',
+    'git diff --stat | tail -1 && npm test | tail -5 && git push',
+    'git diff --exit-code | cat && git push',
+    'git diff --check | head && git commit -m x && git push',
+    'git diff --quiet | cat && git push',
+    'git diff --no-index -- README.md SYNCING.md | cat && git push',
+    'git diff /tmp/before.txt /tmp/after.txt | cat && git push',
+    'git diff ../other/a.txt a.txt | head -3 && git push',
+    'git diff ~/notes/a.md a.md | head -3 && git push',
+    'git diff "$before" "$after" | cat && git push',
+    'git diff $before $after --stat | tail -1 && git push',
+    'git diff -- src/a.ts tests/a.test.ts | tail -3 && git push',
+    'git diff origin/main --stat | tail -1 && git push',
+    'git log -q -1 | cat && git push',
+    'git ls-files --error-unmatch src/a.ts | cat && git push',
+    'git rev-parse --verify origin/main | cat && git push',
+    'git grep -c TODO | sort -rn | head -30 && git push',
+    'git branch -D old | cat && git push',
+    'git status -sb | git commit -F - | tail -1 && git push',
+    'git status -sb | grep -q "^##" | cat && git push',
+    "git diff --stat | grep -qe'src ' | cat && git push",
+    'git diff --stat | sort -c | cat && git push',
+    'git diff --stat | xargs rm | cat && git push',
+    'grep -q TODO notes.md | cat && git push',
+    "grep -qe'VZErrorDomain Code=1 ' README.md | cat && git push",
+    'grep -n TODO notes.md | head -5 && git push',
+    'rg -n TODO src | head -5 && git push',
+    'sort -c README.md | cat && git push',
+    'jq -e .ok result.json | cat && git push',
+    'jq -r .name package.json | head -1 && git push',
+    'ls drizzle | head -3 && git push',
+    'cat notes.md | head -3 && git push',
+    'gh pr checks 7 | tail -3 && gh pr merge 7 --squash',
+    'find . -name "*.orig" -delete | cat && git push',
+    'sed -i "" s/a/b/ file | cat && git push',
   ])
     assert.equal(reason(command), pipeHint, command);
   for (const command of [
@@ -319,6 +353,16 @@ test('blocks a publishing step joined with && after a pipe, since the pipe hides
     'gh pr merge 1 --squash 2>&1 | tail -2',
     'git log | head -5\ngit commit -m x && git push',
     'git diff | head; git commit -m x && git push',
+    'git diff --stat | tail -1 && git commit -qam x && git push 2>&1 | tail -3 && git status -sb',
+    'git fetch -q && git status -sb | head -3 && git commit -qam x && git push',
+    'git diff -U0 | grep "^[+-]" | head -40 && git add -A && git commit -qm x && git push',
+    'git status -sb | grep -v "^??" | wc -l && git push',
+    'git -C app log --oneline HEAD..origin/main | head -3 && git -C app push',
+    'git show --stat HEAD | cut -c1-120 | uniq | cat && git push',
+    '/usr/bin/git log -3 | cat && git push',
+    'GIT_PAGER=cat git diff --stat --cached | tail -1 && git push',
+    'git log --oneline origin/main..HEAD -- src | head -5 && git push',
+    'git log -q -1 | cat; git status -sb | head -3 && git commit -qam x && git push',
   ])
     assert.equal(reason(command), undefined, command);
   assert.match(pipeHint, /pipe.*hides.*exit/u, "the hint says the pipe hides the publishing step's exit");
