@@ -17,7 +17,7 @@ export const SUBTREE_TESTS = [
   'extensions/interactive-subagents/test/test.ts',
 ];
 
-const packedIsolation = ['--experimental-test-isolation=none', '--test-concurrency=1'];
+const packedSideBySide = ['--test-concurrency=3'];
 
 const nodeTest = ['--experimental-strip-types', '--disable-warning=ExperimentalWarning', '--test'];
 
@@ -83,10 +83,10 @@ if (invokedAsCli) {
   if (mode === 'fast') code = await runNodeTest([], nonpacked);
   else if (mode === 'full') {
     code = await runNodeTest([], nonpacked);
-    if (code === 0) code = await runNodeTest(packedIsolation, packed);
+    if (code === 0) code = await runNodeTest(packedSideBySide, packed);
   } else if (mode === 'pi') {
     code = await runNodeTest([], PI_UNIT_TESTS);
-    if (code === 0) code = await runNodeTest(packedIsolation, packed);
+    if (code === 0) code = await runNodeTest(packedSideBySide, packed);
   } else if (mode === 'pi:unit') code = await runNodeTest([], PI_UNIT_TESTS);
   else {
     console.error('Usage: node scripts/run-tests.mjs fast|full|pi|pi:unit');
