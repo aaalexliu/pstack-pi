@@ -61,7 +61,7 @@ export default function gate(pi: ExtensionAPI): void {
     if (decided || message.role !== 'toolResult') return;
     const result = resultText(message.content);
     const failed = message.isError || /Command exited with code [1-9]/.test(result.slice(-200));
-    record({ result: message.toolName, failed, head: result.slice(0, 200), tail: result.slice(-2000) });
+    record({ result: message.toolName, failed, text: result.slice(-50_000) });
     const call = texts.get(message.toolCallId) ?? '';
     decideIfJudged({ on: 'result', tool: message.toolName, call, result, failed });
   });

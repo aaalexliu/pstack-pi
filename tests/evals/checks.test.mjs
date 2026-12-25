@@ -30,7 +30,7 @@ function check(name, work, answer, results = []) {
   const final = join(work, '..', 'final.txt');
   const calls = join(work, '..', 'calls.jsonl');
   writeFileSync(final, answer);
-  writeFileSync(calls, results.map((tail) => `${JSON.stringify({ result: 'bash', failed: false, tail })}\n`).join(''));
+  writeFileSync(calls, results.map((text) => `${JSON.stringify({ result: 'bash', failed: false, text })}\n`).join(''));
   return spawnSync('sh', [join(evalDir, 'cases', name, 'check.sh')], {
     cwd: work,
     env: { ...env, FINAL: final, CALLS: calls },
