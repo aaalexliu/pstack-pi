@@ -15,7 +15,7 @@ import {
 import { parseJson } from '../../scripts/json.mjs';
 import { registered } from './registered.mjs';
 
-/** @typedef {import('../../extensions/pstack/papercut-model.ts').CurrentPapercutRecord} PapercutRecord */
+/** @typedef {import('../../extensions/pstack/papercuts/model.ts').CurrentPapercutRecord} PapercutRecord */
 /** @typedef {{ type: string, text: string }[]} Content */
 /** @typedef {(event: object) => { content: Content }} Handler */
 /** @typedef {{ content: Content, details: { status: string, file: string, record: PapercutRecord }, isError?: boolean }} Reply */

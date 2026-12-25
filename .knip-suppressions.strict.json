@@ -79,7 +79,7 @@
         }
       }
     },
-    "extensions/pstack/papercut-list.ts": {
+    "extensions/pstack/papercuts/list.ts": {
       "exports": {
         "selectPapercuts": {
           "why": "tests/pstack/papercut-list.test.mjs imports it; the code uses it only in this file"

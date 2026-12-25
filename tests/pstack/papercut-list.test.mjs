@@ -4,9 +4,9 @@ import {
   formatRecentPapercuts,
   parsePapercutsCommand,
   selectPapercuts,
-} from '../../extensions/pstack/papercut-list.ts';
+} from '../../extensions/pstack/papercuts/list.ts';
 
-/** @type {import('../../extensions/pstack/papercut-model.ts').PapercutRecord[]} */
+/** @type {import('../../extensions/pstack/papercuts/model.ts').PapercutRecord[]} */
 const records = [
   {
     version: 1,

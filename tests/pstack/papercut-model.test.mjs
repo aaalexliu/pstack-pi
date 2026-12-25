@@ -9,7 +9,7 @@ import {
   papercutKey,
   papercutLabel,
   papercutParameters,
-} from '../../extensions/pstack/papercut-model.ts';
+} from '../../extensions/pstack/papercuts/model.ts';
 
 const bareV1 = {
   version: 1,
@@ -23,7 +23,7 @@ const bareV1 = {
 const v1 = { ...bareV1, evidence: { tool: 'read', durationMs: 1250, outputBytes: 42, isError: false } };
 const bareV2 = { ...v1, version: 2 };
 const v2 = { ...bareV2, host: 'test-mac', model: 'test-provider/test-model' };
-/** @type {import('../../extensions/pstack/papercut-model.ts').CurrentPapercutRecord} */
+/** @type {import('../../extensions/pstack/papercuts/model.ts').CurrentPapercutRecord} */
 const bareV3 = {
   version: 3,
   source: 'agent',
@@ -36,7 +36,7 @@ const bareV3 = {
   culprit: { type: 'pi-tool', name: 'read' },
   impact: 'wrong-result',
 };
-/** @type {import('../../extensions/pstack/papercut-model.ts').CurrentPapercutRecord} */
+/** @type {import('../../extensions/pstack/papercuts/model.ts').CurrentPapercutRecord} */
 const v3 = {
   ...bareV3,
   repo: { root: '/work/project', head: '9d5eafe' },

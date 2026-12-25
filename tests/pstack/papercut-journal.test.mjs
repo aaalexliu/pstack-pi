@@ -3,9 +3,9 @@ import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { PapercutJournal } from '../../extensions/pstack/papercut-journal.ts';
+import { PapercutJournal } from '../../extensions/pstack/papercuts/journal.ts';
 
-/** @type {import('../../extensions/pstack/papercut-model.ts').CurrentPapercutRecord} */
+/** @type {import('../../extensions/pstack/papercuts/model.ts').CurrentPapercutRecord} */
 const record = {
   version: 3,
   source: 'agent',
