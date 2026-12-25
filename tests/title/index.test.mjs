@@ -6,6 +6,8 @@ import { maxTitleLength, parseReply, sanitizeTitle, titleEntryType } from '../..
 const opus = { provider: 'anthropic', id: 'claude-opus-5-5' };
 const haiku = { provider: 'anthropic', id: 'claude-haiku-5-5' };
 const sol = { provider: 'openai', id: 'gpt-6.2-sol' };
+const hubOpus = { provider: 'hub', id: 'claude-opus-5-6' };
+const hubHaiku = { provider: 'hub', id: 'claude-haiku-5-5' };
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -58,7 +60,7 @@ function harness({
   };
   const registry = {
     find: (/** @type {string} */ provider, /** @type {string} */ id) =>
-      [opus, haiku, sol].find((m) => m.provider === provider && m.id === id),
+      [opus, haiku, sol, hubOpus, hubHaiku].find((m) => m.provider === provider && m.id === id),
     hasConfiguredAuth: (/** @type {typeof opus} */ m) => m !== haiku || haikuAuth,
     async complete(
       /** @type {Call['model']} */ m,
@@ -211,6 +213,12 @@ test('uses the session model when the provider has no small model or Haiku has n
   const noHaiku = harness({ haikuAuth: false });
   await noHaiku.type('fix it');
   assert.deepEqual(/** @type {Call} */ (noHaiku.calls[0]).model, opus);
+});
+
+test('uses the Haiku of any provider that lists one, such as a hub that serves Claude models under its own name', async () => {
+  const hub = harness({ model: hubOpus });
+  await hub.type('fix it');
+  assert.deepEqual(/** @type {Call} */ (hub.calls[0]).model, hubHaiku);
 });
 
 test('warns once per session when naming fails and keeps the old name', async () => {
