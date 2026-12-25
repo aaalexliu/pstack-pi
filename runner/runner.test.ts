@@ -563,7 +563,7 @@ test('a page that says more follows but gives no cursor fails the poll, and noth
   t.printed.expectErrors = true;
   await t.run('--once');
   assert.deepEqual(t.errorLines(), ['poll failed Error: Linear gave no cursor']);
-  assert.ok(!existsSync(path.join(t.root, 'tags.json')));
+  assert.deepEqual(t.tags(), {});
 });
 
 test('a ticket Linear no longer finds by id is skipped, and the poll goes on', async () => {

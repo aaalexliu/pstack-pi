@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -78,7 +78,7 @@ test('the runner kills only a session it tagged whose ticket Linear confirms is 
   t.tag('ALE-1', 'ALE-2', 'ALE-3', 'ALE-4', 'ALE-6', 'ALE-8', 'ALE-9', 'ALE-101', 'ALE-200');
   mkdirSync(t.dirOf(101), { recursive: true });
   t.printed.expectErrors = true;
-  const live = () => (JSON.parse(readFileSync(path.join(t.root, 'live.json'), 'utf8')) as string[]).sort();
+  const live = () => t.live().sort();
   await t.run('--once');
   assert.deepEqual(t.errorLines(), [
     'ALE-1: could not confirm the ticket is closed, so its session stays Error: injected IssueByKey failure',
@@ -411,14 +411,13 @@ test(
 test('a lead the runner starts carries its tag, so it can be reaped later', async () => {
   const t = setup([issue(1)]);
   await t.run('--once');
-  const tags = JSON.parse(readFileSync(path.join(t.root, 'tags.json'), 'utf8')) as Record<string, string>;
-  assert.equal(tags['ALE-1'], 'ALE-1');
+  assert.equal(t.tags()['ALE-1'], 'ALE-1');
 });
 
 test('a session the runner cannot tag is stopped, not left running outside the kill rule', async () => {
   const t = setup([issue(1)]);
-  writeFileSync(path.join(t.root, 'tags.json.fail'), '');
+  t.failTagging();
   writeFileSync(path.join(t.root, 'live-on-start'), '');
   await t.run('--once');
-  assert.deepEqual(JSON.parse(readFileSync(path.join(t.root, 'live.json'), 'utf8')), []);
+  assert.deepEqual(t.live(), []);
 });

@@ -367,7 +367,7 @@ test('a repo with its own worktreeRoot gets its ticket worktrees there and finds
   theirs.comments.push({ id: 'h1', body: 'Go on.', createdAt: later(), user: { name: ALEX } });
   t.setLive('ALE-2');
   t.tag('ALE-2');
-  writeFileSync(path.join(t.root, 'paths.json'), JSON.stringify({ 'ALE-2': dir }));
+  t.sessionPath('ALE-2', dir);
   await t.run('--once');
   const running = JSON.parse(readFileSync(path.join(t.config.worktreeRoot, 'running.json'), 'utf8')) as {
     key: string;
