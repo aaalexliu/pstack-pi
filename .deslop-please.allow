@@ -7,7 +7,6 @@ wide-directory runner/
 wide-directory tests/pi/
 long-file extensions/interactive-subagents/pi-extension/subagents/index.ts
 long-file extensions/interactive-subagents/test/test.ts
-long-file runner/runner.test.ts
 time-in-test @aaalexliu/pstack-pi/tests/pi/production-observer/start
 time-in-test @aaalexliu/pstack-pi/tests/pi/runner/runPiSmoke
 time-in-test @aaalexliu/pstack-pi/tests/until/until

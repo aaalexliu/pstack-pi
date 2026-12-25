@@ -89,7 +89,7 @@ Two steps, for any change:
    node --test tests/pstack/search-guard.test.mjs
    ```
 
-   `runner/runner.test.ts` is most of the runner suite, so pick the tests you need from it with `--test-name-pattern`.
+   `runner/runner.test.ts` and the five files split from it, `ticket`, `queue`, `reap`, `checkout` and `webhook`, are most of the runner suite, so pick the tests you need from one with `--test-name-pattern`.
 
 Then push to a pull request, a draft if it is not ready, and read its checks. CI runs every suite on it, so do not run a full suite on alex-m1: one fills the Mac for minutes and holds up other work. Elsewhere, `npm run check` runs what the CI job `check` runs in the checkout.
 
@@ -146,11 +146,11 @@ These checks prove content loading and real tool execution, not model compliance
 
 "Test it" in `runner/README.md` says what the runner tests fake. These rules keep them steady on a loaded Mac:
 
-- **Temp folder:** `runner.test.ts` points `TMPDIR` at a folder of its own. The runner counts live reviewers from files there, so on a Mac where leads run, real reviewers would take the test runner's lead slots.
+- **Temp folder:** `tests/fake-runner.ts`, which those six files share, points `TMPDIR` at a folder of its own. The runner counts live reviewers from files there, so on a Mac where leads run, real reviewers would take the test runner's lead slots.
 - **Leftover processes:** the `heavy-slot`, `screen-lock` and `vm-slot` tests start each command in its own process group and kill every group at the end, so a failed test leaves no orphans. `vm-slot` starts `tart run` in a group of its own, so its tests also stop each fake VM.
 - **Killed steps:** a step that a test kills runs `exec sleep`. Without `exec`, a fork can race the kill and leave a `sleep` that holds the lock.
 - **Time limits:** a test waits for an event, and a limit in it is loose, since it only has to catch a run that never stops. Under swap, a `heavy-slot` run with a 2 second wait gave up after 5.1 seconds ([ALE-1386](https://linear.app/aaalexliu/issue/ALE-1386)), so its test gives the run a fake `date` and `sleep` that move a clock the test reads. The 60 and 120 second timeouts of the slot tests only end a test whose event never comes.
-- **Fake date:** `runner.test.ts` sets `Date` for the whole file and moves it with `clock.pass`. Real timers still run, and `until` keeps a real deadline.
+- **Fake date:** `tests/fake-runner.ts` sets `Date` for each file that imports it, and a test moves it with `clock.pass`. Real timers still run, and `until` keeps a real deadline.
 - **Fake VM host:** the `vm-slot` tests give each of two Macs its own `tart`, `pmset` and `vm_stat`. Files in the test folder switch them, such as `down` for a host that ssh cannot reach, `battery`, and `hold-start`, which keeps a VM's start open until a `tart list` breaks it or the test removes the file.
 - **Fake `caffeinate`:** it runs its command as a child, so a test can kill `screen-lock` and leave the command running. The real one keeps the command at `screen-lock`'s pid.
 - **Fake `tmux`:** `list-sessions` prints each control character as `_`, as the real one does under launchd, with no UTF-8 locale.

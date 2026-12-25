@@ -235,25 +235,25 @@
           "why": "runner/runner.test.ts imports it; the code uses it only in this file"
         },
         "main": {
-          "why": "runner/runner.test.ts imports it; the code uses it only in this file"
+          "why": "tests/fake-runner.ts imports it; the code uses it only in this file"
         },
         "nextMove": {
           "why": "runner/runner.test.ts imports it; the code uses it only in this file"
         },
         "readState": {
-          "why": "runner/runner.test.ts imports it; the code uses it only in this file"
+          "why": "tests/fake-runner.ts and runner/runner.test.ts import it; the code uses it only in this file"
         },
         "renderStatus": {
           "why": "runner/runner.test.ts imports it; the code uses it only in this file"
         },
         "serve": {
-          "why": "runner/runner.test.ts imports it; the code uses it only in this file"
+          "why": "tests/fake-runner.ts imports it; the code uses it only in this file"
         },
         "signed": {
-          "why": "runner/runner.test.ts imports it; the code uses it only in this file"
+          "why": "runner/webhook.test.ts imports it; the code uses it only in this file"
         },
         "startBlock": {
-          "why": "runner/runner.test.ts imports it; the code uses it only in this file"
+          "why": "runner/queue.test.ts imports it; the code uses it only in this file"
         }
       }
     },
@@ -267,7 +267,7 @@
     "runner/ticket.ts": {
       "exports": {
         "ticket": {
-          "why": "runner/runner.test.ts imports it; the code uses it only in this file"
+          "why": "tests/fake-runner.ts imports it; the code uses it only in this file"
         }
       }
     },
