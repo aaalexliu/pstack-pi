@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFi
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { until } from '../tests/until.mjs';
 
 const REVIEW = path.join(import.meta.dirname, 'review.ts');
 const HEAD = 'a'.repeat(40);
@@ -312,8 +313,7 @@ test('the runner counts a reviewer against lead slots while it runs, and not onc
   const review = t.shell(`${REVIEW} 7 --round 1 --trigger first`);
   await says(review, /^review: review ALE-9 PR 7 round 1, head /m);
   const code = new Promise((r) => review.once('exit', r));
-  for (const sessionLogDue = Date.now() + 10_000; reviewers(hour) === 0 && Date.now() < sessionLogDue;)
-    await new Promise((r) => setTimeout(r, 50));
+  await until(() => reviewers(hour) > 0);
   assert.equal(reviewers(hour), 1, 'the reviewer runs');
   t.go();
   assert.equal(await code, 0);

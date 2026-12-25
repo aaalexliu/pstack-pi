@@ -238,7 +238,9 @@ test(
   async () => {
     const t = setup();
     t.slowDown('swap-ins 900,000 pages a minute\ntop: ALE-9 next-server 2.1 GB\n');
+    const clock = t.fakeClock(0);
     const refused = await t.step('ALE-1', 'true', '--wait', '10').done;
+    assert.ok(clock.now() < 1000, 'the refused run waited first');
     assert.equal(refused.code, 75);
     assert.equal(
       refused.stderr,
