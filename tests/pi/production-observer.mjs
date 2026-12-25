@@ -1,5 +1,33 @@
 import assert from 'node:assert/strict';
-import { processTable } from './process-observer.mjs';
+import { execFileSync } from 'node:child_process';
+
+/** @typedef {{pid: number, ppid: number, pgid: number, state: string, start: string, command: string}} ProcessIdentity */
+
+/** @returns {ProcessIdentity[]} */
+function processTable() {
+  assert.ok(['darwin', 'linux'].includes(process.platform), 'Process observation requires macOS or Linux ps');
+  const output = execFileSync('ps', ['-ww', '-axo', 'pid=,ppid=,pgid=,stat=,lstart=,args='], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, LC_ALL: 'C', TZ: 'UTC' },
+    timeout: 1_000,
+    maxBuffer: 8 * 1024 * 1024,
+    killSignal: 'SIGKILL',
+  });
+  const lines = output.trim().split('\n');
+  assert.ok(lines.length <= 16_384, 'Process table row limit exceeded');
+  return lines.map((line) => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\w{3}\s+\w{3}\s+\d+\s+[\d:]+\s+\d{4})\s+(.+)$/.exec(line);
+    assert.ok(match, 'Malformed ps row');
+    return {
+      pid: Number(match[1]),
+      ppid: Number(match[2]),
+      pgid: Number(match[3]),
+      state: /** @type {string} */ (match[4]),
+      start: /** @type {string} */ (match[5]).replace(/\s+/g, ' '),
+      command: /** @type {string} */ (match[6]).trimEnd(),
+    };
+  });
+}
 
 export class ProductionObserver {
   /** @param {{maxLivePi?: number}} [options] */
@@ -7,10 +35,9 @@ export class ProductionObserver {
     this.maxLivePi = maxLivePi;
   }
   root = 0;
-  startedAt = 0;
-  /** @type {Map<number, import('./process-observer.mjs').ProcessIdentity>} */
+  /** @type {Map<number, ProcessIdentity>} */
   identities = new Map();
-  /** @type {{atMs: number, pids: number[], piPids: number[]}[]} */
+  /** @type {{pids: number[], piPids: number[]}[]} */
   samples = [];
   /** @type {string[]} */
   errors = [];
@@ -22,7 +49,6 @@ export class ProductionObserver {
   /** @param {number} pid */
   start(pid) {
     this.root = pid;
-    this.startedAt = Date.now();
     this.sample();
     this.timer = setInterval(() => {
       try {
@@ -71,7 +97,6 @@ export class ProductionObserver {
     assert.ok(this.peakLivePi <= this.maxLivePi, 'Production exceeded its Pi process limit');
     assert.ok(this.maxDepth <= 1, 'Production exceeded one delegation edge');
     this.samples.push({
-      atMs: Date.now() - this.startedAt,
       pids: rows.map((row) => row.pid),
       piPids: pi.map((row) => row.pid),
     });

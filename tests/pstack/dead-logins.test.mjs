@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import pstack from '../../extensions/pstack/index.ts';
 
 const xaiRefreshError = new Error('OAuth refresh failed for xai', {
   cause: new Error('xAI OAuth token refresh failed (HTTP 400): invalid_grant: Invalid or unknown refresh token'),
 });
 
-/** @param {{ stored: string[], dead?: Record<string, Error>, unresolved?: string[], slowMs?: Record<string, number> }} logins */
-function registry({ stored, dead = {}, unresolved = [], slowMs = {} }) {
+/** @param {{ stored: string[], dead?: Record<string, Error>, unresolved?: string[], held?: Record<string, Promise<void>> }} logins */
+function registry({ stored, dead = {}, unresolved = [], held = {} }) {
   return {
     getAll: () =>
       ['anthropic', 'openai', 'xai', 'google'].flatMap((provider) => [
@@ -17,7 +18,7 @@ function registry({ stored, dead = {}, unresolved = [], slowMs = {} }) {
     getProviderAuthStatus: (/** @type {string} */ provider) =>
       stored.includes(provider) ? { configured: true, source: 'stored' } : { configured: false },
     getProviderAuth: async (/** @type {string} */ provider) => {
-      if (slowMs[provider]) await new Promise((done) => setTimeout(done, slowMs[provider]));
+      await held[provider];
       if (dead[provider]) throw dead[provider];
       if (unresolved.includes(provider)) return undefined;
       return { auth: { apiKey: 'key' } };
@@ -25,7 +26,11 @@ function registry({ stored, dead = {}, unresolved = [], slowMs = {} }) {
   };
 }
 
-async function startAndPrompt(/** @type {object} */ modelRegistry, hasUI = true, prompts = 1) {
+async function startAndPrompt(
+  /** @type {object} */ modelRegistry,
+  hasUI = true,
+  /** @type {((prompted: Promise<void>) => Promise<void>)[]} */ prompts = [(prompted) => prompted],
+) {
   /** @type {Record<string, ((event: object, ctx: object) => unknown)[]>} */
   const handlers = {};
   const pi = new Proxy(
@@ -51,11 +56,14 @@ async function startAndPrompt(/** @type {object} */ modelRegistry, hasUI = true,
   for (const handler of handlers.session_start ?? []) await handler({ type: 'session_start' }, ctx);
   /** @type {Record<string, string>[]} */
   const promptSections = [];
-  for (let prompt = 0; prompt < prompts; prompt++) {
+  for (const during of prompts) {
     /** @type {Record<string, string>} */
     const sections = {};
     const event = { type: 'before_agent_start', systemPromptOptions: { sections, toolGuidelines: {} } };
-    for (const handler of handlers.before_agent_start ?? []) await handler(event, ctx);
+    const prompt = async () => {
+      for (const handler of handlers.before_agent_start ?? []) await handler(event, ctx);
+    };
+    await during(prompt());
     promptSections.push(sections);
   }
   return { notes, sections: /** @type {Record<string, string>} */ (promptSections[0]), promptSections };
@@ -111,26 +119,53 @@ test('a stored credential that resolves to nothing, as a `!command` key that fai
   assert.match(/** @type {string} */ (deadSection(sections)[0]), /xai login is dead .*`pi auth login xai`/);
 });
 
-test('a slow check holds back no other result, and a dead login found after the 3 second wait reaches the next prompt', async () => {
-  const { notes, promptSections } = await startAndPrompt(
-    registry({
-      stored: ['anthropic', 'xai'],
-      dead: { xai: xaiRefreshError, anthropic: new Error('OAuth refresh failed for anthropic') },
-      slowMs: { anthropic: 3_100 },
-    }),
-    true,
-    2,
-  );
+test(
+  'a slow check holds back no other result, and a dead login found after the 3 second wait reaches the next prompt',
+  { timeout: 30_000 },
+  async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let endSlowCheck = () => {};
+    /** @type {Promise<void>} */
+    const slowCheck = new Promise((resolve) => {
+      endSlowCheck = resolve;
+    });
+    const { notes, promptSections } = await startAndPrompt(
+      registry({
+        stored: ['anthropic', 'xai'],
+        dead: { xai: xaiRefreshError, anthropic: new Error('OAuth refresh failed for anthropic') },
+        held: { anthropic: slowCheck },
+      }),
+      true,
+      [
+        async (prompted) => {
+          let waits = true;
+          void prompted.then(() => {
+            waits = false;
+          });
+          await nextTurn();
+          t.mock.timers.tick(2_999);
+          await nextTurn();
+          assert.ok(waits, 'the prompt waits 3 seconds for a slow check');
+          t.mock.timers.tick(1);
+          await prompted;
+        },
+        async (prompted) => {
+          endSlowCheck();
+          await prompted;
+        },
+      ],
+    );
 
-  const [first, second] = /** @type {[string, string]} */ (
-    promptSections.map((sections) => deadSection(sections).join('\n'))
-  );
-  assert.match(first, /xai login is dead/);
-  assert.doesNotMatch(first, /anthropic/);
-  assert.match(second, /xai login is dead/);
-  assert.match(second, /anthropic login is dead/);
-  assert.deepEqual(
-    notes.map((note) => note.text.split(':')[0]),
-    ["Pi's xai login is dead", "Pi's anthropic login is dead"],
-  );
-});
+    const [first, second] = /** @type {[string, string]} */ (
+      promptSections.map((sections) => deadSection(sections).join('\n'))
+    );
+    assert.match(first, /xai login is dead/);
+    assert.doesNotMatch(first, /anthropic/);
+    assert.match(second, /xai login is dead/);
+    assert.match(second, /anthropic login is dead/);
+    assert.deepEqual(
+      notes.map((note) => note.text.split(':')[0]),
+      ["Pi's xai login is dead", "Pi's anthropic login is dead"],
+    );
+  },
+);

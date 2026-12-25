@@ -25,6 +25,7 @@ import {
   sharedWriteHint,
   slowdownHint,
 } from '../../extensions/pstack/search-guard.ts';
+import { until } from '../until.mjs';
 
 /** @typedef {(event: object, ctx: object) => unknown} Handler */
 
@@ -586,8 +587,7 @@ test(
     delete env.HEAVY_SLOT;
     const holder = spawn(slot, ['run', 'ALE-1', '--', 'sleep', '30'], { env, detached: true, stdio: 'ignore' });
     try {
-      while (!(existsSync(join(dir, 'lock')) && readFileSync(join(dir, 'lock'), 'utf8').startsWith('ALE-1')))
-        await new Promise((resolve) => setTimeout(resolve, 20));
+      await until(() => existsSync(join(dir, 'lock')) && readFileSync(join(dir, 'lock'), 'utf8').startsWith('ALE-1'));
       const wrapped = heavySlotCommand(`touch ${dir}/edited && npm test`, 2, {
         JOB_RUNNER_HEAVY_SLOT: `'${slot}' run ALE-7`,
       });
@@ -748,10 +748,8 @@ test("a runner lead starts no next dev in a checkout where one runs, found by th
     !result ||
     ('command' in result && (!existsSync('/usr/bin/lockf') || /\n(?:npm run|next) dev$/u.test(result.command)));
   /** @param {number | undefined} pid */
-  const started = async (pid) => {
-    while (!spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).stdout.includes('next'))
-      await new Promise((resolve) => setTimeout(resolve, 20));
-  };
+  const started = (pid) =>
+    until(() => spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).stdout.includes('next'));
   const servers = [serve('next-server (v15.5.4)', join(checkout, 'web'))];
   try {
     assert.deepEqual(guard('next dev -p 3001 & next dev -p 3002 & wait', other), { reason: nextDevTwiceHint });
@@ -832,7 +830,7 @@ test(
       const [a, b] = ['npm run dev', 'touch edited && npm run dev'].map(guarded);
       assert.ok(a && b);
       calls.push(spawn('bash', ['-c', a], { cwd: checkout, detached: true, stdio: 'ignore' }));
-      while (!lines().length) await new Promise((resolve) => setTimeout(resolve, 20));
+      await until(() => lines().length > 0);
       const second = spawnSync('bash', ['-c', b], { cwd: checkout, encoding: 'utf8' });
       assert.equal(second.status, 75);
       assert.match(
@@ -849,7 +847,7 @@ test(
       );
       const third = guarded('npm run dev');
       calls.push(spawn('bash', ['-c', third], { cwd: checkout, detached: true, stdio: 'ignore' }));
-      while (lines().length < 2) await new Promise((resolve) => setTimeout(resolve, 20));
+      await until(() => lines().length === 2);
       assert.deepEqual(
         lines(),
         ['next dev --turbopack', 'next dev --turbopack'],

@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { setTimeout as delay } from 'node:timers/promises';
 import { parseJson } from '../../scripts/json.mjs';
 import { FIXTURE_KEY, FIXTURE_USAGE } from './provider.mjs';
 
 /** @typedef {{prompt_tokens: number, completion_tokens: number, total_tokens: number, prompt_tokens_details?: {cached_tokens: number}, completion_tokens_details?: {reasoning_tokens: number}}} WireUsage */
-/** @typedef {Omit<import('./provider.mjs').ScriptStep & {model: string}, 'reply'> & {usage?: WireUsage, finishReason?: 'length', reply: import('./provider.mjs').ScriptStep['reply'] | {kind: 'failure'} | {kind: 'partial', updates: {text: string, usage: WireUsage}[]}}} ConcurrentStep */
+/** @typedef {Omit<import('./provider.mjs').ScriptStep & {model: string}, 'reply'> & {usage?: WireUsage, finishReason?: 'length', reply: import('./provider.mjs').ScriptStep['reply'] | {kind: 'failure'}}} ConcurrentStep */
 /** @typedef {{marker: string, steps: ConcurrentStep[]}} ConcurrentRoute */
 /** @param {ConcurrentRoute[]} routes */
 export async function startConcurrentProvider(routes) {
@@ -18,7 +17,6 @@ export async function startConcurrentProvider(routes) {
     for (const step of route.steps) {
       assert.ok(step.model.length > 0 && step.model.length <= 256);
       assert.ok(Buffer.byteLength(JSON.stringify(step.reply)) <= 32768);
-      if (step.reply.kind === 'partial') assert.ok(step.reply.updates.length > 0 && step.reply.updates.length <= 8);
     }
   }
   const scripts = new Map(routes.map((route) => [route.marker, { steps: route.steps, next: 0 }]));
@@ -85,7 +83,6 @@ export async function startConcurrentProvider(routes) {
         state.retainedBytes += bytes;
         state.decodedRequests.push(payload);
         state.arrivals.push(marker);
-        let timer;
         const aborted = () => rejectAbort?.(new Error('Concurrent request closed'));
         /** @type {((reason: Error) => void) | undefined} */
         let rejectAbort;
@@ -94,15 +91,11 @@ export async function startConcurrentProvider(routes) {
           await Promise.race([
             Promise.resolve().then(() => step.check?.(payload)),
             new Promise((_, reject) => {
-              timer = setTimeout(() => reject(new Error('Concurrent check timeout')), 12000);
-            }),
-            new Promise((_, reject) => {
               rejectAbort = reject;
               if (controller.signal.aborted) aborted();
             }),
           ]);
         } finally {
-          clearTimeout(timer);
           controller.signal.removeEventListener('abort', aborted);
         }
         const reply = step.reply;
@@ -111,23 +104,6 @@ export async function startConcurrentProvider(routes) {
           response.writeHead(400, { 'content-type': 'application/json' });
           response.end(JSON.stringify({ error: { message: 'Fixture task failed' } }));
           state.completions.push(marker);
-          return;
-        }
-        if (reply.kind === 'partial') {
-          response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
-          for (const update of reply.updates) {
-            response.write(
-              `data: ${JSON.stringify({
-                id: `partial-${state.requests}`,
-                object: 'chat.completion.chunk',
-                created: 1,
-                model: step.model,
-                choices: [{ index: 0, delta: { role: 'assistant', content: update.text }, finish_reason: null }],
-                usage: update.usage,
-              })}\n\n`,
-            );
-            await delay(50, undefined, { signal: controller.signal });
-          }
           return;
         }
         const calls = reply.kind === 'tools' ? reply.calls : reply.kind === 'tool' ? [reply] : [];
