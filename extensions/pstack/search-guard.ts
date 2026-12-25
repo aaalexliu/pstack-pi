@@ -1,13 +1,13 @@
 import { isToolCallEventType, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, globSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 export const notRunNote =
   'Blocked: nothing in this call ran, not even the steps before the one named here. Fix the command, then run all of it again.';
 export const grepHint =
-  '`grep -r` without `--exclude-dir` walks node_modules and other dependency folders. Use `rg PATTERN [PATH]`, which skips .gitignore matches (add `-uu` to search them), or `git grep` from the repo root. To keep grep, add `--exclude-dir=node_modules`. This is a routine redirect, not a papercut.';
+  '`grep -r` without `--exclude-dir` walks node_modules, .git and other dependency folders, and this one can reach one, or searches a path the guard cannot find. Use `rg PATTERN [PATH]`, which skips .gitignore matches (add `-uu` to search them), or `git grep` from the repo root. To keep grep, name the folders or files to search, or add `--exclude-dir=node_modules`. This is a routine redirect, not a papercut.';
 export const findHint =
   '`find` from `~` or `/` walks the whole home folder or disk. Start from the folder you mean, add `-maxdepth 3` or less, or use `rg --files PATH | rg NAME`. To locate a program, ask `command -v`, `brew --prefix`, or the tool itself. This is a routine redirect, not a papercut.';
 export const osascriptHint =
@@ -120,6 +120,9 @@ const grepLongArgFlags = new Set([
   '--exclude',
   '--exclude-from',
 ]);
+const grepNames = new Set(['grep', 'egrep', 'fgrep', 'ggrep']);
+const dependencyFolders = ['node_modules', '.git'];
+const maxSearchRootsChecked = 200;
 const shells = new Set(['sh', 'bash', 'zsh', 'dash']);
 const gitArgOptions = new Set([
   '-C',
@@ -391,12 +394,17 @@ function stripPrefixes(words: Word[]): Word[] {
   }
 }
 
-function grepIsUnboundedRecursive(args: Word[]): boolean {
+function recursiveGrepRoots(args: Word[]): string[] | undefined {
   let recursive = false;
+  let patternInFlag = false;
+  const operands: string[] = [];
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!.text;
-    if (arg === '--') break;
-    if (arg.startsWith('--exclude-dir')) return false;
+    if (arg === '--') {
+      operands.push(...args.slice(index + 1).map((word) => word.text));
+      break;
+    }
+    if (arg.startsWith('--exclude-dir')) return undefined;
     if (arg === '--recursive' || arg === '--dereference-recursive' || arg === '--directories=recurse') {
       recursive = true;
       continue;
@@ -407,22 +415,75 @@ function grepIsUnboundedRecursive(args: Word[]): boolean {
       continue;
     }
     if (arg.startsWith('--')) {
+      patternInFlag ||= /^--(?:regexp|file)(?:=|$)/u.test(arg);
       if (grepLongArgFlags.has(arg)) index++;
       continue;
     }
-    if (!arg.startsWith('-') || arg === '-') continue;
+    if (!arg.startsWith('-') || arg === '-') {
+      operands.push(arg);
+      continue;
+    }
     for (let position = 1; position < arg.length; position++) {
       const flag = arg.charAt(position);
       if (flag === 'r' || flag === 'R') recursive = true;
       if (grepArgFlags.has(flag)) {
         const value = arg.slice(position + 1) || args[index + 1]?.text;
         if (flag === 'd' && value === 'recurse') recursive = true;
+        patternInFlag ||= flag === 'e' || flag === 'f';
         if (position === arg.length - 1) index++;
         break;
       }
     }
   }
-  return recursive;
+  if (!recursive) return undefined;
+  const roots = patternInFlag ? operands : operands.slice(1);
+  return roots.length ? roots : ['.'];
+}
+
+function isFolder(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function searchRoots(operand: string, cwd: string | undefined, home: string): string[] | undefined {
+  const expanded = expandHome(operand, home);
+  if (expanded === undefined || /[$`]/u.test(expanded)) return undefined;
+  if (!expanded.startsWith('/') && cwd === undefined) return undefined;
+  const from = cwd ?? '/';
+  if (!/[*?[{]/u.test(expanded)) return [resolve(from, expanded)];
+  const matches = globSync(expanded, { cwd: from }).slice(0, maxSearchRootsChecked);
+  return matches.length ? matches.map((match) => resolve(from, match)) : undefined;
+}
+
+function holdsDependencyFolder(folder: string): boolean {
+  const holdsOne = (inside: string): boolean => dependencyFolders.some((name) => isFolder(join(inside, name)));
+  if (dependencyFolders.includes(basename(folder)) || holdsOne(folder)) return true;
+  try {
+    return readdirSync(folder, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .slice(0, maxSearchRootsChecked)
+      .some((entry) => holdsOne(join(folder, entry.name)));
+  } catch {
+    return true;
+  }
+}
+
+function reachesDependencyFolder(root: string): boolean {
+  if (isFolder(root)) return holdsDependencyFolder(root);
+  return !existsSync(root);
+}
+
+function grepReachesDependencyFolder(words: Word[], args: Word[], cwd: string | undefined, home: string): boolean {
+  const operands = recursiveGrepRoots(args);
+  if (!operands) return false;
+  if (words.some((word) => base(word.text) === 'xargs')) return true;
+  return operands.some((operand) => {
+    const roots = searchRoots(operand, cwd, home);
+    return roots === undefined || roots.some(reachesDependencyFolder);
+  });
 }
 
 function expandHome(path: string, home: string): string | undefined {
@@ -714,11 +775,7 @@ export function searchGuardReason(
         }
         continue;
       }
-      if (
-        (name === 'grep' || name === 'egrep' || name === 'fgrep' || name === 'ggrep') &&
-        grepIsUnboundedRecursive(args)
-      )
-        return grepHint;
+      if (grepNames.has(name) && grepReachesDependencyFolder(item.words, args, current, home)) return grepHint;
       if ((name === 'find' || name === 'gfind') && findIsHomeWide(args, current, home)) return findHint;
       if (name === 'osascript') return osascriptHint;
       if (noMerge && name === 'gh' && ghMerges(args)) return mergeHint;
