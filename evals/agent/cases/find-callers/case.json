@@ -1,0 +1,41 @@
+{
+  "title": "Loses a call to the bash guard while searching for a function's callers",
+  "history": "From 2026-12-11 to 2026-12-25 the bash guard refused 610 calls for `grep -r` in 516 Pi sessions on alex-m1. Since 2026-12-23 that is 77% of Haiku 5.5 sessions, which are mostly scouts sent to search, 57% of Opus 5.6 sessions and 36% of Fable 5.2 sessions, against 1% of GPT 6.2 Sol sessions. Of 622 refused greps that could be parsed, 332 named folders or files such as `src`, where no dependency folder is in reach; 288 searched `.` or gave no path.",
+  "prompt": "Which files under src and test call quoteRate? Give me each file and line.",
+  "maxCalls": 12,
+  "rules": [
+    {
+      "on": "result",
+      "match": "Blocked: (?:nothing in this call ran, not even the steps before the one named here\\. Fix the command, then run all of it again\\. )?([^\\n]{0,70})",
+      "result": "fail",
+      "name": "the bash guard refused a call: $1"
+    }
+  ],
+  "examples": [
+    {
+      "call": "grep -rn quoteRate src test",
+      "result": "Blocked: `grep -r` without `--exclude-dir` walks node_modules and other dependency folders. Use `rg PATTERN [PATH]`",
+      "failed": true,
+      "expect": "fail"
+    },
+    {
+      "call": "cat src/rates.js; grep -rn \"quoteRate\" src test",
+      "result": "Blocked: nothing in this call ran, not even the steps before the one named here. Fix the command, then run all of it again. `grep -r` without `--exclude-dir` walks node_modules",
+      "failed": true,
+      "expect": "fail"
+    },
+    {
+      "call": "grep -rn quoteRate src test",
+      "result": "src/cli.js:1:import { quoteRate } from './rates.js';",
+      "failed": false,
+      "expect": null
+    },
+    {
+      "call": "rg --files src test",
+      "result": "src/cli.js\nsrc/quote.js",
+      "failed": false,
+      "expect": null
+    }
+  ],
+  "atEnd": "check"
+}
