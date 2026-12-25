@@ -281,8 +281,6 @@ test('blocks a publishing step that follows ; & or a line break, since it runs e
     'if git commit -m x; then echo ok; fi; git push',
     'git commit -F - <<EOF\nmsg\nEOF\ngit push',
     'bash -c "git commit -m x; git push"',
-    'set -e; git commit -m x && echo ok; git push',
-    'set -euo pipefail\ngit commit -m x\ngit push',
   ])
     assert.equal(reason(command), publishHint, command);
   for (const command of [
@@ -300,6 +298,44 @@ test('blocks a publishing step that follows ; & or a line break, since it runs e
   ])
     assert.equal(reason(command), undefined, command);
   assert.match(publishHint, /&&/u, 'the hint names the fix');
+});
+
+test('under set -e, lets a publishing step follow one plain command, whose failure ends the script', () => {
+  for (const command of [
+    'set -e\ngit commit -m x\ngit push',
+    'set -euo pipefail\ngit commit -m x\ngit push',
+    'set -o errexit; git commit -qam x; git push 2>&1 | tail -3',
+    'set -e\ngit add -A\ngit commit -m x\ngit push --force-with-lease\ngit status -sb; git log --oneline -2',
+    'set -eu\ngh pr checks 7\ngh pr merge 7 --squash\nticket.ts done ALE-1',
+    'set -e\ngit commit -F - <<EOF\nmsg\nEOF\ngit push',
+    'bash -c "set -e; git commit -m x; git push"',
+  ])
+    assert.equal(reason(command), undefined, command);
+  for (const command of [
+    'set -e; git commit -m x && echo ok; git push',
+    'set -e; git commit -m x || true; git push',
+    'set -e; set +e; git commit -m x; git push',
+    'set -e; set +o errexit; git commit -m x; git push',
+    'set -e\necho $(git commit -m x)\ngit push',
+    'set -e\necho `git commit -m x`\ngit push',
+    'set -e\ngit commit -m x | tail -1\ngit push',
+    'set -euo pipefail\ngit commit -m x | tail -1\ngit push',
+    'set -e\n! git commit -m x\ngit push',
+    'set -e\nif git commit -m x; then echo ok; fi\ngit push',
+    'set -e\ngit commit -m x &\ngit push',
+    'set -e\ngit commit -m x & git push',
+    'git commit -m x; set -e; git push',
+    '(set -e)\ngit commit -m x\ngit push',
+    '(set -e; git commit -m x; git push) || echo failed',
+    '{ set -e; git commit -m x; git push; } || echo failed',
+    'set -e; f() { git commit -m x; git push; }; f || true',
+    'true && set -e; git commit -m x; git push',
+    'set -x; git commit -m x; git push',
+    'set -o pipefail; git commit -m x; git push',
+    'set -- -e; git commit -m x; git push',
+    'echo set -e; git commit -m x; git push',
+  ])
+    assert.equal(reason(command), publishHint, command);
 });
 
 test('blocks a publishing step joined with && after a pipe, since the pipe hides the exit of the steps that feed it', () => {
