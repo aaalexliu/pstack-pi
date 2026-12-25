@@ -133,6 +133,7 @@ const gitArgOptions = new Set([
 const stashCommandsLeavingListAlone = new Set(['list', 'show', 'create']);
 const separatorsIgnoringFailure = new Set([';', '\n', '&']);
 const blockOpeners = new Set(['then', 'do', 'else', 'elif']);
+const wordsErrexitDoesNotStopAt = new Set([...prefixWords, 'fi', 'done', 'esac', ')', 'set']);
 
 function base(word: string): string {
   return word.slice(word.lastIndexOf('/') + 1);
@@ -504,6 +505,30 @@ function hasLinkedWorktrees(dir: string, gitOptions: string[] = []): boolean {
   return result.stdout.split('\n').filter((line) => line.startsWith('worktree ')).length > 1;
 }
 
+function errexitAfter(args: Word[], was: boolean, unconditional: boolean): boolean {
+  let now = was;
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!.text;
+    if (!/^[-+][A-Za-z]+$/u.test(arg)) break;
+    const takesName = arg.endsWith('o');
+    const named = takesName ? args[++index]?.text : undefined;
+    const flags = takesName ? arg.slice(1, -1) : arg.slice(1);
+    if (named === 'errexit' || flags.includes('e')) now = arg.startsWith('-') && unconditional;
+  }
+  return now;
+}
+
+function stopsScriptOnFailure(step: Item | undefined, before: Item | undefined): boolean {
+  if (step?.kind !== 'command' || before?.kind === 'childShell') return false;
+  if (step.pipesOutput || step.inChildShell || runsAfterAndOr(step)) return false;
+  const first = step.words[0]!.text;
+  if (wordsErrexitDoesNotStopAt.has(first) || /^[A-Za-z_][A-Za-z0-9_]*=/u.test(first)) return false;
+  return !step.words.some((word) => /^(?:[{(]|.*\(\))$/u.test(word.text));
+}
+
+const runsAfterAndOr = (item: { separatorBefore: string }): boolean =>
+  item.separatorBefore === '&&' || item.separatorBefore === '||';
+
 function ghMerges(args: Word[]): boolean {
   const words = args
     .filter((arg, index) => !arg.text.startsWith('-') && !['-R', '--repo'].includes(args[index - 1]?.text ?? ''))
@@ -674,15 +699,16 @@ export function searchGuardReason(
 ): string | undefined {
   const noMerge = env.JOB_RUNNER_NO_MERGE === '1';
   const inLeadSession = !!env.JOB_RUNNER_HEAVY_SLOT;
-  const visit = (items: Item[], start: string | undefined): string | undefined => {
+  const visit = (items: Item[], start: string | undefined, ownProcess: boolean): string | undefined => {
     let current = start;
     let earlier = false;
     let opened = false;
     let pipedIn = false;
     let pipeHidFailure = false;
-    for (const item of items) {
+    let errexit = false;
+    for (const [index, item] of items.entries()) {
       if (item.kind === 'childShell') {
-        const reason = visit(item.items, current);
+        const reason = visit(item.items, current, false);
         if (reason) return reason;
         earlier = true;
         continue;
@@ -705,11 +731,17 @@ export function searchGuardReason(
         if (!item.inChildShell) current = changeDirectory(args, current, home);
         continue;
       }
+      if (name === 'set') {
+        const unconditional =
+          ownProcess && head === item.words[0] && !guarded && !item.inChildShell && !runsAfterAndOr(item);
+        errexit = errexitAfter(args, errexit, unconditional);
+        continue;
+      }
       if (shells.has(name)) {
         const flag = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/u.test(arg.text));
         const script = flag === -1 ? undefined : args[flag + 1]?.text;
         if (script !== undefined) {
-          const reason = visit(parseScript(script, 0).items, current);
+          const reason = visit(parseScript(script, 0).items, current, true);
           if (reason) return reason;
         }
         continue;
@@ -731,12 +763,14 @@ export function searchGuardReason(
         (name === 'git' && args[gitSubcommandIndex(args)]?.text === 'push') ||
         (name === 'gh' && ghMerges(args)) ||
         (name === 'ticket.ts' && args[0]?.text === 'done');
-      if (publishes && runsAfterFailure) return publishHint;
+      const failureEndsScript =
+        errexit && item.separatorBefore !== '&' && stopsScriptOnFailure(items[index - 1], items[index - 2]);
+      if (publishes && runsAfterFailure && !failureEndsScript) return publishHint;
       if (publishes && runsAfterHiddenFailure) return pipeHint;
     }
     return undefined;
   };
-  return visit(parseScript(command, 0).items, cwd);
+  return visit(parseScript(command, 0).items, cwd, true);
 }
 
 const suiteRunners = new Set(['vitest', 'jest']);
