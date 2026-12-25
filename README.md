@@ -229,7 +229,7 @@ The extension swaps the credential store on Pi's private `modelRegistry.runtime.
 
 In the interactive TUI, each prompt you type asks a small model, in the background, whether it starts a new task. If it does, the extension names the session after the task, such as "Counting markdown files". A follow-up such as "yes, do it" keeps the name. `/resume` lists the name, and the extension sets the terminal title to `<name> - <folder>`, or just the folder before the first name, so cmux and other terminals show it on the tab. This replaces Pi's own `π - <name> - <folder>` title, which Pi writes again after a session starts and after each rename; the extension writes its title after both, and repeats it for 5 seconds after a start, since other extensions can hold Pi's title back. While the agent works, a braille spinner leads the title, as in Pi's `titlebar-spinner.ts` example. Do not also load that example: it writes `π - <name> - <folder>` back when each run ends.
 
-- The model is Claude Haiku 5.5 when the session model is Anthropic and Haiku has a login. Otherwise it is the session model. The request holds the current name, the last 800 characters of the previous assistant reply, and the first 1,500 characters of your message.
+- The model is Claude Haiku 5.5 when the session's provider lists it with a login, as Anthropic does and as a hub that serves Claude models under its own provider name does. Otherwise it is the session model. The request holds the current name, the last 800 characters of the previous assistant reply, and the first 1,500 characters of your message.
 - Each typed prompt costs one extra model call. Pi warns that Anthropic bills third-party use of a Claude subscription as extra usage, per token.
 - A name you set with `/name` stays until it is cleared. A resumed session keeps renaming only if this extension set its name.
 - Print, JSON, and RPC runs and subagent children never call the model.
@@ -239,7 +239,7 @@ In the interactive TUI, each prompt you type asks a small model, in the backgrou
 
 When a run ends in the interactive TUI and you then do nothing for three minutes, the same delay Claude Code uses, the recap extension adds a dim `※ recap:` line to the transcript. It says in under 40 words what the task was, where it stands, and the next step, if any. The line stays in the session file, but the model never sees it. Run `/recap` to write one now.
 
-- The model choice matches session titles: Claude Haiku 5.5 on Anthropic sessions with a Haiku login, otherwise the session model.
+- The model choice matches session titles: the session provider's Claude Haiku 5.5 when it lists one with a login, otherwise the session model.
 - The request holds the session name and the newest 12,000 characters of the conversation: your prompts, the assistant's text, each tool call's name and input, and the output of failed tool calls. It leaves out thinking and other tool output.
 - Typing, a `!` command, or a new run cancels a pending recap, including one the model is still writing. A run with nothing new since the last recap gets none.
 - Print, JSON, and RPC runs and subagent children never start the timer.
