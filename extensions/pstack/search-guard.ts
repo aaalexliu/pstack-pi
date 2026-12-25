@@ -666,6 +666,31 @@ export function launchGuard(
   };
 }
 
+const softResetGuard = `git() {
+  local i arg soft='' base=HEAD status=0
+  for ((i = 1; i <= $#; i++)); do [ "\${!i}" != reset ] || break; done
+  for arg in "\${@:i+1}"; do case $arg in --soft) soft=yes ;; -*) ;; *) base=$arg ;; esac; done
+  case $soft:$base in
+    :* | yes:ORIG_HEAD | yes:HEAD@*) ;;
+    *) command git "\${@:1:i-1}" merge-base --is-ancestor "$base" HEAD 2>/dev/null || status=$? ;;
+  esac
+  if [ $status = 1 ]; then
+    printf '%s\\n' "Blocked: this git reset --soft did not run; the steps before it did. $base has commits this branch does not contain, and your files predate them, so the next commit would undo them. To move the branch onto $base, commit and run: git rebase $base. To squash the branch, run: git reset --soft \\$(git merge-base HEAD $base). This is a routine redirect, not a papercut." >&2
+    return 1
+  fi
+  command git "$@"
+}`;
+
+function softResetCommand(command: string): string | undefined {
+  const resets = commandsIn(command).some(
+    ([head, ...args]) =>
+      base(head.text) === 'git' &&
+      args[gitSubcommandIndex(args)]?.text === 'reset' &&
+      args.some((arg) => arg.text === '--soft'),
+  );
+  return resets ? `${softResetGuard}\n${command}` : undefined;
+}
+
 export function searchGuardReason(
   command: string,
   cwd: string,
@@ -988,6 +1013,7 @@ export function registerSearchGuard(pi: ExtensionAPI): void {
     const launched = launchGuard(event.input.command, ctx.cwd);
     if (launched && 'reason' in launched) return { block: true, reason: `${notRunNote} ${launched.reason}` };
     if (launched) event.input.command = launched.command;
+    event.input.command = softResetCommand(event.input.command) ?? event.input.command;
     const slotted = heavySlotCommand(event.input.command, event.input.timeout);
     if (slotted) event.input.command = slotted;
   });
