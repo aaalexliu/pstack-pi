@@ -59,7 +59,7 @@ First try to drop an export only a test uses. If the test needs it, add it to `.
 - **Field leak or shallow module**: find how callers use the module and hide the rest behind a narrow interface, all at once, not one export at a time.
 - **Wide directory**: group the files by what they are for. Do not make a folder for one file.
 - **Long file**: split it where its parts stop sharing state.
-- **Time in test**: wait for the thing the test waits for, such as an event, a process exit or a file, or pass the clock in and let the test set it.
+- **Time in test**: wait for the thing the test waits for, such as an event, a process exit or a file, or pass the clock in and let the test set it. To poll for a state, call `until` in `tests/until.mjs`. To prove a run did a thing at once, check what it printed or did, not how long it took.
 
 Never add a finding to the list to get past the check. CI runs `scripts/check-suppressions.mjs`, which counts what the list names for each kind of finding, each module of a cycle or tangle counting as one, and fails a count above `main`'s. So a new finding passes only when you fix an old one of its kind in the same pull request. After you fix a listed finding, run `npm run deslop:allow` to drop it: `npm run deslop` fails while the list names a finding that is gone.
 

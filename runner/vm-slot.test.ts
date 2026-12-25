@@ -14,7 +14,7 @@ import { createServer, Socket, type AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { setTimeout } from 'node:timers/promises';
+import { until } from '../tests/until.mjs';
 
 const VM_SLOT = path.join(import.meta.dirname, 'vm-slot');
 const thisMac = execFileSync('hostname', ['-s'], { encoding: 'utf8' }).trim();
@@ -27,9 +27,7 @@ const killGroup = (pid: number) => {
     return false;
   }
 };
-const testsEnded = new AbortController();
 after(() => {
-  testsEnded.abort();
   for (const pid of groups) killGroup(pid);
   for (const vms of vmFolders)
     for (const vm of readdirSync(vms).filter((f) => f.endsWith('.vm')))
@@ -52,7 +50,8 @@ function setup(bootSeconds = 0, localFallbackSlots = 1) {
   };
   script(
     path.join(dir, 'bin', 'ssh'),
-    `if [ -e '${dir}/sshd' ]; then
+    `case "$*" in *pmset*) echo >> '${dir}/host-checks' ;; esac
+if [ -e '${dir}/sshd' ]; then
   exec /usr/bin/ssh -F /dev/null -i '${dir}/key' -o IdentitiesOnly=yes -o HostName=127.0.0.1 -o Port="$(cat '${dir}/sshd')" \\
     -o HostKeyAlias=vm-host -o UserKnownHostsFile='${dir}/known_hosts' "$@"
 fi
@@ -65,6 +64,10 @@ if [ -e '${dir}/down' ]; then echo "ssh: connect to host $1 port 22: Operation t
 shift
 PATH='${remote}':/usr/bin:/bin exec /bin/zsh -fc "$*"
 `,
+  );
+  script(
+    path.join(dir, 'bin', 'lockf'),
+    `[ "$*" != '-s -t 0 9' ] || echo >> '${dir}/slot-tries'\nexec /usr/bin/lockf "$@"\n`,
   );
   const power = (bin: string, prefix: string) => {
     script(
@@ -223,6 +226,8 @@ esac
     holdStarts: () => writeFileSync(path.join(dir, 'hold-start'), ''),
     letStartsEnd: () => rmSync(path.join(dir, 'hold-start')),
     starting: (vm: string) => existsSync(path.join(vms, `${vm}.starting`)),
+    hostChecks: () => calls('host-checks').length,
+    slotTries: () => calls('slot-tries').length,
     env,
   };
 }
@@ -261,14 +266,14 @@ ForceCommand PATH=${dir}/remote:/usr/bin:/bin exec /bin/zsh -fc "$SSH_ORIGINAL_C
   await until(() => log.includes('Server listening'));
 
   let silent = false;
-  const gaveUpAt: number[] = [];
+  let gaveUp = 0;
   const sockets = new Set<Socket>();
   const heldWhileSilent: [Socket, Buffer][] = [];
   const mute = new Set<Socket>();
   const proxy = createServer((client) => {
     sockets.add(client);
     client.on('close', () => {
-      if (silent) gaveUpAt.push(Date.now());
+      if (silent) gaveUp++;
     });
     client.on('error', () => {});
     if (silent) {
@@ -291,10 +296,9 @@ ForceCommand PATH=${dir}/remote:/usr/bin:/bin exec /bin/zsh -fc "$SSH_ORIGINAL_C
   await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
   writeFileSync(path.join(dir, 'sshd'), String((proxy.address() as AddressInfo).port));
   return {
-    gaveUpAt,
+    gaveUp: () => gaveUp,
     silence: () => {
       silent = true;
-      return Date.now();
     },
     speak: () => {
       silent = false;
@@ -310,12 +314,11 @@ ForceCommand PATH=${dir}/remote:/usr/bin:/bin exec /bin/zsh -fc "$SSH_ORIGINAL_C
   };
 }
 
-const FIRST_AWAY_CHECK_MS = 1500;
-const MORE_AWAY_CHECKS_MS = 3000;
-const TWO_SWAP_CHECKS_MS = 5000;
+const GIVES_UP_WITHIN_MS = 30_000;
 
-async function until(check: () => boolean) {
-  while (!check()) await setTimeout(20, undefined, { signal: testsEnded.signal });
+async function twoMore(count: () => number) {
+  const before = count();
+  await until(() => count() >= before + 2);
 }
 
 test(
@@ -333,7 +336,7 @@ test(
     const third = hold('ALE-3');
     await until(() => third.stderr().includes('waits'));
     const callsWhileBothHeld = t.calls();
-    await setTimeout(FIRST_AWAY_CHECK_MS);
+    await twoMore(t.slotTries);
     assert.equal(t.calls(), callsWhileBothHeld, 'the third run used tart while two held slots');
     assert.match(
       third.stderr(),
@@ -471,10 +474,10 @@ test(
       ended = true;
       return result;
     });
-    while (!ended) {
+    await until(() => {
       t.list();
-      await setTimeout(20);
-    }
+      return ended;
+    });
     const failed = await done;
     assert.equal(failed.code, 1);
     assert.match(failed.stderr, /\nvm-slot: ALE-2: tart run vm-slot-1 stopped: Error Domain=VZErrorDomain Code=1 /);
@@ -567,7 +570,7 @@ test(
     await until(() => t.lines().includes('ALE-1 start vm-slot-local-1'));
     const second = t.step('ALE-2', 'true');
     await until(() => second.stderr().includes('waits'));
-    await setTimeout(MORE_AWAY_CHECKS_MS);
+    await twoMore(t.hostChecks);
     assert.match(
       second.stderr(),
       /^vm-slot: ALE-2 holds slot 1 and waits: alex-m5-agent is unreachable over ssh: ssh: connect to host alex-m5-agent port 22: Operation timed out, and every VM slot on this Mac is held: ALE-1 since \d+:\d\d [AP]M \w+\n$/,
@@ -600,7 +603,7 @@ test(
     );
     const fourth = hold('ALE-4');
     await until(() => fourth.stderr().includes('waits'));
-    await setTimeout(MORE_AWAY_CHECKS_MS);
+    await twoMore(t.slotTries);
     assert.equal(t.calls('local-calls').match(/^tart run /gm)?.length, 1, 'a second VM booted on this Mac');
     t.release('ALE-3');
     await until(() => t.lines().includes('ALE-4 start vm-slot-local-1'));
@@ -640,7 +643,7 @@ test(
     writeFileSync(path.join(t.dir, 'down'), '');
     const run = t.step('ALE-1', 'true');
     await until(() => run.stderr().includes('unreachable'));
-    await setTimeout(MORE_AWAY_CHECKS_MS);
+    await twoMore(t.hostChecks);
     assert.equal(
       run.stderr(),
       'vm-slot: ALE-1 holds slot 1 and waits: alex-m5-agent is unreachable over ssh: ssh: connect to host alex-m5-agent port 22: Operation timed out\n',
@@ -659,13 +662,10 @@ test(
     const t = setup(0, 0);
     const host = await realSshHost(t.dir);
     try {
-      const start = host.silence();
+      host.silence();
       const run = t.step('ALE-1', 'true');
-      await until(() => host.gaveUpAt.length > 0 && run.stderr().includes('unreachable'));
-      assert.ok(
-        host.gaveUpAt[0]! - start < 30_000,
-        `the first check gave up ${host.gaveUpAt[0]! - start} ms after the host went silent`,
-      );
+      await until(() => host.gaveUp() > 0, GIVES_UP_WITHIN_MS);
+      await until(() => run.stderr().includes('unreachable'));
       assert.match(
         run.stderr(),
         /^vm-slot: ALE-1 holds slot 1 and waits: alex-m5-agent is unreachable over ssh: .+\n$/,
@@ -682,7 +682,7 @@ test(
 );
 
 test(
-  'a VM host that goes silent while a VM boots: a boot check gives up within 30 s, and the VM lives through 20 s of it',
+  'a VM host that goes silent while a VM boots: a boot check gives up within 30 s, and the VM lives through a second one doing so',
   opts,
   async () => {
     const t = setup(3);
@@ -690,10 +690,9 @@ test(
     try {
       const run = t.step('ALE-1', 'true');
       await until(() => /^tart run /m.test(t.calls()));
-      const start = host.silence();
-      await until(() => host.gaveUpAt.length > 0 || Date.now() - start > 30_000);
-      assert.ok(host.gaveUpAt.length > 0, 'no tart call gave up in 30 s of silence');
-      await until(() => Date.now() - start > 20_000);
+      host.silence();
+      await until(() => host.gaveUp() > 0, GIVES_UP_WITHIN_MS);
+      await until(() => host.gaveUp() > 1);
       host.speak();
       const result = await run.done;
       assert.equal(result.code, 0, result.stderr);
@@ -716,11 +715,10 @@ test(
       writeFileSync(path.join(t.dir, 'hold-list'), '');
       const run = t.step('ALE-1', 'true');
       await until(() => /^tart list /m.test(t.calls()));
-      const start = host.silence();
+      host.silence();
       rmSync(path.join(t.dir, 'hold-list'));
-      await until(() => host.gaveUpAt.length > 0 || Date.now() - start > 30_000);
-      assert.ok(host.gaveUpAt.length > 0, 'tart list did not give up in 30 s of silence');
-      await until(() => Date.now() - start > 20_000);
+      await until(() => host.gaveUp() > 0, GIVES_UP_WITHIN_MS);
+      await until(() => host.gaveUp() > 1);
       host.speak();
       const result = await run.done;
       assert.equal(result.code, 0, result.stderr);
@@ -744,7 +742,7 @@ test(
     writeFileSync(path.join(t.dir, 'local-swapins'), '30K');
     writeFileSync(path.join(t.dir, 'down'), '');
     await until(() => run.stderr().includes('this Mac swaps'));
-    await setTimeout(TWO_SWAP_CHECKS_MS);
+    await twoMore(t.hostChecks);
     assert.equal(t.calls() + t.calls('local-calls'), '', 'tart ran while both Macs were busy');
     writeFileSync(path.join(t.dir, 'local-swapins'), '1K');
     assert.equal((await run.done).code, 0);
