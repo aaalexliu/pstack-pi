@@ -4,7 +4,8 @@ import test from 'node:test';
 import { checkContent, expectedPackFiles } from '../../scripts/check-content.mjs';
 import { contentFixture, skillText } from '../content/fixture.mjs';
 import { dirname, join } from 'node:path';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { sha256 } from '../../scripts/sync-upstream.mjs';
 
@@ -162,6 +163,20 @@ test('real Pi loads the packed package and settles with fixture text and usage',
       shasum: run.pack.shasum,
     }),
   );
+});
+
+test('the pinned Pi runs when another pi is first on PATH', async (t) => {
+  const bin = await mkdtemp(join(tmpdir(), 'other-pi-'));
+  const callerPath = process.env.PATH;
+  t.after(async () => {
+    process.env.PATH = callerPath;
+    await rm(bin, { recursive: true });
+  });
+  await writeFile(join(bin, 'pi'), '#!/bin/sh\necho 1.11.0\n', { mode: 0o755 });
+  process.env.PATH = `${bin}:${callerPath}`;
+  const run = await runPiSmoke({ discoverResources: true });
+  assertClean(run);
+  assert.equal(run.process.version, '1.5.2');
 });
 
 test('smoke rejects wrong terminal text without a timeout', async () => {
