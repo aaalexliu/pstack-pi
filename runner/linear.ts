@@ -2,7 +2,6 @@ import type { Config } from './config.ts';
 import { transport, type Fetch, type Gql } from './linear-api.ts';
 import { commentCreate, commentUpdate, issueUpdate, reactionCreate } from './linear-writes.ts';
 import { marks } from './marks.ts';
-import { newMemory, type Memory } from './memory.ts';
 import { timers } from './timers.ts';
 
 export type Comment = {
@@ -231,7 +230,9 @@ async function moveTo(config: Config, gql: Gql, id: string, state: string, unass
     throw new Error(`Linear did not move ${id} to ${state}`);
 }
 
-function alexLookup(config: Config, gql: Gql, memory: Pick<Memory, 'alex'>) {
+type RemembersAlex = { alex: { id: string; displayName: string } | undefined };
+
+function alexLookup(config: Config, gql: Gql, memory: RemembersAlex) {
   return async () => {
     memory.alex ??= (
       await gql<{ users: { nodes: { id: string; displayName: string }[] } }>(
@@ -244,7 +245,7 @@ function alexLookup(config: Config, gql: Gql, memory: Pick<Memory, 'alex'>) {
   };
 }
 
-export function linearClient(config: Config, fetchFn: Fetch, memory: Pick<Memory, 'alex'> = newMemory()) {
+export function linearClient(config: Config, fetchFn: Fetch, memory: RemembersAlex = { alex: undefined }) {
   const gql = transport(config, fetchFn);
   const user = alexLookup(config, gql, memory);
   const assign = async (id: string, assigneeId: string | null) => {
