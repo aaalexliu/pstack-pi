@@ -27,15 +27,15 @@ function handler() {
 
 const onResult = handler();
 
-/** @param {string} command */
-async function runRealBashThenHook(command) {
+/** @param {string} command @param {string} [toolName] */
+async function runRealBashThenHook(command, toolName = 'bash') {
   const cwd = await mkdtemp(join(tmpdir(), 'bash-head-tail-'));
   try {
     const tool = createBashTool(cwd);
     const before = /** @type {Result} */ (await tool.execute('call', { command }));
     const event = {
       type: 'tool_result',
-      toolName: 'bash',
+      toolName,
       toolCallId: 'call',
       input: { command },
       content: before.content,
@@ -129,20 +129,10 @@ test('short output passes through unchanged', async () => {
   assert.equal(after, undefined);
 });
 
-test('other tools pass through unchanged', async () => {
-  const result = await onResult(
-    {
-      type: 'tool_result',
-      toolName: 'read',
-      toolCallId: 'call',
-      input: { path: 'x' },
-      content: [{ type: 'text', text: 'x' }],
-      details: { truncation: { truncated: true }, fullOutputPath: '/nope' },
-      isError: false,
-    },
-    { cwd: tmpdir() },
-  );
-  assert.equal(result, undefined);
+test('another tool whose result looks like cut bash output passes through unchanged', async () => {
+  const { before, after } = await runRealBashThenHook('seq 1 3000', 'read');
+  assert.ok(before.details.truncation.truncated);
+  assert.equal(after, undefined);
 });
 
 test('a missing full output file leaves the result alone', async () => {
