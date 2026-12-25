@@ -122,7 +122,6 @@ const grepLongArgFlags = new Set([
 ]);
 const grepNames = new Set(['grep', 'egrep', 'fgrep', 'ggrep']);
 const dependencyFolders = ['node_modules', '.git'];
-const maxSearchRootsChecked = 200;
 const maxSubfoldersChecked = 1000;
 const shells = new Set(['sh', 'bash', 'zsh', 'dash']);
 const gitArgOptions = new Set([
@@ -449,61 +448,11 @@ function isFolder(path: string): boolean {
   }
 }
 
-function braceAlternatives(word: string): string[] | undefined {
-  const open = word.indexOf('{');
-  if (open === -1) return [word];
-  const close = word.indexOf('}', open);
-  const inner = close === -1 ? '' : word.slice(open + 1, close);
-  if (!inner.includes(',') || inner.includes('{')) return undefined;
-  const rest = braceAlternatives(word.slice(close + 1));
-  return rest && inner.split(',').flatMap((part) => rest.map((tail) => word.slice(0, open) + part + tail));
-}
-
-function namesMatching(folder: string, pattern: string): string[] {
-  const body = pattern
-    .replace(/[.+^$()|\\{}]/gu, '\\$&')
-    .replaceAll('*', '[^/]*')
-    .replaceAll('?', '[^/]');
-  const matches = new RegExp(`^${body}$`, 'u');
-  const hidden = pattern.startsWith('.');
-  try {
-    return readdirSync(folder).filter((name) => (hidden || !name.startsWith('.')) && matches.test(name));
-  } catch {
-    return [];
-  }
-}
-
-function pathsMatching(pattern: string): string[] {
-  let found = ['/'];
-  for (const segment of pattern.split('/').filter(Boolean)) {
-    const next = (folder: string): string[] =>
-      /[*?]/u.test(segment)
-        ? namesMatching(folder, segment).map((name) => join(folder, name))
-        : [join(folder, segment)];
-    found = found.flatMap(next);
-    if (found.length > maxSearchRootsChecked) return [];
-  }
-  return found.filter((path) => existsSync(path));
-}
-
-function rootsOfWord(word: string, cwd: string | undefined, home: string): string[] | undefined {
-  const expanded = expandHome(word, home);
-  if (expanded === undefined || /[$`[\]]/u.test(expanded)) return undefined;
-  if (!expanded.startsWith('/') && cwd === undefined) return undefined;
-  const path = resolve(cwd ?? '/', expanded);
-  if (!/[*?]/u.test(path)) return [path];
-  const matches = pathsMatching(path);
-  return matches.length ? matches : undefined;
-}
-
-function searchRoots(operand: string, cwd: string | undefined, home: string): string[] | undefined {
-  const roots: string[] = [];
-  for (const word of braceAlternatives(operand) ?? [undefined]) {
-    const found = word === undefined ? undefined : rootsOfWord(word, cwd, home);
-    if (!found) return undefined;
-    roots.push(...found);
-  }
-  return roots;
+function searchRoot(operand: string, cwd: string | undefined, home: string): string | undefined {
+  const expanded = expandHome(operand, home);
+  if (expanded === undefined || (!expanded.startsWith('/') && cwd === undefined)) return undefined;
+  const root = resolve(cwd ?? '/', expanded);
+  return /[$`*?[\]{}]/u.test(root) ? undefined : root;
 }
 
 function holdsDependencyFolder(folder: string): boolean {
@@ -527,8 +476,8 @@ function grepReachesDependencyFolder(words: Word[], args: Word[], cwd: string | 
   if (!operands) return false;
   if (words.some((word) => base(word.text) === 'xargs')) return true;
   return operands.some((operand) => {
-    const roots = searchRoots(operand, cwd, home);
-    return roots === undefined || roots.some((root) => reachesDependencyFolder(root, home));
+    const root = searchRoot(operand, cwd, home);
+    return root === undefined || reachesDependencyFolder(root, home);
   });
 }
 
