@@ -200,9 +200,8 @@ function parseScript(command: string, start: number, closer?: ')' | '`'): Parsed
         backgroundsList: (backgroundsSteps && !onlyChangedFolder) || (separator === '&' && closesGroupInList),
         pipesOutput: pipes,
       });
-    if (backgroundsSteps)
-      for (const item of items.slice(listStart)) if (item.kind === 'command') item.inChildShell = true;
-    const changesFolder = first === 'cd' && !piped && separator === '&&';
+    if (backgroundsSteps) items.push({ kind: 'childShell', items: items.splice(listStart) });
+    const changesFolder = first === 'cd' && words[1]?.text !== '-' && !piped && separator === '&&';
     words = [];
     piped = pipes;
     if (pipes) {

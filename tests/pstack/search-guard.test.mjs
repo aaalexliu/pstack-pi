@@ -258,6 +258,8 @@ test('blocks an && or || list that ends in &, since the shell sends the whole li
     'cd app && npm run build && nohup ./run.sh > log 2>&1 &',
     'npm run build && cd app && nohup ./run.sh > log 2>&1 &',
     'cd app || nohup ./run.sh > log 2>&1 &',
+    'cd - && nohup ./run.sh > log 2>&1 &',
+    'pushd app && nohup ./run.sh > log 2>&1 &',
     'cd app | cat && nohup ./run.sh > log 2>&1 &',
     'ls | cd app && nohup ./run.sh > log 2>&1 &',
     'echo cd && nohup ./run.sh > log 2>&1 &',
@@ -691,6 +693,25 @@ test('a cd that goes to the background with its job does not move the steps afte
     assert.deepEqual(launchGuard(`cd tools && ${job}\nnpm run dev`, dir, home, env), refused);
     assert.equal(launchGuard(`cd tools; ${job}; npm run dev`, dir, home, env), undefined);
     assert.equal(launchGuard('cd tools && npm run dev', dir, home, env), undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a job that goes to the background after cd is read in the folder cd names', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'background-cd-')));
+  const file = join(dir, 'backpressure');
+  const env = { ...lead, JOB_RUNNER_BACKPRESSURE: file };
+  mkdirSync(join(dir, 'app'));
+  writeFileSync(join(dir, 'package.json'), '{"scripts":{}}');
+  writeFileSync(join(dir, 'app', 'package.json'), '{"scripts":{"dev":"next dev"}}');
+  writeFileSync(file, 'swap-ins 900,000 pages a minute\n');
+  try {
+    const refused = { reason: slowdownHint('`next dev`', 'swap-ins 900,000 pages a minute', file) };
+    assert.deepEqual(launchGuard('cd app && npm run dev', dir, home, env), refused);
+    assert.deepEqual(launchGuard('cd app && nohup npm run dev > dev.log 2>&1 & echo $!', dir, home, env), refused);
+    assert.deepEqual(launchGuard('cd app && nohup npm run dev > dev.log 2>&1 &\nsleep 2', dir, home, env), refused);
+    assert.equal(launchGuard('cd app && nohup ./run.sh > log 2>&1 & echo $!; npm run dev', dir, home, env), undefined);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
