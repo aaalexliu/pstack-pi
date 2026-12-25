@@ -6,17 +6,12 @@ export type Fetch = typeof fetch;
 export type Gql = <T>(query: string, variables: Record<string, unknown>) => Promise<T>;
 type Answer<T> = { data?: T; errors?: { extensions?: { code?: string } }[] };
 
-async function send<T>(
-  fetchFn: Fetch,
-  token: string,
-  body: Record<string, unknown>,
-  signal?: ReturnType<typeof limit>,
-) {
+async function send<T>(fetchFn: Fetch, token: string, body: Record<string, unknown>) {
   const res = await fetchFn('https://api.linear.app/graphql', {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-    ...(signal ? { signal } : {}),
+    signal: limit(timers.linearCall),
   });
   return { res, body: (await res.json()) as Answer<T> };
 }
@@ -44,5 +39,5 @@ export const routineTransport =
   (linearTokenCommand: string, fetchFn: Fetch): Gql =>
   async <T>(query: string, variables: Record<string, unknown>) => {
     const token = routineTokenCommand(linearTokenCommand);
-    return dataOf(await send<T>(fetchFn, token, { query, variables }, limit(timers.routineCall)));
+    return dataOf(await send<T>(fetchFn, token, { query, variables }));
   };

@@ -92,7 +92,7 @@ export const tokenCommand = counted('tokenCommand', (command: string) =>
 );
 
 export const routineTokenCommand = counted('routineTokenCommand', (command: string) =>
-  execFileSync('/bin/sh', ['-c', command], { encoding: 'utf8', timeout: timers.routineCall }).trim(),
+  execFileSync('/bin/sh', ['-c', command], { encoding: 'utf8', timeout: timers.linearCall }).trim(),
 );
 
 export const scriptTokenCommand = counted('scriptTokenCommand', (env: string, command: string, stderr: string) => [

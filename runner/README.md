@@ -527,7 +527,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | `webhookWindow`: a webhook's timestamp may be 60 s off | `serve` | [#110](https://github.com/aaalexliu/pstack-pi/pull/110): the endpoint is public, so a replay must fail |
 | `rateLimitWait`: on a Linear 429, wait `Retry-After` or 60 s, then try again, with no limit | `transport` | [#107](https://github.com/aaalexliu/pstack-pi/pull/107) |
 | `integrationLink`: a state or assignee change within 2 s after an integration's link is the integration's | `eventsOf` | [#107](https://github.com/aaalexliu/pstack-pi/pull/107): an opened PR looked like a person's move |
-| `routineCall`: 30 s limit on a routine's Linear call and its token command | `routineTransport`, `routineTokenCommand` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) |
+| `linearCall`: 30 s limit on each Linear call, and on a routine's token command | `send`, `routineTokenCommand` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70). [ALE-2127](https://linear.app/aaalexliu/issue/ALE-2127): a call from `transport` had no limit, so one that never answered held the caller for 300 s |
 | `routineSchedule`: `daily HH:MM`, `weekly Mon HH:MM` | `parseSchedule`, `lastDue` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) |
 | `ping`: 10 s limit, then one log line | `ping` | [#220](https://github.com/aaalexliu/pstack-pi/pull/220): a ping must never hold up the runner |
 

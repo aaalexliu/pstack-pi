@@ -344,9 +344,9 @@ test(
   'a Linear call that never answers is given up at the call limit, so ticket show fails and the next poll starts the lead',
   { timeout: 60_000 },
   async (c) => {
-    const usual = timers.routineCall;
-    timers.routineCall = 50 as typeof usual;
-    c.after(() => (timers.routineCall = usual));
+    const usual = timers.linearCall;
+    timers.linearCall = 50 as typeof usual;
+    c.after(() => (timers.linearCall = usual));
     const t = setup([issue(1)]);
     t.printed.expectErrors = true;
     t.faults.push('NoAnswer');

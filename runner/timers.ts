@@ -15,7 +15,7 @@ export const timers = {
   webhookWindow: minutes(1),
   rateLimitWait: (retryAfter: string | null) => seconds(Number(retryAfter) || 60),
   integrationLink: seconds(2),
-  routineCall: seconds(30),
+  linearCall: seconds(30),
   routineSchedule: /^(?:daily|weekly (Sun|Mon|Tue|Wed|Thu|Fri|Sat)) ([01]\d|2[0-3]):([0-5]\d)$/,
   ping: seconds(10),
 };
