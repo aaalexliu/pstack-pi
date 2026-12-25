@@ -43,6 +43,34 @@ jobs:
           npm ci --ignore-scripts
           npm run check
 
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [a, b]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.19.0"
+          cache: npm
+      - run: npm ci
+      - run: npm install --global --ignore-scripts @earendil-works/pi-coding-agent@1.5.2
+      - name: Time the packed suite at each concurrency, five rounds
+        run: |
+          nproc
+          files=$(ls tests/pi/*.test.mjs)
+          for round in 1 2 3 4 5; do
+            for c in serial 2 3 4; do
+              if [ "$c" = serial ]; then flags="--experimental-test-isolation=none --test-concurrency=1"; else flags="--test-concurrency=$c"; fi
+              start=$(date +%s%N)
+              if node --experimental-strip-types --disable-warning=ExperimentalWarning --test $flags $files > out.txt 2>&1; then result=pass; else result=FAIL; grep -E "^not ok|^# (pass|fail)" out.txt | head -20; fi
+              echo "round=$round concurrency=$c $result $(( ($(date +%s%N) - start) / 1000000 )) ms $(grep -E '^# (tests|pass|fail) ' out.txt | tr '\n' ' ')"
+            done
+          done
+
   runner:
     runs-on: ubuntu-latest
     timeout-minutes: 15
