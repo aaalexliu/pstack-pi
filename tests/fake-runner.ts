@@ -296,6 +296,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
   const missingStates = new Set<string>();
   const ops: string[] = [];
   const faults: string[] = [];
+  const linear = { delayMs: 0 };
   writeFileSync(file('token'), 'test-token\n');
   const newestFirst25PerPage = (all: (FakeComment | FakeChange)[], after?: string) => {
     const newest = [...all]
@@ -344,6 +345,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     const { query, variables: v } = JSON.parse(String(init?.body)) as GraphQL;
     const op = /^(?:query|mutation) (\w+)/.exec(query)?.[1] ?? '';
     ops.push(op);
+    if (linear.delayMs) clock.pass(linear.delayMs);
     if (faults.includes(op)) {
       faults.splice(faults.indexOf(op), 1);
       throw new Error(`injected ${op} failure`);
@@ -694,6 +696,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     config,
     ops,
     faults,
+    linear,
     root,
     repo,
     dirOf,

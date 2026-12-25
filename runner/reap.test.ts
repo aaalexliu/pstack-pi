@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { until } from '../tests/until.mjs';
-import { git, issue, setup } from '../tests/fake-runner.ts';
+import { clock, git, issue, setup } from '../tests/fake-runner.ts';
 
 const hasLsof = spawnSync('sh', ['-c', 'command -v lsof']).status === 0;
 const orphan = (pids: number[], cwd: string, command: string) =>
@@ -407,6 +407,49 @@ test(
     ]);
   },
 );
+
+test('a pass keeps every folder that holds work of 48 closed tickets and of 2 tickets Linear does not have, as alex-m1 held on 2026-12-25', async (ctx) => {
+  const closed = Array.from({ length: 48 }, (_, k) => k + 10);
+  const t = setup(closed.map((n) => issue(n, { state: 'Done' })));
+  const wt = (name: string) => path.join(t.config.worktreeRoot, name);
+  const holdingWork = [
+    ...closed.map((n) => wt(`job-ale-${n}-lead`)),
+    ...closed.slice(0, 17).map((n) => wt(`job-ale-${n}-lead-ALE-${n + 100}`)),
+  ];
+  for (const dir of holdingWork) {
+    mkdirSync(dir, { recursive: true });
+    git(dir, 'init', '-q');
+    writeFileSync(path.join(dir, 'work.txt'), 'unsaved\n');
+  }
+  const unknown = [wt('job-ale-9001-unknown'), wt('job-ale-989662-unknown')];
+  for (const dir of unknown) mkdirSync(dir, { recursive: true });
+  t.linear.delayMs = 100;
+  t.printed.expectErrors = true;
+  const began = clock.ms;
+  await t.run('--once');
+  const waited = clock.ms - began;
+  assert.deepEqual(
+    [...holdingWork, ...unknown].filter((dir) => !existsSync(dir)),
+    [],
+    'every folder stays',
+  );
+  assert.deepEqual(
+    t.printed.logs.filter((l) => l.startsWith('Kept ')).sort(),
+    holdingWork
+      .map((dir) => `Kept ${dir} of closed ALE-${/ale-(\d+)/.exec(dir)![1]}: uncommitted changes in ${dir}`)
+      .sort(),
+    'one line per folder of a closed ticket',
+  );
+  assert.deepEqual(
+    t.printed.errors.map((e) => e.split(':')[0]),
+    ['ALE-9001', 'ALE-989662'],
+    'and one per ticket Linear does not have',
+  );
+  const requests = [...new Set(t.ops)].map((op) => `${t.ops.filter((sent) => sent === op).length} ${op}`);
+  ctx.diagnostic(
+    `Linear requests in the pass: ${requests.join(', ')}. On the test's clock, where each takes ${t.linear.delayMs} ms, the pass waited ${(waited / 1000).toFixed(1)} s for Linear`,
+  );
+});
 
 test('a lead the runner starts carries its tag, so it can be reaped later', async () => {
   const t = setup([issue(1)]);
