@@ -13,7 +13,7 @@ import { newMemory, type Memory } from './memory.ts';
 import { checkouts, processes, reap, scratch } from './reap.ts';
 import { createDueRoutines } from './routines.ts';
 import { startHold } from './schedule.ts';
-import { agentDir, lastMessage, reviewers, sessionFolder } from './sessions.ts';
+import { agentDir, lastMessage, reviewers, sessionFolder, subagentActivity } from './sessions.ts';
 import { exactSession, shQuote } from './shell.ts';
 import { heldByPerson, makeRunnerFolder, runnerFolder, stateFiles } from './state-files.ts';
 import { every, sleep, timers } from './timers.ts';
@@ -544,6 +544,11 @@ function heartbeat(w: Pick<Work, 'dir'>, since: string) {
       )
         lastBusyWrite = Math.max(lastBusyWrite, written);
     }
+    for (const { at, busy } of subagentActivity(folder)) {
+      if (at <= Date.parse(since)) continue;
+      lastWrite = Math.max(lastWrite, at);
+      if (busy) lastBusyWrite = Math.max(lastBusyWrite, at);
+    }
   }
   return { lastWrite, lastBusyWrite };
 }
@@ -605,9 +610,9 @@ async function investigate(ctx: Ctx, w: Work, quiet: number) {
       w.url,
       '',
       `Linear issue id: ${w.id}. Team: ${ctx.config.team}. Alex in Linear: ${ctx.config.askAssignee}.`,
-      `The lead went quiet a second time since the runner nudged it: its session logs have had no write for ${quiet} minutes.`,
+      `The lead went quiet a second time since the runner nudged it: its session logs and its subagents' activity files have had no write for ${quiet} minutes.`,
       `Lead tmux session: ${w.key}. Lead Pi session id: ${sessionId(w)}. Worktree: ${w.dir} on ${w.branch}.`,
-      `Session logs of the lead and its subagents: ${sessionFolder(w.dir)}. Runner tools: ${RUNNER}. Prompts: ${PROMPTS}.`,
+      `Session logs of the lead and its subagents: ${sessionFolder(w.dir)}; a subagent that runs in another folder logs under that folder's name. Runner tools: ${RUNNER}. Prompts: ${PROMPTS}.`,
     ].join('\n'),
     w,
   );
