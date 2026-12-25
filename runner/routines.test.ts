@@ -4,8 +4,9 @@ import { format } from 'node:util';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createDueRoutines, lastDue, parseSchedule } from './routines.ts';
-import { loadConfig } from './runner.ts';
+import { loadConfig } from './config.ts';
+import { createDueRoutines } from './routines.ts';
+import { lastDue, parseSchedule } from './schedule.ts';
 import { timers } from './timers.ts';
 
 process.env.TZ = 'America/New_York';

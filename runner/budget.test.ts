@@ -17,7 +17,7 @@ const counts: Record<keyof typeof entries, { one: string; many: string }> = {
     many: 'remembered facts in runner/state-files.ts, runner/memory.ts and runner/marks.ts',
   },
   timers: { one: 'timer or schedule', many: 'timers and schedules in runner/timers.ts' },
-  configFields: { one: 'config field', many: 'fields in the Config type of runner/runner.ts' },
+  configFields: { one: 'config field', many: 'fields in the Config type of runner/config.ts' },
 };
 
 const prompts = readdirSync(new URL('./prompts/', import.meta.url)).map((name) => read(`./prompts/${name}`));

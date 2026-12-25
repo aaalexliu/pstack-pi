@@ -4,7 +4,8 @@ import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { configFile, linearClient, loadConfig, type Config } from './runner.ts';
+import { configFile, loadConfig, type Config } from './config.ts';
+import { linearClient } from './linear.ts';
 
 const USAGE = 'usage: proof-media KEY FILE...\n       proof-media fetch PR_URL';
 class Usage extends Error {}

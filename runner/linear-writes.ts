@@ -1,4 +1,4 @@
-import type { Gql } from './linear.ts';
+import type { Gql } from './linear-api.ts';
 import { counted } from './state-files.ts';
 
 type Done = { success: boolean };

@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import type { Config, Repo } from './runner.ts';
+import type { Config, Repo } from './config.ts';
 import { stateFiles } from './state-files.ts';
 import {
   copyFolder,

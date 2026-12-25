@@ -9,7 +9,7 @@ import { timers } from './timers.ts';
 export const read = (name: string) => readFileSync(new URL(name, import.meta.url), 'utf8');
 
 function configFields(): string[] {
-  const type = /^export type Config = \{\n(.*?)^\};$/ms.exec(read('./runner.ts'))?.[1] ?? '';
+  const type = /^export type Config = \{\n(.*?)^\};$/ms.exec(read('./config.ts'))?.[1] ?? '';
   return [...type.matchAll(/^ {2}(\w+)\??:/gm)].map((m) => m[1]!);
 }
 

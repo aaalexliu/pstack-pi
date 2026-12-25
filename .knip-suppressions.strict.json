@@ -226,13 +226,6 @@
         }
       }
     },
-    "runner/routines.ts": {
-      "exports": {
-        "lastDue": {
-          "why": "runner/routines.test.ts imports it; the code uses it only in this file"
-        }
-      }
-    },
     "runner/runner.ts": {
       "exports": {
         "commands": {
