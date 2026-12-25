@@ -389,7 +389,12 @@ test('blocks git stash only in a repo with a linked worktree', (t) => {
   assert.equal(check('git stash', root), undefined, 'outside any repo');
 });
 
-test('git reset --soft runs only onto a base the branch contains when the reset runs', async (t) => {
+for (const shell of ['/bin/bash', '/bin/sh', '/bin/zsh'].filter((path) => existsSync(path)))
+  test(`git reset --soft runs only onto a base the branch contains when the reset runs, in ${shell}`, (t) =>
+    checkSoftReset(t, shell));
+
+/** @param {import('node:test').TestContext} t @param {string} shell */
+async function checkSoftReset(t, shell) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'reset-guard-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const env = {
@@ -413,7 +418,7 @@ test('git reset --soft runs only onto a base the branch contains when the reset 
   const runAsPi = async (command, cwd) => {
     const input = { command };
     assert.equal(await handlers.get('tool_call')?.({ toolName: 'bash', input }, { cwd }), undefined, command);
-    return spawnSync('/bin/bash', ['-c', input.command], { cwd, env, encoding: 'utf8' });
+    return spawnSync(shell, ['-c', input.command], { cwd, env, encoding: 'utf8' });
   };
   /** @param {string} cwd @param {string} script */
   const sh = (cwd, script) => execFileSync('/bin/bash', ['-ec', script], { cwd, env, encoding: 'utf8' }).trim();
@@ -469,7 +474,7 @@ test('git reset --soft runs only onto a base the branch contains when the reset 
   }
   const unknown = await runAsPi('git reset --soft nowhere', behind);
   assert.match(unknown.stderr, /ambiguous argument 'nowhere'/u, "git's own error for a base that does not exist");
-});
+}
 
 test('the tool_call hook blocks only bash calls that trip the guard', async () => {
   /** @type {Map<string, Handler>} */
