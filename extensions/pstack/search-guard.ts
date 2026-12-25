@@ -138,7 +138,10 @@ const toolsThatOnlyShow = new Set([
   ...['sort', 'uniq', 'cut', 'tr', 'grep', 'rg', 'jq'],
 ]);
 const gitCommandsThatOnlyShow = new Set(['status', 'diff', 'log', 'show', 'rev-parse', 'ls-files', 'grep']);
-const flagsThatMakeTheExitAnAnswer = new Set(['--exit-code', '--quiet', '-q', '--check']);
+const flagsThatMakeTheExitAnAnswer = new Set([
+  ...['--exit-code', '--exit-status', '--quiet', '--silent', '--check'],
+  ...['--no-index', '--error-unmatch', '--verify'],
+]);
 
 function base(word: string): string {
   return word.slice(word.lastIndexOf('/') + 1);
@@ -510,13 +513,21 @@ function hasLinkedWorktrees(dir: string, gitOptions: string[] = []): boolean {
   return result.stdout.split('\n').filter((line) => line.startsWith('worktree ')).length > 1;
 }
 
+function exitIsAnAnswer(name: string, args: Word[]): boolean {
+  const shortFlag = name === 'jq' ? 'e' : 'q';
+  return args.some(
+    ({ text }) =>
+      flagsThatMakeTheExitAnAnswer.has(text.split('=')[0]!) || (/^-[A-Za-z]+$/u.test(text) && text.includes(shortFlag)),
+  );
+}
+
 function onlyShows(words: Word[]): boolean {
   const name = words[0] ? base(words[0].text) : '';
-  if (toolsThatOnlyShow.has(name)) return true;
-  if (name !== 'git') return false;
   const args = words.slice(1);
+  if (toolsThatOnlyShow.has(name)) return !exitIsAnAnswer(name, args);
+  if (name !== 'git') return false;
   const subcommand = args[gitSubcommandIndex(args)]?.text ?? '';
-  return gitCommandsThatOnlyShow.has(subcommand) && !args.some((arg) => flagsThatMakeTheExitAnAnswer.has(arg.text));
+  return gitCommandsThatOnlyShow.has(subcommand) && !exitIsAnAnswer(name, args);
 }
 
 function ghMerges(args: Word[]): boolean {
