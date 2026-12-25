@@ -7,7 +7,7 @@
 - `runner.mjs` shares a validated production tarball and Pi executable lookup, writes a fresh isolated profile, starts a fixture provider, spawns one real root Pi in its own process group, parses its JSONL, and verifies exit, request counts, and group cleanup. Smoke tests opt into package listing and SDK resource discovery; custom fixtures scan by default.
 - `provider.mjs` is a sequential scripted OpenAI-compatible provider. Each request consumes the next step in order. It rejects overlapping requests after a short grace for a just-closed client socket.
 - `concurrent-provider.mjs` routes by the exact final user message, or by one whole line of it, since a subagent child gets its task wrapped in instructions. So several children can talk to it at once. Parallel and simultaneous delegation tests use it.
-- `process-observer.mjs` and `production-observer.mjs` read `ps` snapshots to count live Pi processes and confirm that every child under the root is gone before the test rescues anything.
+- `production-observer.mjs` reads `ps` snapshots to count live Pi processes and confirms that every child under the root is gone before the test rescues anything.
 - `unit.test.mjs` covers revision, JSONL, provider bounds, missing executables, test-file classification, pack reuse, fresh extracts, and failed-setup cleanup. `provider.test.mjs` and `concurrent-provider.test.mjs` test the loopback providers. `npm run test:pi:unit` runs these three files without launching Pi. `npm run test:fast` includes them.
 - `smoke.test.mjs` proves package loading, three sampled skill expansions (`bro`, `poteto-mode`, one principle), and the declared tool surface. `todo.test.mjs` proves persisted todos. `read-order.test.mjs` proves that a `read` after a `bash` call in the same message sees the file that call wrote, new or overwritten, and that a `read` before it does not wait. It also proves that a `bash` call runs after an earlier `write`, `edit` or `git commit` in its message ends, that two `bash` calls that change nothing overlap, and that the replaced `bash` keeps the shell settings and stays off when `defaultTools` leaves it out.
 - `delegate.test.mjs` proves a real parent waiting on real headless bundled, user, and poteto children through `subagent` with `wait: true`, with exact child tool lists and the `resolved-model:` and session lines. A child with host default tools gets no `subagent` tools.
@@ -25,7 +25,7 @@ The runner deletes its shared pack at suite teardown and on normal process exit.
 | Root watchdog | 20 seconds after spawn by default; 60 seconds, a hang guard, in the `timeoutMs` and parent signal tests |
 | `npm pack` | 120 seconds, a hang guard; it needs about 1 second of CPU but took up to 22 seconds at load 55 to 180 |
 | `tar` and `git rev-parse` steps | 15 seconds each |
-| Process polling | 100 ms interval, 1 second per `ps`, 1.5 seconds between polls |
+| Process polling | 100 ms interval, 1 second per `ps` |
 | Process samples | 512 |
 | Process table | 16,384 rows, 8 MiB per poll |
 | Live Pi processes | 2 by default; 3 for simultaneous calls; 5 for eight calls in one message |
@@ -33,7 +33,6 @@ The runner deletes its shared pack at suite teardown and on normal process exit.
 | Provider request | 256 KiB |
 | Retained provider requests | 16 requests, 1 MiB total, memory only |
 | Provider reply | 32 KiB |
-| Awaited provider check | 1 second |
 | Provider request timeout | 5 seconds to receive the request, not the stalled response |
 | Root stdout and stderr | 1 MiB each, 65,536-character diagnostic tail |
 | JSONL | 256 events per process, 64 KiB per line, 1 MiB per stream |

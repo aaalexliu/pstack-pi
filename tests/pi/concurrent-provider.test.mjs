@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
+import { until } from '../until.mjs';
 import { FIXTURE_KEY } from './provider.mjs';
 import { startConcurrentProvider } from './concurrent-provider.mjs';
 
@@ -40,7 +40,6 @@ test('concurrent fixture rejects unbounded scripts, duplicate markers, and exces
 });
 
 test('concurrent fixture keys each script by the exact final user marker, never global arrival order', async (t) => {
-  let second = false;
   const fixture = await startConcurrentProvider([
     {
       marker: 'first',
@@ -48,31 +47,18 @@ test('concurrent fixture keys each script by the exact final user marker, never 
         {
           ...step,
           reply: { kind: 'text', text: 'first-result' },
-          check: async () => {
-            const deadline = Date.now() + 2000;
-            while (!second && Date.now() < deadline) await delay(5);
-            assert.ok(second);
-            await delay(50);
-          },
+          check: () => until(() => fixture.state.completions.includes('second')),
         },
       ],
     },
     {
       marker: 'second',
-      steps: [
-        {
-          ...step,
-          reply: { kind: 'text', text: 'second-result' },
-          check: () => {
-            second = true;
-          },
-        },
-      ],
+      steps: [{ ...step, reply: { kind: 'text', text: 'second-result' } }],
     },
   ]);
   t.after(() => fixture.close());
   const first = post(fixture, body('first')).then((response) => response.text());
-  await delay(20);
+  await until(() => fixture.state.arrivals.includes('first'));
   assert.match(await (await post(fixture, body('second'))).text(), /second-result/);
   assert.match(await first, /first-result/);
   assert.deepEqual(fixture.state.completions, ['second', 'first']);

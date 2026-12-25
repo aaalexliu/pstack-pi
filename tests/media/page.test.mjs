@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
+import { until } from '../until.mjs';
 
 class FakeElement {
   /** @param {string} tag */
@@ -90,8 +91,9 @@ async function render(/** @type {object[]} */ items) {
     fetch: () =>
       Promise.resolve({ ok: true, status: 200, headers: { get: () => '1' }, json: () => Promise.resolve(feed) }),
   });
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  return { main: /** @type {FakeElement} */ (byId.main), body };
+  const main = /** @type {FakeElement} */ (byId.main);
+  await until(() => main.children.length > 0);
+  return { main, body };
 }
 
 const item = (/** @type {string} */ caption, /** @type {string} */ name) => ({

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { FIXTURE_KEY, FIXTURE_MODEL, startProvider } from './provider.mjs';
 
 for (const kind of ['text', 'stall']) {
@@ -10,7 +10,7 @@ for (const kind of ['text', 'stall']) {
         {
           reply: kind === 'text' ? { kind, text: 'Must not be sent.' } : { kind: 'stall' },
           check: async () => {
-            await delay(10);
+            await nextTurn();
             throw new Error('awaited check failed');
           },
         },

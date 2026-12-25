@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
+import { until } from '../until.mjs';
 import { runPiSmoke } from './runner.mjs';
 import { startConcurrentProvider } from './concurrent-provider.mjs';
 import { FIXTURE_MODEL } from './provider.mjs';
@@ -95,6 +95,15 @@ test(
   },
 );
 
+/** @param {number} pid */
+function alive(pid) {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+}
+
 const HANG_GUARD_MS = 60_000;
 const CHILD_DEADLINE_MS = 1_234;
 
@@ -114,8 +123,9 @@ function holdDeadlineUntilSigusr2(deadlineMs) {
 
 test('packed deadline returns after child cleanup, however slowly Pi starts', { timeout: 90_000 }, async (t) => {
   const observer = observation(t);
-  let deadlinePassedAt = 0;
-  let returnedAt = 0;
+  let returned = false;
+  /** @type {Promise<void> | undefined} */
+  let returnedInTime;
   await runPiSmoke({
     keepArtifacts: true,
     timeoutMs: HANG_GUARD_MS,
@@ -131,14 +141,14 @@ test('packed deadline returns after child cleanup, however slowly Pi starts', { 
           check: (request) => {
             assert.ok(!tools(request).includes('subagent'));
             observer.sample();
-            deadlinePassedAt = Date.now();
             process.kill(observer.root, 'SIGUSR2');
+            returnedInTime = until(() => returned, 3000);
           },
         },
         {
           reply: { kind: 'text', text: 'Deadline verified.' },
           check: (request) => {
-            returnedAt = Date.now();
+            returned = true;
             assert.match(result(request, 'delegate'), /timed out after 1234 ms/);
             assert.equal(
               observer.sample().filter((row) => row.pid !== observer.root).length,
@@ -150,9 +160,8 @@ test('packed deadline returns after child cleanup, however slowly Pi starts', { 
       ],
     },
     verify: async (run) => {
-      assert.ok(deadlinePassedAt > 0);
-      assert.ok(returnedAt - deadlinePassedAt < 3000);
-      t.diagnostic(JSON.stringify({ deadlineToReturnMs: returnedAt - deadlinePassedAt }));
+      assert.ok(returnedInTime);
+      await returnedInTime;
       await verified(t, observer, run);
     },
   });
@@ -210,9 +219,8 @@ test(
             check: async (/** @type {import('./provider.mjs').WireRequest} */ request) => {
               assert.ok(!tools(request).includes('subagent'));
               arrived.add(marker);
-              const deadline = Date.now() + 4000;
-              while (arrived.size < 2 && Date.now() < deadline) await delay(20);
-              assert.equal(arrived.size, 2, 'Both children must be live at once');
+              const bothChildrenRunAtOnce = () => arrived.size === 2;
+              await until(bothChildrenRunAtOnce, 4000);
               observer.sample();
             },
           },
@@ -301,9 +309,8 @@ test(
               assert.ok(!tools(payload).includes('subagent'));
               arrived.add(index);
               if (index < 4) {
-                const deadline = Date.now() + 4000;
-                while (arrived.size < 4 && Date.now() < deadline) await delay(20);
-                assert.ok(arrived.size >= 4, 'The first four children run together');
+                const firstFourRunTogether = () => arrived.size >= 4;
+                await until(firstFourRunTogether, 4000);
                 observer.sample();
               }
             },
@@ -361,7 +368,8 @@ for (const signal of /** @type {const} */ (['SIGTERM', 'SIGHUP'])) {
       const observer = observation(t);
       const sibling = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
       t.after(() => sibling.kill('SIGKILL'));
-      let stoppedAt = 0;
+      /** @type {Promise<void> | undefined} */
+      let exitedInTime;
       await runPiSmoke({
         keepArtifacts: true,
         timeoutMs: HANG_GUARD_MS,
@@ -375,8 +383,8 @@ for (const signal of /** @type {const} */ (['SIGTERM', 'SIGHUP'])) {
               reply: { kind: 'stall' },
               check: () => {
                 observer.sample();
-                stoppedAt = Date.now();
                 process.kill(observer.root, signal);
+                exitedInTime = until(() => !alive(observer.root), 4000);
               },
             },
           ],
@@ -384,8 +392,8 @@ for (const signal of /** @type {const} */ (['SIGTERM', 'SIGHUP'])) {
         verify: async (run) => {
           assert.ok(sibling.pid);
           process.kill(sibling.pid, 0);
-          assert.ok(Date.now() - stoppedAt < 4000);
-          t.diagnostic(JSON.stringify({ signal, signalToExitMs: Date.now() - stoppedAt, sibling: sibling.pid }));
+          assert.ok(exitedInTime);
+          await exitedInTime;
           await verified(t, observer, run);
         },
       });

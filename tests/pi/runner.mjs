@@ -7,10 +7,10 @@ import { basename, dirname, join } from 'node:path';
 import { after } from 'node:test';
 import { jsonlParser } from './jsonl.mjs';
 export { jsonlParser } from './jsonl.mjs';
-import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { FIXTURE_KEY, FIXTURE_MODEL, FIXTURE_TEXT, FIXTURE_USAGE, startProvider } from './provider.mjs';
 import { parseJson } from '../../scripts/json.mjs';
+import { until } from '../until.mjs';
 import { checkContent, checkPackedContent, expectedPackFiles, isExecutable } from '../../scripts/check-content.mjs';
 
 /** @typedef {Record<string, unknown> & { type: string }} PiEvent */
@@ -31,8 +31,6 @@ import { checkContent, checkPackedContent, expectedPackFiles, isExecutable } fro
  * @property {{ limitMs: number, expired: boolean }} timeout
  * @property {{ signals: string[], remainingPids: number[], groupAlive: boolean, providerClosed: boolean, tempRemoved: boolean }} cleanup
  * @property {import("./provider.mjs").FixtureState | null} provider
- * @property {import('./process-observer.mjs').ProcessObservation | null} observation
- * @property {number} durationMs
  */
 
 const MAX_OUTPUT = 1024 * 1024;
@@ -280,7 +278,7 @@ export class PiTestError extends Error {
  * @typedef {{kind: 'packed'}} TestLaunch
  */
 /**
- * @param {{ startFixture?: typeof startProvider, thinkingLevel?: 'off' | 'high', configureModels?: (paths: PiTestRun['paths'], baseUrl: string) => Promise<void>, launch?: TestLaunch, expectedExit?: {code: number | null, signal: NodeJS.Signals | null}, launchEnvironment?: NodeJS.ProcessEnv, observer?: import('./process-observer.mjs').ProcessObserver, verifyStopped?: (run: PiTestRun) => Promise<void>, fixture?: import("./provider.mjs").FixtureOptions, timeoutMs?: number, executable?: string, prompt?: string, packageFixture?: {root: string, files: string[]}, discoverResources?: boolean, allowDiagnostics?: boolean, expectedText?: string, expectedRequests?: number, setup?: (paths: PiTestRun['paths']) => Promise<void>, verify?: (run: PiTestRun) => void | Promise<void>, keepArtifacts?: boolean, onSpawn?: (pid: number) => void }} options
+ * @param {{ startFixture?: typeof startProvider, thinkingLevel?: 'off' | 'high', configureModels?: (paths: PiTestRun['paths'], baseUrl: string) => Promise<void>, launch?: TestLaunch, expectedExit?: {code: number | null, signal: NodeJS.Signals | null}, launchEnvironment?: NodeJS.ProcessEnv, fixture?: import("./provider.mjs").FixtureOptions, timeoutMs?: number, executable?: string, prompt?: string, packageFixture?: {root: string, files: string[]}, discoverResources?: boolean, allowDiagnostics?: boolean, expectedText?: string, expectedRequests?: number, setup?: (paths: PiTestRun['paths']) => Promise<void>, verify?: (run: PiTestRun) => void | Promise<void>, keepArtifacts?: boolean, onSpawn?: (pid: number) => void }} options
  * @returns {Promise<PiTestRun>}
  */
 export async function runPiSmoke({
@@ -290,8 +288,6 @@ export async function runPiSmoke({
   launch = { kind: 'packed' },
   launchEnvironment,
   expectedExit = { code: 0, signal: null },
-  observer,
-  verifyStopped,
   fixture,
   timeoutMs = 20_000,
   executable = 'pi',
@@ -308,7 +304,6 @@ export async function runPiSmoke({
 } = {}) {
   assert.notEqual(process.platform, 'win32', 'Pi process-group tests require Unix; Windows cleanup is unverified');
   assert.ok(Number.isFinite(timeoutMs) && timeoutMs > 0);
-  const started = Date.now();
   const root = await mkdtemp(join(await realpath(tmpdir()), 'pstack-pi-test-'));
   /** @type {PiTestRun} */
   const run = {
@@ -331,8 +326,6 @@ export async function runPiSmoke({
     timeout: { limitMs: timeoutMs, expired: false },
     cleanup: { signals: [], remainingPids: [], groupAlive: false, providerClosed: false, tempRemoved: false },
     provider: null,
-    durationMs: 0,
-    observation: observer?.state ?? null,
   };
   /** @type {NodeJS.ProcessEnv} */
   const env = {
@@ -522,15 +515,9 @@ export async function runPiSmoke({
     await new Promise((resolve, reject) => {
       timer = setTimeout(() => {
         run.timeout.expired = true;
-        try {
-          observer?.watchdog();
-        } catch (error) {
-          failures.push(error);
-        }
         reject(new PiWatchdogTimeout(timeoutMs));
       }, timeoutMs);
       if (pi.pid !== undefined) {
-        observer?.start(pi.pid, invocation, reject);
         onSpawn?.(pi.pid);
       }
       pi.once('error', reject);
@@ -604,14 +591,12 @@ export async function runPiSmoke({
     failures.push(error);
   } finally {
     clearTimeout(timer);
-    observer?.stop();
     try {
       killGroup(run);
-      if (closed) await Promise.race([closed, delay(2_000, undefined, { ref: false })]);
+      if (child) await until(() => run.exit !== null, 2_000).catch(() => {});
       const pgid = run.process.pgid;
       if (pgid !== null) {
-        const deadline = Date.now() + 2_000;
-        while (groupAlive(pgid) && Date.now() < deadline) await delay(25);
+        await until(() => !groupAlive(pgid), 2_000).catch(() => {});
         run.cleanup.groupAlive = groupAlive(pgid);
         if (run.cleanup.groupAlive) {
           run.cleanup.remainingPids = command('ps', ['-axo', 'pid=,pgid='])
@@ -628,7 +613,6 @@ export async function runPiSmoke({
     }
     try {
       if (child) parser.end();
-      if (observer?.state.rootPid) observer.verifyCleanup();
     } catch (error) {
       failures.push(error);
     }
@@ -642,11 +626,6 @@ export async function runPiSmoke({
       failures.push(error);
     }
     try {
-      await verifyStopped?.(run);
-    } catch (error) {
-      failures.push(error);
-    }
-    try {
       if (!keepArtifacts) {
         await rm(root, { recursive: true, force: true });
         run.cleanup.tempRemoved = true;
@@ -654,7 +633,6 @@ export async function runPiSmoke({
     } catch (error) {
       failures.push(error);
     }
-    run.durationMs = Date.now() - started;
     if (keepArtifacts) {
       try {
         await writeFile(join(root, 'run.json'), JSON.stringify(run, null, 2));

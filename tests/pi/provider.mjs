@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { setTimeout as delay } from 'node:timers/promises';
 import { parseJson } from '../../scripts/json.mjs';
+import { until } from '../until.mjs';
 
 export const FIXTURE_TEXT = 'Pi package smoke ✓\u2028LF framing\u2029verified.';
 export const FIXTURE_MODEL = 'pi-smoke-model';
@@ -33,8 +33,8 @@ export async function startProvider({ text = FIXTURE_TEXT, mode = 'text', script
     });
     void (async () => {
       try {
-        for (let waited = 0; activeRequests > 1 && waited < 500; waited += 10) await delay(10);
-        assert.equal(activeRequests, 1, 'Overlapping fixture requests');
+        const overlappingRequestsEnded = () => activeRequests === 1;
+        await until(overlappingRequestsEnded, 500);
         assert.equal(request.method, 'POST');
         assert.equal(request.url, '/v1/chat/completions');
         assert.equal(request.headers.authorization, `Bearer ${FIXTURE_KEY}`);
@@ -71,15 +71,7 @@ export async function startProvider({ text = FIXTURE_TEXT, mode = 'text', script
         const envelope = { id: 'pi-fixture-1', object: 'chat.completion.chunk', created: 1, model: FIXTURE_MODEL };
         const step = script?.[state.requests - 1];
         if (script) assert.ok(step, 'Unexpected scripted provider request');
-        let checkTimer;
-        try {
-          const deadline = new Promise((_, reject) => {
-            checkTimer = setTimeout(() => reject(new Error('Fixture check exceeded 1000 ms')), 1_000);
-          });
-          await Promise.race([Promise.resolve().then(() => step?.check?.(payload)), deadline]);
-        } finally {
-          clearTimeout(checkTimer);
-        }
+        await step?.check?.(payload);
         const reply = step?.reply ?? { kind: 'text', text };
         if (reply.kind === 'stall') return;
         const calls = reply.kind === 'tools' ? reply.calls : reply.kind === 'tool' ? [reply] : [];
