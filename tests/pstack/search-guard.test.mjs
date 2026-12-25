@@ -3,7 +3,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import {
   backgroundListHint,
   changesCheckout,
@@ -35,11 +35,41 @@ const repo = '/Users/someone/dev/app';
 /** @param {string} command @param {string} [cwd] */
 const reason = (command, cwd = repo) => searchGuardReason(command, cwd, home);
 
-test('blocks recursive grep without --exclude-dir', () => {
+const checkouts = realpathSync(mkdtempSync(join(tmpdir(), 'search-guard-')));
+const app = join(checkouts, 'app');
+for (const folder of [
+  ...['.git', 'src', 'tests', 'docs', 'web/node_modules'],
+  ...['node_modules/dep/lib', 'node_modules/nested/node_modules'],
+  ...['packages/one/node_modules', 'packages/one/src', 'packages/two/src'],
+  ...['libs/a/src', 'libs/b/src/node_modules', 'linked/src'],
+])
+  mkdirSync(join(app, folder), { recursive: true });
+writeFileSync(join(app, 'docs/guide.md'), 'foo\n');
+writeFileSync(join(app, 'src/a.ts'), 'foo\n');
+writeFileSync(join(app, 'linked/.git'), 'gitdir: ../.git/worktrees/linked\n');
+after(() => rmSync(checkouts, { recursive: true, force: true }));
+
+test('blocks a recursive grep that can reach a dependency folder, or whose root it cannot find', () => {
   for (const command of [
     'grep -r foo .',
-    'grep -R foo src',
+    'grep -rn foo',
     'grep -rn "needle" tests web',
+    'grep -rn foo packages',
+    'grep -rn foo node_modules',
+    'grep -rn foo node_modules/nested',
+    'cd node_modules && grep -rn foo .',
+    'grep -rn foo .git',
+    'grep -rn foo ..',
+    'grep -rn foo src/*.ts .',
+    'grep -rn foo libs/*/src',
+    'grep -rn foo libs/{a,b}/src',
+    'grep -rn foo $FOLDER',
+    'grep -rn foo "$HOME/$WORKSPACE"',
+    'grep -rn foo no-such-folder',
+    'grep -rn foo no-such-*',
+    'cd packages/o* && grep -rn foo .',
+    'cd no-such-folder || grep -rn foo .',
+    'cd - && grep -r foo src',
     'grep -inR needle .',
     'grep --recursive needle .',
     'grep --dereference-recursive needle .',
@@ -52,6 +82,7 @@ test('blocks recursive grep without --exclude-dir', () => {
     'LC_ALL=C grep -r foo .',
     'timeout 10 grep -r foo .',
     'xargs -n 1 grep -r foo',
+    'ls src | xargs grep -r foo',
     'bash -lc "grep -r foo ."',
     'echo $(grep -r foo .)',
     'echo `grep -r foo .`',
@@ -63,14 +94,39 @@ test('blocks recursive grep without --exclude-dir', () => {
     '(grep -r foo .)',
     'grep -r foo . &',
     'grep -e bar -r foo .',
+    'grep -r -e bar src .',
     'grep -A3 -r foo .',
     'ls\ngrep -r foo .',
     'grep -r \\\n  foo .',
   ])
-    assert.equal(reason(command), grepHint, command);
+    assert.equal(reason(command, app), grepHint, command);
+  assert.equal(reason('grep -rn foo app', checkouts), grepHint);
+  assert.equal(reason('grep -rn foo .', checkouts), grepHint);
 });
 
-test('allows grep that is not an unbounded recursive walk', () => {
+test('allows a recursive grep whose roots are there and hold no dependency folder', () => {
+  for (const command of [
+    'grep -R foo src',
+    'grep -rn "needle" src tests docs',
+    'grep -rn foo src tests --include=*.ts 2>/dev/null | head -20',
+    'grep -rn foo docs/guide.md',
+    'grep -rn foo src/*.ts docs/*.md',
+    'grep -rn foo node_modules/dep/lib',
+    'grep -rn foo packages/*/src',
+    'grep -rn foo libs/a/src',
+    'cd packages/one && grep -rn foo src',
+    'cd linked && grep -rn foo .',
+    'grep -rn foo linked',
+    'cd src && grep -rl foo . | wc -l',
+    'grep -rn -e foo src',
+    'grep -rn --regexp=foo src',
+    'grep -rn foo -- src',
+    `grep -rn foo ${app}/src`,
+  ])
+    assert.equal(reason(command, app), undefined, command);
+});
+
+test('allows grep that is not a recursive walk', () => {
   for (const command of [
     'grep -rn foo --exclude-dir=node_modules .',
     'grep -r --exclude-dir node_modules foo .',
@@ -88,7 +144,7 @@ test('allows grep that is not an unbounded recursive walk', () => {
     'cat <<-EOF\n\tgrep -r foo .\n\tEOF',
     'grep --include -r foo file.txt',
   ])
-    assert.equal(reason(command), undefined, command);
+    assert.equal(reason(command, app), undefined, command);
 });
 
 test('blocks find rooted at home, root, or a folder above home', () => {
@@ -407,7 +463,8 @@ test('the tool_call hook blocks only bash calls that trip the guard', async () =
   /** @param {string} hint */
   const blocked = (hint) => ({ block: true, reason: `${notRunNote} ${hint}` });
   assert.match(notRunNote, /nothing in this call ran/u);
-  assert.deepEqual(await call('bash', { command: 'grep -rn foo .' }), blocked(grepHint));
+  assert.deepEqual(await call('bash', { command: `cd ${app} && grep -rn foo .` }), blocked(grepHint));
+  assert.equal(await call('bash', { command: `cd ${app} && grep -rn foo src` }), undefined);
   assert.deepEqual(await call('bash', { command: 'find / -name foo' }), blocked(findHint));
   assert.deepEqual(await call('bash', { command: `osascript -e 'quit app "App"'` }), blocked(osascriptHint));
   assert.deepEqual(
@@ -628,7 +685,7 @@ test("the tool_call hook patches a runner lead's test suite into the heavy slot 
       undefined,
     );
     assert.equal(input.command.endsWith(` ${heavySlot} --wait 450 -- bash -c 'npx vitest run'`), true, input.command);
-    const blocked = { command: 'grep -r vitest . && npm test' };
+    const blocked = { command: `cd ${app} && grep -r vitest . && npm test` };
     assert.deepEqual(
       await onToolCall({ type: 'tool_call', toolCallId: 'call', toolName: 'bash', input: blocked }, { cwd: repo }),
       { block: true, reason: `${notRunNote} ${grepHint}` },
