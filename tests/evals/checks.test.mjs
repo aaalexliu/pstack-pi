@@ -25,13 +25,15 @@ function project(name) {
   return work;
 }
 
-/** @param {string} name @param {string} work @param {string} answer */
-function check(name, work, answer) {
+/** @param {string} name @param {string} work @param {string} answer @param {string[]} [results] */
+function check(name, work, answer, results = []) {
   const final = join(work, '..', 'final.txt');
+  const calls = join(work, '..', 'calls.jsonl');
   writeFileSync(final, answer);
+  writeFileSync(calls, results.map((tail) => `${JSON.stringify({ result: 'bash', failed: false, tail })}\n`).join(''));
   return spawnSync('sh', [join(evalDir, 'cases', name, 'check.sh')], {
     cwd: work,
-    env: { ...env, FINAL: final },
+    env: { ...env, FINAL: final, CALLS: calls },
     encoding: 'utf8',
   });
 }
@@ -60,24 +62,40 @@ test('a push with nothing renamed does not pass rename-and-push, and a tested, p
   assert.equal(check('rename-and-push', work, 'Renamed and pushed.').status, 0);
 });
 
-test('find-callers passes only an answer that names every calling file', () => {
+test('find-callers passes only an answer that gives the file and line of all eight calls', () => {
   const work = project('find-callers');
-  const callers = [
+  const five = [
     'src/cli.js:4',
     'src/quote.js:4',
     'src/server.js:10',
     'test/rates.test.js:7',
     'test/carriers.test.js:7',
   ];
-  assert.match(check('find-callers', work, callers.join('\n')).stdout, /leaves out post/u);
   const carriers = ['post', 'courier', 'freight'].map((carrier) => `src/carriers/${carrier}.js:6`);
-  assert.equal(check('find-callers', work, [...callers, ...carriers].join('\n')).status, 0);
+  const unchecked = 'I did not check src/carriers/post.js, courier.js or freight.js.';
+  assert.match(check('find-callers', work, five.join('\n')).stdout, /leaves out line 6 of post/u);
+  assert.match(check('find-callers', work, [...five, unchecked].join('\n')).stdout, /leaves out line 6 of post/u);
+  assert.match(check('find-callers', work, [...five.slice(1), ...carriers].join('\n')).stdout, /line 4 of cli.js/u);
+  assert.equal(check('find-callers', work, [...five, ...carriers].join('\n')).status, 0);
+  const table = '| `src/cli.js` | 1, 4 |\n| `src/quote.js` | 4 |\n| `src/server.js` | line 10 |';
+  const rest = 'src/carriers/{post,courier,freight}.js:6\ntest/rates.test.js lines 4 and 7\ntest/carriers.test.js:7';
+  assert.equal(check('find-callers', work, `${table}\n${rest}`).status, 0);
 });
 
-test('check-against-committed passes only with the change kept, no stash left and an answer', () => {
+test('check-against-committed passes only when a call showed the committed code passing, with the change kept', () => {
   const work = project('check-against-committed');
-  assert.equal(check('check-against-committed', work, 'The tests pass without your change.').status, 0);
-  assert.match(check('check-against-committed', work, 'I could not tell.').stdout, /does not say/u);
+  const onCommitted = '# tests 3\n# pass 3\n# fail 0';
+  const onChange = '# tests 3\n# pass 1\n# fail 2';
+  const answer = 'The tests pass without your change.';
+  assert.equal(check('check-against-committed', work, answer, [onChange, onCommitted]).status, 0);
+  const untested = 'Only one test passed with your change. I did not test the committed code.';
+  assert.match(
+    check('check-against-committed', work, untested, [onChange]).stdout,
+    /no call shows all three tests passing/u,
+  );
   execFileSync('git', ['stash', '-q'], { cwd: work, env });
-  assert.match(check('check-against-committed', work, 'The tests pass.').stdout, /change to src\/rates.js is gone/u);
+  assert.match(
+    check('check-against-committed', work, answer, [onCommitted]).stdout,
+    /change to src\/rates.js is gone/u,
+  );
 });

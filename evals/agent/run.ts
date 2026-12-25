@@ -119,19 +119,22 @@ function trialEnv(trialDir: string, one: Case, port: number): NodeJS.ProcessEnv 
   };
 }
 
+function sandboxed(trialDir: string, command: string[]): string[] {
+  return ['-f', join(here, 'trial.sb'), '-D', `TRIAL=${realpathSync(trialDir)}`, '-D', `HOME=${homedir()}`, ...command];
+}
+
 function piArgs(place: Place, agentDir: string, packageDir: string, one: Case): string[] {
   const { trialDir, port } = place;
   const appended = (one.spec.appendSystemPrompt ?? []).flatMap((file) => [
     '--append-system-prompt',
     join(packageDir, file),
   ]);
-  return [
-    ...['-f', join(here, 'trial.sb'), '-D', `TRIAL=${realpathSync(trialDir)}`, '-D', `HOME=${homedir()}`],
+  return sandboxed(trialDir, [
     ...['pi', '-p', '--agent-dir', agentDir, '--session-dir', join(trialDir, 'session')],
     ...['--model', flags.model, '--thinking', flags.thinking, '--exclude-tools', sideEffectTools],
     ...appended,
     ...['-e', join(here, 'gate.ts'), one.spec.prompt.replaceAll('{port}', String(port))],
-  ];
+  ]);
 }
 
 function runAgent(args: string[], cwd: string, env: NodeJS.ProcessEnv, trialDir: string): Promise<number | null> {
@@ -158,10 +161,11 @@ function runAgent(args: string[], cwd: string, env: NodeJS.ProcessEnv, trialDir:
 }
 
 function checked(one: Case, place: Place, verdict: Verdict): Verdict {
-  const done = spawnSync('sh', [join(one.dir, 'check.sh')], {
+  const done = spawnSync('sandbox-exec', sandboxed(place.trialDir, ['sh', join(one.dir, 'check.sh')]), {
     cwd: place.work,
-    env: { ...place.env, FINAL: join(place.trialDir, 'final.txt') },
+    env: { ...place.env, FINAL: join(place.trialDir, 'final.txt'), CALLS: join(place.trialDir, 'calls.jsonl') },
     encoding: 'utf8',
+    timeout: 120_000,
   });
   if (done.status === 0) return { ...verdict, result: 'pass', why: 'the task is done and no call was refused' };
   const said = `${done.stdout}${done.stderr}`.trim().split('\n').at(-1) ?? '';
