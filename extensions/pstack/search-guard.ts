@@ -133,15 +133,9 @@ const gitArgOptions = new Set([
 const stashCommandsLeavingListAlone = new Set(['list', 'show', 'create']);
 const separatorsIgnoringFailure = new Set([';', '\n', '&']);
 const blockOpeners = new Set(['then', 'do', 'else', 'elif']);
-const toolsThatOnlyShow = new Set([
-  ...['cat', 'ls', 'echo', 'printf', 'head', 'tail', 'wc', 'date', 'pwd'],
-  ...['sort', 'uniq', 'cut', 'tr', 'grep', 'rg', 'jq'],
-]);
-const gitCommandsThatOnlyShow = new Set(['status', 'diff', 'log', 'show', 'rev-parse', 'ls-files', 'grep']);
-const flagsThatMakeTheExitAnAnswer = new Set([
-  ...['--exit-code', '--exit-status', '--quiet', '--silent', '--check'],
-  ...['--no-index', '--error-unmatch', '--verify'],
-]);
+const gitCommandsThatOnlyShow = new Set(['status', 'diff', 'log', 'show']);
+const filtersThatOnlyReshape = new Set(['head', 'tail', 'wc', 'cut', 'tr', 'cat', 'uniq', 'grep', 'rg']);
+const flagsThatMakeTheExitAnAnswer = new Set(['--exit-code', '--quiet', '--silent', '--check', '--no-index']);
 
 function base(word: string): string {
   return word.slice(word.lastIndexOf('/') + 1);
@@ -513,21 +507,17 @@ function hasLinkedWorktrees(dir: string, gitOptions: string[] = []): boolean {
   return result.stdout.split('\n').filter((line) => line.startsWith('worktree ')).length > 1;
 }
 
-function exitIsAnAnswer(name: string, args: Word[]): boolean {
-  const shortFlag = name === 'jq' ? 'e' : 'q';
-  return args.some(
-    ({ text }) =>
-      flagsThatMakeTheExitAnAnswer.has(text.split('=')[0]!) || (/^-[A-Za-z]+$/u.test(text) && text.includes(shortFlag)),
-  );
-}
-
-function onlyShows(words: Word[]): boolean {
+function onlyShows(words: Word[], fedByPipe: boolean): boolean {
   const name = words[0] ? base(words[0].text) : '';
   const args = words.slice(1);
-  if (toolsThatOnlyShow.has(name)) return !exitIsAnAnswer(name, args);
-  if (name !== 'git') return false;
-  const subcommand = args[gitSubcommandIndex(args)]?.text ?? '';
-  return gitCommandsThatOnlyShow.has(subcommand) && !exitIsAnAnswer(name, args);
+  const exitIsAnAnswer = ({ text }: Word): boolean =>
+    flagsThatMakeTheExitAnAnswer.has(text.split('=')[0]!) || /^-[^-]*q/u.test(text);
+  if (args.some(exitIsAnAnswer)) return false;
+  if (fedByPipe) return filtersThatOnlyReshape.has(name);
+  const comparesOutsideTheRepo = args.some(({ text }) => /^(?:\/|~|\.\.(?:\/|$))/u.test(text));
+  return (
+    name === 'git' && !comparesOutsideTheRepo && gitCommandsThatOnlyShow.has(args[gitSubcommandIndex(args)]?.text ?? '')
+  );
 }
 
 function ghMerges(args: Word[]): boolean {
@@ -720,8 +710,8 @@ export function searchGuardReason(
       const runsAfterFailure = earlier && separatorsIgnoringFailure.has(item.separatorBefore) && !guarded;
       if (!pipedIn && item.separatorBefore !== '&&' && item.separatorBefore !== '||') pipeHidFailure = false;
       const runsAfterHiddenFailure = pipeHidFailure && !pipedIn && item.separatorBefore === '&&';
+      pipeHidFailure ||= item.pipesOutput && !onlyShows(words, pipedIn);
       pipedIn = item.pipesOutput;
-      pipeHidFailure ||= item.pipesOutput && !onlyShows(words);
       earlier = true;
       opened = !head && blockOpeners.has(item.words[item.words.length - 1]!.text);
       if (!head) continue;
