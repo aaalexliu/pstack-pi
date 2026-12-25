@@ -164,17 +164,42 @@ async function openIssues(config: Config, gql: Gql): Promise<Issue[]> {
   return nodes.sort((a, b) => b.state.type.localeCompare(a.state.type) || a.createdAt.localeCompare(b.createdAt));
 }
 
-async function ticketByKey(config: Config, gql: Gql, key: string): Promise<{ closed: boolean; delegated: boolean }> {
-  type Held = { state: { type: string }; delegate: { name: string } | null };
-  const { issue } = await gql<{ issue: (Held & { parent: Held | null }) | null }>(
-    'query IssueByKey($key: String!) { issue(id: $key) { state { type } delegate { name } parent { state { type } delegate { name } } } }',
+type Held = { state: { type: string }; delegate: { name: string } | null };
+type Closable = Held & { parent: Held | null };
+const CLOSABLE = 'state { type } delegate { name } parent { state { type } delegate { name } }';
+const LINEAR_PAGE_LIMIT = 250;
+
+const closedOrDelegated = (config: Config, issue: Closable) => ({
+  closed: [issue, issue.parent].some((i) => i && ['completed', 'canceled'].includes(i.state.type)),
+  delegated: (issue.parent ?? issue).delegate?.name === config.runnerUser,
+});
+
+async function ticketByKey(config: Config, gql: Gql, key: string) {
+  const { issue } = await gql<{ issue: Closable | null }>(
+    `query IssueByKey($key: String!) { issue(id: $key) { ${CLOSABLE} } }`,
     { key },
   );
   if (!issue) throw new Error(`Linear has no ticket ${key}`);
-  return {
-    closed: [issue, issue.parent].some((i) => i && ['completed', 'canceled'].includes(i.state.type)),
-    delegated: (issue.parent ?? issue).delegate?.name === config.runnerUser,
-  };
+  return closedOrDelegated(config, issue);
+}
+
+async function ticketsByKey(config: Config, gql: Gql, keys: string[]) {
+  const numbersByTeam = new Map<string, number[]>();
+  for (const key of keys) {
+    const team = key.slice(0, key.indexOf('-'));
+    numbersByTeam.set(team, [...(numbersByTeam.get(team) ?? []), Number(key.slice(team.length + 1))]);
+  }
+  const found = new Map<string, ReturnType<typeof closedOrDelegated>>();
+  for (const [team, all] of numbersByTeam)
+    for (let from = 0; from < all.length; from += LINEAR_PAGE_LIMIT) {
+      const numbers = all.slice(from, from + LINEAR_PAGE_LIMIT);
+      const { issues } = await gql<{ issues: { nodes: (Closable & { identifier: string })[] } }>(
+        `query IssuesByKey($team: String!, $numbers: [Float!]!, $first: Int!) { issues(first: $first, includeArchived: true, filter: { team: { key: { eq: $team } }, number: { in: $numbers } }) { nodes { identifier ${CLOSABLE} } } }`,
+        { team, numbers, first: numbers.length },
+      );
+      for (const i of issues.nodes) found.set(i.identifier, closedOrDelegated(config, i));
+    }
+  return found;
 }
 
 async function eventsSince(
@@ -260,6 +285,7 @@ export function linearClient(config: Config, fetchFn: Fetch, memory: RemembersAl
     gql,
     issues: () => openIssues(config, gql),
     ticket: (key: string) => ticketByKey(config, gql, key),
+    tickets: (keys: string[]) => ticketsByKey(config, gql, keys),
     events: (issue: Issue, since: string) => eventsSince(config, gql, issue, since),
     statusComment: (id: string) => statusCommentOf(config, gql, id),
     setState: (id: string, state: string, unassign = false) => moveTo(config, gql, id, state, unassign),

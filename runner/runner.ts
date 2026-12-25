@@ -728,12 +728,28 @@ async function reapClosed(ctx: Ctx, open: Issue[], say: (line: string) => void) 
     ),
     ...scratch(ctx.config.team, procs),
   ].filter(({ key, dir }) => !keys.has(key) && !live.has(key) && !heldByPerson({ dir }));
+  const leftKeys = [...new Set(left.map((c) => c.key))];
+  const listed = await ctx.linear.tickets(leftKeys).catch((error) => {
+    console.error('Could not confirm which tickets are closed, so what their leads left stays', error);
+    return null;
+  });
+  if (!listed) return;
+  for (const key of leftKeys)
+    if (!listed.has(key)) console.error(`${key}: Linear lists no ticket by that key, so what its lead left stays`);
   const ticket = (key: string) =>
     ctx.linear.ticket(key).catch((error) => {
       console.error(`${key}: could not confirm the ticket is closed, so what its lead left stays`, error);
       return null;
     });
-  await reap(left, procs, ticket, say);
+  await reap(
+    left.flatMap((c) => {
+      const t = listed.get(c.key);
+      return t && (t.closed || !t.delegated) ? [{ ...c, closed: t.closed }] : [];
+    }),
+    procs,
+    ticket,
+    say,
+  );
 }
 
 async function poll(

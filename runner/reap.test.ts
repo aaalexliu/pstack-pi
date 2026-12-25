@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { until } from '../tests/until.mjs';
-import { git, issue, setup } from '../tests/fake-runner.ts';
+import { clock, git, issue, setup } from '../tests/fake-runner.ts';
 
 const hasLsof = spawnSync('sh', ['-c', 'command -v lsof']).status === 0;
 const orphan = (pids: number[], cwd: string, command: string) =>
@@ -159,9 +159,7 @@ test(
       kept,
       'open ALE-1, Done ALE-8 under takeover, tmux, a process outside every checkout, one with a terminal, Backlog ALE-5 and ALE-7 that Linear cannot find stay',
     );
-    assert.deepEqual(t.errorLines(), [
-      'ALE-7: could not confirm the ticket is closed, so what its lead left stays Error: Linear 200: [{"message":"Entity not found"}]',
-    ]);
+    assert.deepEqual(t.errorLines(), ['ALE-7: Linear lists no ticket by that key, so what its lead left stays']);
     assert.ok(
       t.printed.logs.some((l) =>
         l.startsWith(`Stopped ${stopped[0]}, left in ${realpathSync(done)} after its ticket closed: sleep 300`),
@@ -236,9 +234,7 @@ test(
       kept,
       'open ALE-1, ALE-8 with a live lead, open sub-issue ALE-12 of open ALE-1, ALE-90 that Linear cannot find, a folder named for no ticket, and tmux stay',
     );
-    assert.deepEqual(t.errorLines(), [
-      'ALE-90: could not confirm the ticket is closed, so what its lead left stays Error: Linear 200: [{"message":"Entity not found"}]',
-    ]);
+    assert.deepEqual(t.errorLines(), ['ALE-90: Linear lists no ticket by that key, so what its lead left stays']);
     assert.ok(
       t.printed.logs.some((l) =>
         l.startsWith(
@@ -299,6 +295,9 @@ test(
       issue(1, { state: 'In Progress' }),
       ...[8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19].map((n) => issue(n, { state: n === 16 ? 'Canceled' : 'Done' })),
       issue(20, { state: 'In Progress', delegate: null }),
+      issue(21, { state: 'Done', archived: true }),
+      issue(22, { state: 'Canceled' }),
+      issue(23, { parent: 'id-22', delegate: null, state: 'In Progress' }),
     ]);
     const tmp = process.env.JOB_RUNNER_SCRATCH!,
       wt = (name: string) => path.join(t.config.worktreeRoot, name),
@@ -318,11 +317,13 @@ test(
       at('ale-9-rr2'),
       at('ale16-proof'),
       clone(wt('job-ale-9-cut-short.deleting')),
+      at('ale-21-archived'),
+      at('ale-23-open-child'),
     ];
     rmSync(path.join(deleted[4]!, 'work.txt'));
     git(t.repo, 'worktree', 'add', '-q', '--detach', deleted[1]!, 'origin/main');
     git(deleted[0]!, 'worktree', 'add', '-q', '--detach', deleted[2]!, 'origin/main');
-    mkdirSync(deleted[3]!);
+    for (const dir of [deleted[3]!, deleted[5]!, deleted[6]!]) mkdirSync(dir);
     writeFileSync(path.join(deleted[3]!, 'proof.log'), 'ok\n');
     const kept: Record<string, string> = {
       [clone(wt('job-ale-11-dirty'))]: 'uncommitted changes in',
@@ -370,7 +371,7 @@ test(
     assert.deepEqual(
       deleted.filter(existsSync),
       [],
-      'Done ALE-9: its clean checkout, its sub-lead checkout and its reviewer worktree in /tmp; Canceled ALE-16: a plain /tmp folder; and a delete cut short, whose missing files git reads as uncommitted changes',
+      'Done ALE-9: its clean checkout, its sub-lead checkout and its reviewer worktree in /tmp; Canceled ALE-16: a plain /tmp folder; a delete cut short, whose missing files git reads as uncommitted changes; Done ALE-21 that Linear archived; and open ALE-23, a sub-issue of Canceled ALE-22',
     );
     const keyOf = (dir: string) => `ALE-${/ale-?(\d+)/.exec(path.basename(dir))![1]}`;
     assert.deepEqual(
@@ -402,11 +403,126 @@ test(
       [],
       'and are not logged as kept',
     );
-    assert.deepEqual(t.errorLines(), [
-      'ALE-90: could not confirm the ticket is closed, so what its lead left stays Error: Linear 200: [{"message":"Entity not found"}]',
-    ]);
+    assert.deepEqual(t.errorLines(), ['ALE-90: Linear lists no ticket by that key, so what its lead left stays']);
   },
 );
+
+test('a pass asks Linear once about the 65 folders of 48 closed tickets and 2 tickets Linear does not have, as alex-m1 held on 2026-12-25, and keeps every one that holds work', async (ctx) => {
+  const closed = Array.from({ length: 48 }, (_, k) => k + 10);
+  const t = setup(closed.map((n) => issue(n, { state: 'Done' })));
+  const wt = (name: string) => path.join(t.config.worktreeRoot, name);
+  const holdingWork = [
+    ...closed.map((n) => wt(`job-ale-${n}-lead`)),
+    ...closed.slice(0, 17).map((n) => wt(`job-ale-${n}-lead-ALE-${n + 100}`)),
+  ];
+  for (const dir of holdingWork) {
+    mkdirSync(dir, { recursive: true });
+    git(dir, 'init', '-q');
+    writeFileSync(path.join(dir, 'work.txt'), 'unsaved\n');
+  }
+  const unknown = [wt('job-ale-9001-unknown'), wt('job-ale-989662-unknown')];
+  for (const dir of unknown) mkdirSync(dir, { recursive: true });
+  t.linear.delayMs = 100;
+  t.printed.expectErrors = true;
+  const began = clock.ms;
+  await t.run('--once');
+  const waited = clock.ms - began;
+  assert.deepEqual(
+    [...holdingWork, ...unknown].filter((dir) => !existsSync(dir)),
+    [],
+    'every folder stays',
+  );
+  assert.deepEqual(
+    t.printed.logs.filter((l) => l.startsWith('Kept ')).sort(),
+    holdingWork
+      .map((dir) => `Kept ${dir} of closed ALE-${/ale-(\d+)/.exec(dir)![1]}: uncommitted changes in ${dir}`)
+      .sort(),
+    'one line per folder of a closed ticket',
+  );
+  assert.deepEqual(
+    t.printed.errors.map((e) => e.split(':')[0]),
+    ['ALE-9001', 'ALE-989662'],
+    'and one per ticket Linear does not have',
+  );
+  assert.deepEqual(t.ops, ['Issues', 'IssuesByKey'], 'after one request for all 50 tickets');
+  const requests = [...new Set(t.ops)].map((op) => `${t.ops.filter((sent) => sent === op).length} ${op}`);
+  ctx.diagnostic(
+    `Linear requests in the pass: ${requests.join(', ')}. On the test's clock, where each takes ${t.linear.delayMs} ms, the pass waited ${(waited / 1000).toFixed(1)} s for Linear`,
+  );
+});
+
+test(
+  'a ticket reopened after the pass listed it closed keeps its folder and what runs in it, until it closes again',
+  { skip: !hasLsof && 'needs lsof' },
+  async (ctx) => {
+    const t = setup([issue(9, { state: 'Done' }), issue(11, { state: 'Done' })]);
+    const running = path.join(t.config.worktreeRoot, 'job-ale-9-running'),
+      empty = path.join(process.env.JOB_RUNNER_SCRATCH!, 'ale-11-empty');
+    for (const dir of [running, empty]) mkdirSync(dir, { recursive: true });
+    const pids: number[] = [];
+    ctx.after(() => {
+      for (const pid of pids) kill(pid);
+    });
+    const left = await orphan(pids, running, 'sleep 340');
+    const move = (state: string) => {
+      for (const key of ['ALE-9', 'ALE-11']) t.issue(key)!.state = state;
+    };
+    t.linear.onRequest = (op) => {
+      if (op === 'IssueByKey') move('In Progress');
+    };
+    await t.run('--once');
+    assert.ok(alive(left), 'the process of reopened ALE-9 runs on');
+    assert.deepEqual([running, empty].filter(existsSync), [running, empty], 'and both folders stay');
+    assert.deepEqual(
+      t.printed.logs.filter((l) => /^(Stopped|Deleted) /.test(l)),
+      [],
+    );
+    t.linear.onRequest = () => {};
+    move('Done');
+    await t.run('--once');
+    await until(() => !alive(left));
+    assert.deepEqual([running, empty].filter(existsSync), [], 'closed again, both lose the process and the folders');
+  },
+);
+
+test('a pass that Linear fails stops and deletes nothing, and a later pass that Linear answers does', async () => {
+  const t = setup([issue(9, { state: 'Done' })]);
+  const empty = path.join(process.env.JOB_RUNNER_SCRATCH!, 'ale-9-empty');
+  mkdirSync(empty, { recursive: true });
+  t.printed.expectErrors = true;
+  t.faults.push('IssuesByKey');
+  await t.run('--once');
+  assert.ok(existsSync(empty), 'the list of closed tickets failed, so the folder stays');
+  t.faults.push('IssueByKey');
+  await t.run('--once');
+  assert.ok(existsSync(empty), 'the check right before the delete failed, so the folder stays');
+  assert.deepEqual(t.errorLines(), [
+    'Could not confirm which tickets are closed, so what their leads left stays Error: injected IssuesByKey failure',
+    'ALE-9: could not confirm the ticket is closed, so what its lead left stays Error: injected IssueByKey failure',
+  ]);
+  await t.run('--once');
+  assert.ok(!existsSync(empty));
+});
+
+test('a closed ticket that Linear lists under another key keeps its folder', async () => {
+  const t = setup([issue(7, { identifier: 'OTH-3', team: 'OTH', movedFrom: 'ALE-7', state: 'Done' })]);
+  const empty = path.join(process.env.JOB_RUNNER_SCRATCH!, 'ale-7-empty');
+  mkdirSync(empty, { recursive: true });
+  t.printed.expectErrors = true;
+  await t.run('--once');
+  assert.ok(existsSync(empty));
+  assert.deepEqual(t.errorLines(), ['ALE-7: Linear lists no ticket by that key, so what its lead left stays']);
+});
+
+test('a pass asks Linear about 251 closed tickets in two requests, 250 at most in each, and deletes every empty folder', async () => {
+  const closed = Array.from({ length: 251 }, (_, k) => k + 10);
+  const t = setup(closed.map((n) => issue(n, { state: 'Done' })));
+  const empty = closed.map((n) => path.join(process.env.JOB_RUNNER_SCRATCH!, `ale-${n}`));
+  for (const dir of empty) mkdirSync(dir, { recursive: true });
+  await t.run('--once');
+  assert.deepEqual(empty.filter(existsSync), []);
+  assert.equal(t.ops.filter((op) => op === 'IssuesByKey').length, 2);
+});
 
 test('a lead the runner starts carries its tag, so it can be reaped later', async () => {
   const t = setup([issue(1)]);

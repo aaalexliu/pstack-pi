@@ -50,6 +50,8 @@ export type FakeIssue = {
   url: string;
   createdAt: string;
   team: string;
+  movedFrom?: string;
+  archived?: boolean;
   project?: string | null;
   state: string;
   delegate: string | null;
@@ -82,6 +84,8 @@ type GraphQL = {
     ids: string[];
     issueId: string;
     key: string;
+    numbers: number[];
+    first: number;
     kind: string;
     label: string;
     name: string;
@@ -296,6 +300,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
   const missingStates = new Set<string>();
   const ops: string[] = [];
   const faults: string[] = [];
+  const linear: { delayMs: number; onRequest: (op: string) => void } = { delayMs: 0, onRequest: () => {} };
   writeFileSync(file('token'), 'test-token\n');
   const newestFirst25PerPage = (all: (FakeComment | FakeChange)[], after?: string) => {
     const newest = [...all]
@@ -344,6 +349,8 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     const { query, variables: v } = JSON.parse(String(init?.body)) as GraphQL;
     const op = /^(?:query|mutation) (\w+)/.exec(query)?.[1] ?? '';
     ops.push(op);
+    linear.onRequest(op);
+    if (linear.delayMs) clock.pass(linear.delayMs);
     if (faults.includes(op)) {
       faults.splice(faults.indexOf(op), 1);
       throw new Error(`injected ${op} failure`);
@@ -394,15 +401,28 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
         },
       });
     }
+    const held = (x: FakeIssue) => ({
+      state: { type: TYPES[x.state] },
+      delegate: x.delegate ? { name: x.delegate } : null,
+    });
+    const closable = (x: FakeIssue) => ({ ...held(x), parent: x.parent ? held(find(x.parent)) : null });
     if (op === 'IssueByKey') {
-      const i = issues.find((x) => x.identifier === v.key);
+      const i = issues.find((x) => x.identifier === v.key || x.movedFrom === v.key);
       if (v.key === 'ALE-6') return data({ issue: null });
       if (!i) return Response.json({ errors: [{ message: 'Entity not found' }] });
-      const of = (x: FakeIssue) => ({
-        state: { type: TYPES[x.state] },
-        delegate: x.delegate ? { name: x.delegate } : null,
+      return data({ issue: closable(i) });
+    }
+    if (op === 'IssuesByKey') {
+      if (v.first > 250) return Response.json({ errors: [{ message: 'Argument Validation Error' }] });
+      const found = issues.filter(
+        (x) =>
+          x.team === v.team &&
+          v.numbers.includes(Number(x.identifier.split('-')[1])) &&
+          (!x.archived || query.includes('includeArchived: true')),
+      );
+      return data({
+        issues: { nodes: found.slice(0, v.first).map((x) => ({ identifier: x.identifier, ...closable(x) })) },
       });
-      return data({ issue: { ...of(i), parent: i.parent ? of(find(i.parent)) : null } });
     }
     if (op === 'More') {
       const conn = /issue\(id: \$id\) \{ (\w+)/.exec(query)![1] as 'comments' | 'history';
@@ -694,6 +714,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     config,
     ops,
     faults,
+    linear,
     root,
     repo,
     dirOf,
