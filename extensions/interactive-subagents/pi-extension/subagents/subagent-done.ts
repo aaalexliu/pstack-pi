@@ -334,19 +334,22 @@ export default function (pi: ExtensionAPI) {
     description:
       "Call this tool when you have completed your task. " +
       "It will close this session and return your results to the main session. " +
-      "Write your report as text first, in the same message as this call: the caller gets only your last text. " +
-      "With no text since your last other tool call, the first call is refused so you can write it.",
+      "Pass your full report in `report`: text you write in the same message as this call may never reach the caller. " +
+      "With no `report`, and no text since your last other tool call, the first call is refused.",
     parameters: Type.Object({
+      report: Type.Optional(
+        Type.String({ description: "Your full report, which the caller gets as your result. Do not refer to text you wrote elsewhere." }),
+      ),
       abandon_children: Type.Optional(
         Type.Boolean({ description: "Exit even though sub-agents you started are still live. Their results are lost." }),
       ),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-      if (!closing && !hasWrittenReport(ctx.sessionManager.getBranch())) {
+      if (!closing && !params.report?.trim() && !hasWrittenReport(ctx.sessionManager.getBranch())) {
         closing = { abandonChildren: params.abandon_children === true };
         throw new Error(
-          "subagent_done refused: you have written no report since your last tool call, and the caller gets only your last text. " +
-            "Write the full report now as plain text, even if you wrote it earlier. The session closes when this turn ends.",
+          "subagent_done refused: the caller would get no report. Text you wrote in the same message as a tool call may not count. " +
+            "Call subagent_done again with the full report in `report`, even if you wrote it earlier.",
         );
       }
       const sessionFile = process.env.PI_SUBAGENT_SESSION;
