@@ -302,7 +302,7 @@ test('blocks a publishing step that follows ; & or a line break, since it runs e
   assert.match(publishHint, /&&/u, 'the hint names the fix');
 });
 
-test('blocks a publishing step joined with && after a pipe, since the pipe hides the exit of the steps that feed it', () => {
+test('blocks a publishing step joined with && after a pipe, since the pipe hides the exit of the steps that feed it, unless they only show something', () => {
   for (const command of [
     'gh pr merge 1 --squash 2>&1 | tail -2 && ticket.ts done ALE-1',
     'git push 2>&1 | tail -1 && ticket.ts done ALE-1',
@@ -311,8 +311,30 @@ test('blocks a publishing step joined with && after a pipe, since the pipe hides
     'git commit -m x | tail -1 && git push',
     'npm test 2>&1 | tail -5 && git rebase main && git push --force-with-lease',
     'bash -c "gh pr merge 1 | tail -2 && ticket.ts done ALE-1"',
+    'git diff --stat | tail -1 && npm test | tail -5 && git push',
+    'git diff --exit-code | cat && git push',
+    'git diff --check | head && git commit -m x && git push',
+    'git diff --quiet | cat && git push',
+    'git branch -D old | cat && git push',
+    'git status -sb | git commit -F - | tail -1 && git push',
+    'gh pr checks 7 | tail -3 && gh pr merge 7 --squash',
+    'find . -name "*.orig" -delete | cat && git push',
+    'sed -i "" s/a/b/ file | cat && git push',
+    'cat notes.md | head -3 && npm run build | tail -2 && git push',
   ])
     assert.equal(reason(command), pipeHint, command);
+  for (const command of [
+    'git diff --stat | tail -1 && git commit -qam x && git push 2>&1 | tail -3 && git status -sb',
+    'git fetch -q && git status -sb | head -3 && git commit -qam x && git push',
+    'git diff -U0 | grep "^[+-]" | head -40 && git add -A && git commit -qm x && git push',
+    'git -C app log --oneline HEAD..origin/main | head -3 && git -C app push',
+    'git grep -c priceParcel | sort -rn | head -30 && git add -A && git commit -qm x && git push',
+    'rg -n TODO src | head -5 && git push',
+    'ls drizzle | grep "^005" && git push',
+    'cat notes.md | head -3 && echo ok | tr a-z A-Z && git push',
+    '/usr/bin/git log -3 | cat && git push',
+  ])
+    assert.equal(reason(command), undefined, command);
   for (const command of [
     'gh pr merge 1 --squash && ticket.ts done ALE-1',
     'git log | head -5 && git status',
