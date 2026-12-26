@@ -21,19 +21,27 @@ const USAGE = `usage: ticket show [KEY]
        ticket ask <file>
        ticket label <repo label>
        ticket checkout <SUB-ISSUE KEY>
-       ticket pr <title> <body file>
+       ticket pr [--draft] [--drop] <title> <body file>
 A KEY for show, comment or edit is the ticket, one of its sub-issues, a ticket linked to it
 (a follow-up it filed is one), or a key its description names. A KEY for done or cancel is the ticket
 or one of its sub-issues. edit replaces a KEY's description, or the body of a comment the runner posted;
 it refuses a description that changed since you last read it with show KEY.
 A repo label may also be its repo's folder, the last part of its path in the runner config. A <file> of - reads standard input.
 pr opens a PR from the branch checked out here, or replaces the title and body of its open PR, so that Linear's
-GitHub link, which assigns Alex, does not link it; then it links the PR to each issue a Fixes or Part of line names.`;
+GitHub link, which assigns Alex, does not link it; then it links the PR to each issue a Fixes or Part of line names.
+--draft opens a new PR as a draft; it does not change whether an open PR is one. pr edits nothing when the new body
+drops an issue that the open PR's Fixes and Part of lines name, since that is likely another PR; --drop edits it anyway.`;
 
 class Usage extends Error {}
 const LINEAR_PRIORITY: Record<string, number> = { urgent: 1, high: 2, medium: 3, low: 4 };
 const LEAVES_A_CHOICE = /your call|up to you|say if you want|say the word|option, not built/i;
 const choiceOffered = (body: string) => LEAVES_A_CHOICE.exec(body.replace(/"[^"\n]*"|“[^”\n]*”|`[^`\n]*`/g, ''))?.[0];
+
+const issueLines = (body: string) =>
+  [...body.matchAll(/^(Fixes|Part of):? +\[?([A-Z][A-Z0-9]*-\d+)(?!\d)/gim)].map((m) => ({
+    key: m[2]!.toUpperCase(),
+    kind: /^f/i.test(m[1]!) ? ('closes' as const) : ('contributes' as const),
+  }));
 
 type Shown = {
   identifier: string;
@@ -132,7 +140,9 @@ export async function ticket(
   argv: string[],
   o: { cwd: string; session?: string | undefined; config?: Config; fetchFn?: typeof fetch; stdin?: () => string },
 ): Promise<string> {
-  const [command, ...args] = argv;
+  const command = argv[0];
+  const flags = command === 'pr' ? ['--draft', '--drop'].filter((flag) => argv.includes(flag)) : [];
+  const args = argv.slice(1).filter((a) => !flags.includes(a));
   const arity: Record<string, number[]> = {
     show: [0, 1],
     comment: [1, 2],
@@ -471,13 +481,12 @@ export async function ticket(
         .trimEnd(),
     ];
     const kindByKey = new Map<string, 'closes' | 'contributes'>();
-    for (const m of text.matchAll(/^(Fixes|Part of):? +\[?([A-Z][A-Z0-9]*-\d+)(?!\d)/gim)) {
-      if (!new RegExp(`^${key}$`, 'i').test(m[2]!))
+    for (const named of issueLines(text)) {
+      if (!new RegExp(`^${key}$`).test(named.key))
         throw new Error(
-          `${m[2]} is not in team ${config.team}; a PR names only ${config.team} issues on its Fixes and Part of lines`,
+          `${named.key} is not in team ${config.team}; a PR names only ${config.team} issues on its Fixes and Part of lines`,
         );
-      if (kindByKey.get(m[2]!.toUpperCase()) !== 'closes')
-        kindByKey.set(m[2]!.toUpperCase(), /^f/i.test(m[1]!) ? 'closes' : 'contributes');
+      if (kindByKey.get(named.key) !== 'closes') kindByKey.set(named.key, named.kind);
     }
     if (!kindByKey.size)
       throw new Error(
@@ -492,12 +501,31 @@ export async function ticket(
       [...s.matchAll(new RegExp(`(?<![a-z\\d])${key}(?!\\d)`, 'gi'))].map((m) => m[0].toUpperCase()),
     );
     const full = `${text}\n\n${[...new Set(namedKeys)].map((k) => `Ignore ${k}`).join('\n')}\n`;
-    const gh = (...a: string[]) =>
-      execFileSync('gh', a, { cwd: o.cwd, encoding: 'utf8', input: full, stdio: ['pipe', 'pipe', 'inherit'] }).trim();
-    const open = gh('pr', 'list', '--head', branch, '--state', 'open', '--json', 'url', '--jq', '.[0].url // ""');
+    const origin = execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: o.cwd, encoding: 'utf8' }).trim();
+    const ghPr = (subcommand: string, ...a: string[]) =>
+      execFileSync('gh', ['pr', subcommand, '--repo', origin, ...a], {
+        cwd: o.cwd,
+        encoding: 'utf8',
+        input: full,
+        stdio: ['pipe', 'pipe', 'inherit'],
+      }).trim();
+    const [open] = JSON.parse(ghPr('list', '--head', branch, '--state', 'open', '--json', 'url,body')) as {
+      url: string;
+      body: string;
+    }[];
+    const dropped = [...new Set(issueLines(open?.body ?? '').map((named) => named.key))].filter(
+      (k) => !kindByKey.has(k),
+    );
+    if (open && dropped.length && !flags.includes('--drop'))
+      throw new Error(
+        `${branch} is checked out here, and the body of its open PR ${open.url} names ${dropped.join(' and ')} on a Fixes or Part of line, which the new body drops, so pr edited nothing. If you meant another PR, run this where its branch is checked out. To drop ${dropped.join(' and ')} from this PR on purpose, run it again with --drop`,
+      );
+    const draft = flags.includes('--draft') ? ['--draft'] : [];
     const url = open
-      ? (gh('pr', 'edit', open, '--title', title, '--body-file', '-'), open)
-      : gh('pr', 'create', '--head', branch, '--title', title, '--body-file', '-').split('\n').at(-1)!;
+      ? (ghPr('edit', open.url, '--title', title, '--body-file', '-'), open.url)
+      : ghPr('create', ...draft, '--head', branch, '--title', title, '--body-file', '-')
+          .split('\n')
+          .at(-1)!;
     for (const { id, kind } of tiedLinks) {
       const { issue } = await linear.gql<{
         issue: { attachments: { nodes: { id: string; metadata: { linkKind?: string } }[] } };

@@ -171,11 +171,16 @@ ticket.ts ask <file>        post the ask as a comment that opens with **Needs @<
 ticket.ts checkout <KEY>    make a sub-lead's checkout at <lead's checkout>-<KEY> on branch <lead's branch>-<key>:
                             a copy-on-write copy of the lead's, or a linked worktree while copies are off or
                             when the lead's checkout is itself a linked worktree
-ticket.ts pr <title> <file>  open a PR from the branch checked out here with the file as its body, or replace the
+ticket.ts pr [--draft] [--drop] <title> <file>
+                            open a PR from the branch checked out here with the file as its body, or replace the
                             title and body of its open PR, then link it to each tied ticket a `Fixes` (closes) or
                             `Part of` (contributes) line names, as the runner; `Fixes` wins for a ticket both name. It adds an `Ignore <key>` line for
                             each key the branch, title and body name, so Linear's GitHub link does not link the PR
-                            (see "Pull requests" below); a body with neither line opens nothing
+                            (see "Pull requests" below); a body with neither line opens nothing.
+                            Every `gh` call names the repo of `origin`, so a fork's checkout never reaches the
+                            upstream repo. --draft opens a new PR as a draft and leaves an open PR's state alone. It
+                            edits nothing, and names the branch, the PR and the key, when the new body drops an issue
+                            the open PR names on those lines; --drop edits it anyway
 ```
 
 `done` refuses to close over a choice left for you, because [ALE-833](https://linear.app/aaalexliu/issue/ALE-833) closed on "it is your call; say if you want a ticket" with no mention, so the choice never reached your Inbox. Such words inside quotes or code do not count: they only talk about a choice.
