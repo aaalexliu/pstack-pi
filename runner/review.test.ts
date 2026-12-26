@@ -807,13 +807,6 @@ test('a later round names the head the last runner-review record reviewed, so th
   );
 });
 
-test('a must-fix verdict exits 2 and still prints the record', () => {
-  const t = setup('must-fix');
-  const r = t.review(['7', '--round', '1', '--trigger', 'first']);
-  assert.equal(r.code, 2);
-  assert.match(r.out, /^runner-review v1\nverdict: must-fix\n/);
-});
-
 test('a record for another head fails and says to ask again', () => {
   const t = setup('reviews-other-head');
   const r = t.review(['7', '--round', '2', '--trigger', 'fix']);

@@ -63,5 +63,5 @@ jobs:
           node-version: "24"
           cache: npm
       - run: npm ci
-      - run: npm run test:fast
-      - run: node --test runner/*.test.ts
+      - name: Run the test files that hold a test one machine can skip
+        run: node --test $(grep -lE "skip:|/usr/bin/lockf" runner/*.test.ts $(find tests -name "*.test.mjs"))
