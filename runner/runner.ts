@@ -738,7 +738,7 @@ async function reapClosed(ctx: Ctx, open: Issue[], say: (line: string) => void) 
       console.error(`${key}: could not confirm the ticket is closed, so what its lead left stays`, error);
       return null;
     });
-  await reap(left, procs, ticket, say);
+  return reap(left, procs, ticket, say);
 }
 
 async function poll(
@@ -752,7 +752,7 @@ async function poll(
   let started = 0;
   const tickets: { w: Work; ticket: Ticket | null; live: boolean; lost?: string | undefined }[] = [];
   const issues = await linear.issues();
-  if (!dryRun && !opts.only) await reapClosed(ctx, issues, say);
+  const deleteClosedFolders = dryRun || opts.only ? null : await reapClosed(ctx, issues, say);
   const only = opts.only ?? [];
   let all = !opts.only;
   const mine = (i: Issue) =>
@@ -906,6 +906,7 @@ async function poll(
       config,
       running.map((r) => r.w),
     );
+  await deleteClosedFolders?.();
 }
 
 const newCtx = (config: Config, fetchFn: Fetch, webhook: boolean): Ctx => {
