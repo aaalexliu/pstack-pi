@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { until } from '../tests/until.mjs';
 import { ALEX, type FakeIssue, git, issue, later, RUNNER, setup } from '../tests/fake-runner.ts';
@@ -340,24 +340,39 @@ test("ticket in-review moves the lead's own ticket to In Review and keeps its as
   assert.equal(t.issue('ALE-2')!.state, 'In Progress', 'never another ticket');
 });
 
+const ORIGIN = 'git@github.com:o/r.git';
+function fakeGh(c: TestContext, t: ReturnType<typeof setup>, ...checkouts: string[]) {
+  const bin = path.join(t.root, 'bin');
+  const [log, open] = [path.join(t.root, 'gh.log'), path.join(t.root, 'open-pr')];
+  mkdirSync(bin);
+  writeFileSync(
+    path.join(bin, 'gh'),
+    `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\ncat >> ${JSON.stringify(log)}\ncase "$1 $2" in\n'pr list') cat ${JSON.stringify(open)} 2>/dev/null || echo '[]' ;;\n'pr create') echo 'Warning: 1 uncommitted change'; echo https://github.com/o/r/pull/7 ;;\nesac\n`,
+    { mode: 0o755 },
+  );
+  for (const checkout of [t.dirOf(1), ...checkouts]) git(checkout, 'remote', 'set-url', 'origin', ORIGIN);
+  const PATH = process.env.PATH;
+  process.env.PATH = `${bin}:${PATH}`;
+  c.after(() => {
+    process.env.PATH = PATH;
+  });
+  return {
+    openPr: (body: string) => writeFileSync(open, JSON.stringify([{ url: 'https://github.com/o/r/pull/7', body }])),
+    calls: () =>
+      readFileSync(log, 'utf8')
+        .split('\n')
+        .filter((line) => line.startsWith('pr ')),
+    forget: () => rmSync(log),
+  };
+}
+
 test("ticket pr opens the PR with an Ignore line for each key the branch, title and body name, so Linear's GitHub link skips it, links it as the runner to each Fixes and Part of key, and assigns no one; a rerun edits it", async (c) => {
   const t = setup([issue(1)]);
   await t.run('--once');
   t.addIssue(issue(50, { parent: 'id-1', delegate: null, labels: [] }));
   await t.ticket(t.dirOf(1), 'checkout', 'ALE-50');
   const subLead = `${t.dirOf(1)}-ALE-50`;
-  const bin = path.join(t.root, 'bin');
-  mkdirSync(bin);
-  writeFileSync(
-    path.join(bin, 'gh'),
-    `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(path.join(t.root, 'gh.log'))}\ncat >> ${JSON.stringify(path.join(t.root, 'gh.log'))}\ncase "$1 $2" in\n'pr list') cat ${JSON.stringify(path.join(t.root, 'open-pr'))} 2>/dev/null || true ;;\n'pr create') echo 'Warning: 1 uncommitted change'; echo https://github.com/o/r/pull/7 ;;\nesac\n`,
-    { mode: 0o755 },
-  );
-  const PATH = process.env.PATH;
-  process.env.PATH = `${bin}:${PATH}`;
-  c.after(() => {
-    process.env.PATH = PATH;
-  });
+  const github = fakeGh(c, t, subLead);
   const pr = path.join(t.root, 'pr.md');
   writeFileSync(pr, 'Adds the command.\n\nPart of ALE-1\n');
   assert.equal(
@@ -366,11 +381,11 @@ test("ticket pr opens the PR with an Ignore line for each key the branch, title 
   );
   assert.equal(
     readFileSync(path.join(t.root, 'gh.log'), 'utf8'),
-    'pr list --head job/ale-1-job-number-1-ale-50 --state open --json url --jq .[0].url // ""\nAdds the command.\n\nPart of ALE-1\n\nIgnore ALE-1\nIgnore ALE-50\npr create --head job/ale-1-job-number-1-ale-50 --title Runner: add the command --body-file -\nAdds the command.\n\nPart of ALE-1\n\nIgnore ALE-1\nIgnore ALE-50\n',
+    'pr list --repo git@github.com:o/r.git --head job/ale-1-job-number-1-ale-50 --state open --json url,body\nAdds the command.\n\nPart of ALE-1\n\nIgnore ALE-1\nIgnore ALE-50\npr create --repo git@github.com:o/r.git --head job/ale-1-job-number-1-ale-50 --title Runner: add the command --body-file -\nAdds the command.\n\nPart of ALE-1\n\nIgnore ALE-1\nIgnore ALE-50\n',
     'the body gh got ends with an Ignore line for each key the branch names, its sub-issue suffix too',
   );
   rmSync(path.join(t.root, 'gh.log'));
-  writeFileSync(path.join(t.root, 'open-pr'), 'https://github.com/o/r/pull/7\n');
+  github.openPr('Adds the command.\n\nPart of ALE-1\n\nIgnore ALE-1\nIgnore ALE-50\n');
   writeFileSync(pr, 'Adds the command.\n\nFixes [ALE-50](https://linear.app/x/issue/ALE-50)\nPart of ALE-1\n');
   assert.equal(
     await t.ticket(t.dirOf(1), 'pr', 'Runner: add the command', pr),
@@ -378,7 +393,7 @@ test("ticket pr opens the PR with an Ignore line for each key the branch, title 
   );
   assert.ok(
     readFileSync(path.join(t.root, 'gh.log'), 'utf8').includes(
-      'pr edit https://github.com/o/r/pull/7 --title Runner: add the command --body-file -\nAdds the command.\n\nFixes [ALE-50](https://linear.app/x/issue/ALE-50)\nPart of ALE-1\n\nIgnore ALE-1\nIgnore ALE-50\n',
+      'pr edit --repo git@github.com:o/r.git https://github.com/o/r/pull/7 --title Runner: add the command --body-file -\nAdds the command.\n\nFixes [ALE-50](https://linear.app/x/issue/ALE-50)\nPart of ALE-1\n\nIgnore ALE-1\nIgnore ALE-50\n',
     ),
     'a key in a link counts once',
   );
@@ -402,7 +417,7 @@ test("ticket pr opens the PR with an Ignore line for each key the branch, title 
   );
   assert.ok(
     readFileSync(path.join(t.root, 'gh.log'), 'utf8').includes(
-      'pr edit https://github.com/o/r/pull/7 --title Runner: add the command --body-file -\nAdds the command, proved.\n\nFixes ALE-50\nPart of ALE-1\nFixes ALE-1\n\nIgnore ALE-1\nIgnore ALE-50\n',
+      'pr edit --repo git@github.com:o/r.git https://github.com/o/r/pull/7 --title Runner: add the command --body-file -\nAdds the command, proved.\n\nFixes ALE-50\nPart of ALE-1\nFixes ALE-1\n\nIgnore ALE-1\nIgnore ALE-50\n',
     ),
     'one Ignore line per key',
   );
@@ -434,6 +449,49 @@ test("ticket pr opens the PR with an Ignore line for each key the branch, title 
     "another team's key, even one the ticket names",
   );
   assert.ok(!existsSync(path.join(t.root, 'gh.log')), 'nothing reached GitHub');
+});
+
+test('ticket pr edits nothing when the new body drops an issue the open PR names, and says which branch, PR and key; --drop edits it anyway', async (c) => {
+  const t = setup([issue(1)]);
+  await t.run('--once');
+  for (const n of [50, 51]) t.addIssue(issue(n, { parent: 'id-1', delegate: null, labels: [] }));
+  const github = fakeGh(c, t);
+  github.openPr('Adds the first piece.\r\n\r\nFixes [ALE-50](https://linear.app/x/issue/ALE-50)\r\nPart of ALE-1\r\n');
+  const pr = path.join(t.root, 'pr.md');
+  writeFileSync(pr, 'Adds the second piece, after ALE-50.\n\nFixes ALE-51\nPart of ALE-1\n');
+  await assert.rejects(t.ticket(t.dirOf(1), 'pr', 'Runner: second piece', pr), (error: Error) => {
+    for (const named of ['job/ale-1-job-number-1 ', 'https://github.com/o/r/pull/7', 'ALE-50', '--drop'])
+      assert.ok(error.message.includes(named), `${named} in: ${error.message}`);
+    assert.doesNotMatch(error.message, /ALE-51|ALE-1\b/, 'only the dropped key');
+    return true;
+  });
+  assert.deepEqual(
+    github.calls().map((call) => call.split(' ')[1]),
+    ['list'],
+    'the PR is unedited',
+  );
+  assert.deepEqual([t.issue('ALE-51')!.prs ?? [], t.issue('ALE-1')!.prs ?? []], [[], []], 'and linked to nothing new');
+
+  assert.equal(
+    await t.ticket(t.dirOf(1), 'pr', '--drop', 'Runner: second piece', pr),
+    'Edited https://github.com/o/r/pull/7, linked to ALE-51 (closes) and ALE-1 (contributes) by the runner, so no one is assigned.',
+  );
+  assert.equal(github.calls().at(-1)!.split(' ')[1], 'edit');
+});
+
+test('ticket pr --draft opens the PR as a draft, and without it ready for review', async (c) => {
+  const t = setup([issue(1)]);
+  await t.run('--once');
+  const github = fakeGh(c, t);
+  const pr = path.join(t.root, 'pr.md');
+  writeFileSync(pr, 'Adds the command.\n\nFixes ALE-1\n');
+  for (const flags of [['--draft'], []]) {
+    assert.match(await t.ticket(t.dirOf(1), 'pr', ...flags, 'Runner: add it', pr), /^Opened /);
+    const create = github.calls().at(-1)!;
+    assert.match(create, /^pr create .*--title Runner: add it /);
+    assert.equal(create.split(' ').includes('--draft'), flags.length === 1);
+    github.forget();
+  }
 });
 
 test("ticket sub-issue files one sub-issue in the ticket's team and project, neither delegated nor assigned, and a rerun with the same title files none", async () => {
