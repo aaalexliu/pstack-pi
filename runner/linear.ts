@@ -34,6 +34,7 @@ export type Issue = Newest & {
   assignee: { name: string } | null;
   asked: { nodes: { createdAt: string }[] };
   answered: { nodes: { createdAt: string }[] };
+  stateHistory: { nodes: { endedAt: string | null; state: { type: string } | null }[] };
   id: string;
   identifier: string;
   title: string;
@@ -71,7 +72,7 @@ const NEWEST = 'updatedAt comments(first: 1) { nodes { createdAt } }';
 const ASK_STARTS = [marks.ask.beforeMentions, marks.ask.mention]
   .map((start) => `{ body: { startsWith: "${start}" } }`)
   .join(', ');
-const ISSUE_FIELDS = `assignee { name } asked: comments(first: 1, filter: { or: [${ASK_STARTS}], user: { name: { eq: $user } } }) { nodes { createdAt } } answered: comments(first: 1, filter: { user: { name: { eq: $alex } } }) { nodes { createdAt } } id identifier title description url createdAt priority state { type } labels { nodes { name } } ${NEWEST} children(first: 100) { nodes { id identifier title url createdAt ${NEWEST} } pageInfo { hasNextPage } } inverseRelations(first: 50) { nodes { type issue { id identifier url state { type } } } pageInfo { hasNextPage } }`;
+const ISSUE_FIELDS = `assignee { name } asked: comments(first: 1, filter: { or: [${ASK_STARTS}], user: { name: { eq: $user } } }) { nodes { createdAt } } answered: comments(first: 1, filter: { user: { name: { eq: $alex } } }) { nodes { createdAt } } stateHistory(last: 20) { nodes { endedAt state { type } } } id identifier title description url createdAt priority state { type } labels { nodes { name } } ${NEWEST} children(first: 100) { nodes { id identifier title url createdAt ${NEWEST} } pageInfo { hasNextPage } } inverseRelations(first: 50) { nodes { type issue { id identifier url state { type } } } pageInfo { hasNextPage } }`;
 export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 export const newest = (i: Newest) => [i.updatedAt, ...i.comments.nodes.map((c) => c.createdAt)].sort().at(-1)!;
 

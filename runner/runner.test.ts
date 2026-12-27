@@ -465,11 +465,11 @@ test('a Todo ticket closed after the pass listed it starts no lead and stays clo
   const job = issue(1);
   const t = setup([job]);
   t.onLinearCall.push((op) => {
-    if (op === 'IssueById') job.state = 'Canceled';
+    if (op === 'IssueById') job.state = 'Done';
   });
   await t.run('--once');
   assert.equal(t.leads().length, 0);
-  assert.equal(job.state, 'Canceled');
+  assert.equal(job.state, 'Done');
   assert.deepEqual(job.comments, []);
 });
 
