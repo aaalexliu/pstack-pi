@@ -543,7 +543,8 @@ test("a runner lead's test suites run in the heavy slot, waiting half the call's
     'npx vitest run -- older-year',
     'npx vitest --watch false',
     'npx vitest run .',
-    'npx vitest run $FILES',
+    'npx vitest run --exclude $F',
+    'npm test -- --exclude $F',
     'npx vitest run > /tmp/t.log 2>&1',
     'npx -p vitest vitest run',
     'npx jest -w 4',
@@ -578,7 +579,7 @@ test("a runner lead's test suites run in the heavy slot, waiting half the call's
   assert.equal(heavySlotCommand('npm test', 1, lead)?.endsWith(` ${heavySlot} --wait 1 -- bash -c 'npm test'`), true);
 });
 
-test('leaves a call alone outside a runner lead, inside the slot, with its suite already under heavy-slot, naming its test files or a filter, or running no suite', () => {
+test('leaves a call alone outside a runner lead, inside the slot, with its suite already under heavy-slot, naming its test files, a variable or a filter, or running no suite', () => {
   assert.equal(heavySlotCommand('npm test', 600, {}), undefined, 'not a runner lead');
   assert.equal(heavySlotCommand('npm test', 600, { ...lead, HEAVY_SLOT: 'ALE-7' }), undefined, 'already in the slot');
   for (const command of [
@@ -601,6 +602,11 @@ test('leaves a call alone outside a runner lead, inside the slot, with its suite
     'pnpm exec vitest run older-year',
     'npx jest older-year',
     'npx jest older-year --ci',
+    'for f in a.test.ts b.test.ts; do npx vitest run "$f"; done',
+    'npx vitest run $FILES --testTimeout=50',
+    'npx vitest run $(git diff --name-only main -- "*.test.ts")',
+    'npx jest "${FILES[@]}"',
+    'npm run test:focused -- $T',
     'cd wp-poc && npx vitest run src/a.test.ts src/b.spec.tsx 2>&1 | tail -20',
     '.agents/verify',
     'sh .agents/verify',
