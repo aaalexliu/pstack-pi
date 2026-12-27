@@ -103,6 +103,7 @@ export function renderStatus(w: Pick<Work, 'key' | 'dir' | 'branch'>, sessionId:
 }
 
 export function startBlock(o: {
+  host: string;
   held: Record<'lead' | 'sub-lead' | 'reviewer', number>;
   maxLeads: number;
   slowed?: string | null;
@@ -115,8 +116,8 @@ export function startBlock(o: {
       .filter(([, n]) => n)
       .map(([what, n]) => `${n} ${what}${n === 1 ? '' : 's'}`)
       .join(', ')})`;
-  if (o.slowed) return `the Mac is slowed down: ${o.slowed}`;
-  const used = `the Mac uses ${Math.round(o.swapMB).toLocaleString('en-US')} MB of swap`;
+  if (o.slowed) return `${o.host} is slowed down: ${o.slowed}`;
+  const used = `${o.host} uses ${Math.round(o.swapMB).toLocaleString('en-US')} MB of swap`;
   if (o.swapMB > 8192) return `${used}, over the 8,192 MB limit`;
   return o.started && o.swapMB > 4096
     ? `${used}, over 4,096 MB, so the runner starts one lead a pass and started one already`
@@ -860,6 +861,7 @@ async function poll(
         move.kind === 'hold'
           ? move.reason
           : startBlock({
+              host: config.host,
               held: {
                 lead: running.length,
                 'sub-lead': await subLeads(),
