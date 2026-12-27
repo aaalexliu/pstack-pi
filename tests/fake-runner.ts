@@ -315,6 +315,13 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, 1),
   });
+  const stateSpans = (x: FakeIssue) => {
+    const moves = x.history.filter((h) => h.toState).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    return moves.map((h, i) => ({
+      endedAt: moves[i + 1]?.createdAt ?? null,
+      state: { type: TYPES[h.toState!.name] },
+    }));
+  };
   const listed = (x: FakeIssue) => ({
     ...x,
     assignee: x.assignee ? { name: x.assignee } : null,
@@ -374,6 +381,7 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
           nodes: page.map((i) => ({
             ...listed(i),
             state: { type: TYPES[i.state] },
+            stateHistory: { nodes: stateSpans(i).slice(-Number(/stateHistory\(last: (\d+)\)/.exec(query)?.[1] ?? 0)) },
             labels: { nodes: i.labels.map((name) => ({ name })) },
             inverseRelations: {
               nodes: (i.inverse ?? []).slice(0, 50).map((r) => {
