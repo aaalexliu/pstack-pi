@@ -530,10 +530,12 @@ test('with over 8 GB of swap in use no lead starts, and three start in one pass 
   await t.run('--once');
   assert.deepEqual(started(t), []);
   assert.equal(jobs[0]!.state, 'Todo');
-  assert.ok(t.printed.logs.includes('Not starting ALE-1 yet: the Mac uses 11,500 MB of swap, over the 8,192 MB limit'));
+  assert.ok(
+    t.printed.logs.includes('Not starting ALE-1 yet: test-host uses 11,500 MB of swap, over the 8,192 MB limit'),
+  );
   assert.deepEqual(
     jobs[0]!.comments.map((c) => c.body),
-    ['Seen. Waiting to start: the Mac uses 11,500 MB of swap, over the 8,192 MB limit.'],
+    ['Seen. Waiting to start: test-host uses 11,500 MB of swap, over the 8,192 MB limit.'],
   );
   t.setSwapMBPerRead(1000);
   await t.run('--once');
@@ -547,7 +549,7 @@ test('with over 4 GB of swap in use a pass starts one lead, and the next pass th
   assert.deepEqual(started(t), ['ALE-1']);
   assert.ok(
     t.printed.logs.includes(
-      'Not starting ALE-2 yet: the Mac uses 5,000 MB of swap, over 4,096 MB, so the runner starts one lead a pass and started one already',
+      'Not starting ALE-2 yet: test-host uses 5,000 MB of swap, over 4,096 MB, so the runner starts one lead a pass and started one already',
     ),
   );
   t.setLive('ALE-1');
@@ -560,7 +562,9 @@ test('a pass reads swap again before each start, so swap a start adds holds the 
   t.setSwapMBPerRead(1000, 3000, 9000);
   await t.run('--once');
   assert.deepEqual(started(t), ['ALE-1', 'ALE-2']);
-  assert.ok(t.printed.logs.includes('Not starting ALE-3 yet: the Mac uses 9,000 MB of swap, over the 8,192 MB limit'));
+  assert.ok(
+    t.printed.logs.includes('Not starting ALE-3 yet: test-host uses 9,000 MB of swap, over the 8,192 MB limit'),
+  );
 });
 
 test('while the backpressure file exists no lead starts, and the reply quotes its first line', async () => {
@@ -571,13 +575,13 @@ test('while the backpressure file exists no lead starts, and the reply quotes it
   assert.deepEqual(started(t), []);
   assert.deepEqual(
     job.comments.map((c) => c.body),
-    ['Seen. Waiting to start: the Mac is slowed down: swap-ins ran 820,000 pages a minute for 5 minutes.'],
+    ['Seen. Waiting to start: test-host is slowed down: swap-ins ran 820,000 pages a minute for 5 minutes.'],
   );
   t.slowDown('');
   await t.run('--once');
   assert.deepEqual(started(t), [], 'an empty backpressure file holds starts too');
   assert.ok(
-    t.printed.logs.some((l) => /^Not starting ALE-1 yet: the Mac is slowed down: \S+backpressure exists$/.test(l)),
+    t.printed.logs.some((l) => /^Not starting ALE-1 yet: test-host is slowed down: \S+backpressure exists$/.test(l)),
   );
   t.slowDown(null);
   await t.run('--once');
@@ -586,7 +590,7 @@ test('while the backpressure file exists no lead starts, and the reply quotes it
 
 test('startBlock enforces lead slots, backpressure and swap in use', () => {
   const held = (lead: number, subLead = 0, reviewer = 0) => ({ lead, 'sub-lead': subLead, reviewer });
-  const base = { held: held(0), maxLeads: 2, swapMB: 8192, started: 0 };
+  const base = { host: 'test-host', held: held(0), maxLeads: 2, swapMB: 8192, started: 0 };
   assert.equal(startBlock(base), null);
   assert.equal(startBlock({ ...base, held: held(2) }), 'all 2 lead slots are busy (2 leads)');
   assert.equal(
@@ -603,10 +607,13 @@ test('startBlock enforces lead slots, backpressure and swap in use', () => {
     null,
     'a lead and its two sub-leads leave one of four slots',
   );
-  assert.match(startBlock({ ...base, swapMB: 8193 }) ?? '', /uses 8,193 MB of swap, over the 8,192 MB limit/);
+  assert.match(
+    startBlock({ ...base, swapMB: 8193 }) ?? '',
+    /^test-host uses 8,193 MB of swap, over the 8,192 MB limit/,
+  );
   assert.match(
     startBlock({ ...base, swapMB: 0, slowed: 'swap-ins ran high' }) ?? '',
-    /^the Mac is slowed down: swap-ins ran high$/,
+    /^test-host is slowed down: swap-ins ran high$/,
   );
   assert.equal(
     startBlock({ ...base, swapMB: 4096, started: 1 }),
