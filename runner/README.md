@@ -491,7 +491,7 @@ A file path with no folder is in `<worktree>/.runner/`.
 | `vmLocalFallbackSlots` | `loadConfig`; only vm-slot reads it | [ALE-747](https://linear.app/aaalexliu/issue/ALE-747): on 2026-12-05 alex-m5 slept off the charger and no lead could get a VM |
 | `stallMinutes` | `checkStall` | [#68](https://github.com/aaalexliu/pstack-pi/pull/68). [#105](https://github.com/aaalexliu/pstack-pi/pull/105) cut the default to 5 |
 | `toolQuietMinutes` | `checkStall`, `poll` | [#105](https://github.com/aaalexliu/pstack-pi/pull/105): a busy lead must not be nudged at 5 minutes |
-| `host` | `status`, `ask` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
+| `host` | `status`, `ask`, `startBlock` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
 | `worktreeRoot` | `workFor`, `writeRunning`, `stateFile` | [#61](https://github.com/aaalexliu/pstack-pi/pull/61) |
 | `pingUrl` | `ping`, `serve`, `main` | [#220](https://github.com/aaalexliu/pstack-pi/pull/220): a runner whose process stayed alive could stop doing work, and nothing said so |
 | `routines` | `loadConfig`, `createDueRoutines` | [#70](https://github.com/aaalexliu/pstack-pi/pull/70) |
@@ -561,7 +561,7 @@ The runner reads `~/.config/job-runner/config.json`, or the file named by `JOB_R
 | `vmLocalFallbackSlots` | VMs `vm-slot` may run on this Mac while the VM host does not answer ssh or runs on battery. Default 1; 0 makes runs wait for the host |
 | `stallMinutes` | Minutes with no session log or subagent activity write, while the lead is idle, before the runner nudges it, and again before it starts an investigator. Default 5 |
 | `toolQuietMinutes` | The same limit while a tool or model call is in flight; the nudge first presses Escape to stop it. Default 60 |
-| `host` | The host name the status comment uses for `ssh`. Default: this Mac's name |
+| `host` | The host name the status comment uses for `ssh`, and the wait reply for the Mac that is short of memory. Default: this Mac's name |
 | `worktreeRoot` | The directory for ticket worktrees, unless a repo names its own, and always for `.state/`, `running.json` and the folders with no repo |
 | `pingUrl` | Optional. A [healthchecks.io](https://healthchecks.io) ping URL, such as `https://hc-ping.com/<ping-key>/<host>-job-runner`. The runner fetches it after each pass that succeeds: each backup poll with a webhook, each poll without one. Give the check a period of 10 minutes with a webhook, or a few `pollSeconds` without, so it emails you when the pings stop |
 | `routines` | Optional recurring tickets: `{name, schedule, repo, title, prompt}`. See below. For a one-off, see [Scheduled tickets](#scheduled-tickets) |
