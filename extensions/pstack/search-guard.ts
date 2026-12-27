@@ -807,7 +807,7 @@ const optionThatMayTakeValue = (word: Word | undefined): boolean =>
   !word.text.includes('=') &&
   !vitestFlagsWithoutValue.has(word.text) &&
   !word.text.startsWith('--no-');
-const wordsThatPickNoTests = /^(?:run|watch|dev|related|bench|list|true|false|\.|\$.*)$/u;
+const wordsThatPickNoTests = /^(?:run|watch|dev|related|bench|list|true|false|\.)$/u;
 
 function picksTests(words: Word[]): boolean {
   const picks = (list: Word[], matches: (text: string) => boolean): boolean =>
@@ -817,11 +817,19 @@ function picksTests(words: Word[]): boolean {
     );
   if (picks(words, (text) => testFile.test(text))) return true;
   const runner = words.findLastIndex((word) => suiteRunners.has(base(word.text)));
-  if (runner === -1) return false;
-  const args = words.slice(runner);
-  const isJest = base(args[0]!.text) === 'jest';
-  const filtersEnd = args.findIndex((word) => (isJest ? word.text.startsWith('-') : word.text === '--'));
-  return picks(filtersEnd === -1 ? args : args.slice(0, filtersEnd), (text) => !wordsThatPickNoTests.test(text));
+  const isPackageScript = runner === -1;
+  const scriptArgs = Math.max(
+    0,
+    words.findIndex((word) => word.text === '--'),
+  );
+  const args = words.slice(isPackageScript ? scriptArgs : runner);
+  const isVitest = base(args[0]!.text) === 'vitest';
+  const filtersEnd = args.findIndex(
+    (word, index) => index > 0 && (isVitest ? word.text === '--' : word.text.startsWith('-')),
+  );
+  return picks(filtersEnd === -1 ? args : args.slice(0, filtersEnd), (text) =>
+    isPackageScript ? text.startsWith('$') : !wordsThatPickNoTests.test(text),
+  );
 }
 
 function runsTests(words: Word[]): boolean {
