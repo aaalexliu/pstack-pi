@@ -147,12 +147,12 @@ async function pageBack<T extends { createdAt: string }>(
   return nodes;
 }
 
-async function openIssues(config: Config, gql: Gql): Promise<Issue[]> {
+async function openIssues(config: Config, gql: Gql, id?: string): Promise<Issue[]> {
   const nodes: Issue[] = [];
   for (let after: string | null = null; ;) {
     const found: { issues: Page<Issue> } = await gql(
-      `query Issues($team: String!, $user: String!, $alex: String!, $after: String) { issues(first: 100, after: $after, filter: { team: { key: { eq: $team } }, state: { type: { in: ["unstarted", "started"] } }, delegate: { name: { eq: $user } } }) { nodes { ${ISSUE_FIELDS} } pageInfo { hasNextPage endCursor } } }`,
-      { team: config.team, user: config.runnerUser, alex: config.askAssignee, after },
+      `query Issues($team: String!, $user: String!, $alex: String!, $after: String${id ? ', $id: ID!' : ''}) { issues(first: ${id ? 1 : 100}, after: $after, filter: { ${id ? 'id: { eq: $id }, ' : ''}team: { key: { eq: $team } }, state: { type: { in: ["unstarted", "started"] } }, delegate: { name: { eq: $user } } }) { nodes { ${ISSUE_FIELDS} } pageInfo { hasNextPage endCursor } } }`,
+      { team: config.team, user: config.runnerUser, alex: config.askAssignee, after, ...(id ? { id } : {}) },
     );
     const full = found.issues.nodes.find((i) => i.children.pageInfo.hasNextPage);
     if (full) throw new Error(`${full.identifier} has over 100 sub-issues; the runner reads at most 100`);
@@ -259,6 +259,7 @@ export function linearClient(config: Config, fetchFn: Fetch, memory: RemembersAl
   return {
     gql,
     issues: () => openIssues(config, gql),
+    stillOpen: async (id: string) => (await openIssues(config, gql, id))[0],
     ticket: (key: string) => ticketByKey(config, gql, key),
     events: (issue: Issue, since: string) => eventsSince(config, gql, issue, since),
     statusComment: (id: string) => statusCommentOf(config, gql, id),

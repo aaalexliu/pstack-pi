@@ -221,6 +221,7 @@ const blockersOf = (issue: Issue) =>
   issue.inverseRelations.pageInfo.hasNextPage
     ? null
     : issue.inverseRelations.nodes.filter((r) => r.type === 'blocks').map((r) => r.issue);
+const isAsking = (issue: Issue) => (issue.asked.nodes[0]?.createdAt ?? '') > (issue.answered.nodes[0]?.createdAt ?? '');
 const touched = (issue: Issue) => [issue, ...issue.children.nodes].map(newest).sort().at(-1)!;
 
 function newEvents(ticket: Ticket, attempted: string | null): Event[] {
@@ -657,7 +658,13 @@ function startFailure(w: Work): { why: string; stderr: string } | null {
   };
 }
 
-async function ask(ctx: Ctx, w: Work, why: string, detail = '') {
+async function changedSinceListed(ctx: Ctx, listed: Ticket) {
+  const now = await ctx.linear.stillOpen(listed.id);
+  return !now || (isAsking(now) && !listed.asking);
+}
+
+async function ask(ctx: Ctx, w: Work, listed: Ticket, why: string, detail = '') {
+  if (await changedSinceListed(ctx, listed)) return;
   await ctx.linear.ask(
     w.id,
     [
@@ -786,7 +793,7 @@ async function poll(
       ? await linear.events(issue, since)
       : { events: [], mine: quiet?.mark === mark ? quiet.mine : [] };
     if (fresh && seen && !seen.events.length) ctx.memory.quiet.set(w.key, { mark, mine: seen.mine });
-    const asking = (issue.asked.nodes[0]?.createdAt ?? '') > (issue.answered.nodes[0]?.createdAt ?? '');
+    const asking = isAsking(issue);
     if (!dryRun && isLive && !asking && issue.assignee?.name === config.askAssignee) await linear.unassign(issue.id);
     const ticket = seen && {
       id: issue.id,
@@ -852,7 +859,13 @@ async function poll(
       if (move.kind === 'ask') {
         const failed = lost || move.why ? null : startFailure(w);
         if (failed) console.error(`${w.key}: ${failed.why}\n${failed.stderr}`);
-        await ask(ctx, w, move.why ?? lost ?? failed?.why ?? 'the lead stopped with nothing handed in', failed?.stderr);
+        await ask(
+          ctx,
+          w,
+          ticket,
+          move.why ?? lost ?? failed?.why ?? 'the lead stopped with nothing handed in',
+          failed?.stderr,
+        );
         continue;
       }
       markHandled(w, move.events);
@@ -877,6 +890,7 @@ async function poll(
         await ack(ctx, w, ticket, move.events, reason);
         continue;
       }
+      if (await changedSinceListed(ctx, ticket)) continue;
       if (ticket.state === 'unstarted') await linear.setState(w.id, 'In Progress');
       const seen = [passBegan, move.events.at(-1)!.at].sort().at(-1)!;
       try {
@@ -889,7 +903,7 @@ async function poll(
         );
       } catch (error) {
         writeState(config, w.key, { ...readState(config, w), seen });
-        await ask(ctx, w, `the runner could not start the lead: ${message(error).split('\n')[0]}`);
+        await ask(ctx, w, ticket, `the runner could not start the lead: ${message(error).split('\n')[0]}`);
         continue;
       }
       running.push({ w, ticket: null, live: true });

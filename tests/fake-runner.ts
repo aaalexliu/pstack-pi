@@ -361,7 +361,11 @@ else if (args[0] === 'list-sessions') { const tags = fs.existsSync(tagsFile) ? J
     const data = (value: unknown) => Response.json({ data: value });
     if (op === 'Issues') {
       const open = issues.filter(
-        (i) => i.team === v.team && ['unstarted', 'started'].includes(TYPES[i.state]!) && i.delegate === v.user,
+        (i) =>
+          (!v.id || i.id === v.id) &&
+          i.team === v.team &&
+          ['unstarted', 'started'].includes(TYPES[i.state]!) &&
+          i.delegate === v.user,
       );
       const from = Number(v.after ?? 0);
       const page = open.slice(from, from + 100);
