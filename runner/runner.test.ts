@@ -393,6 +393,47 @@ test('a ticket the lead moved to Done is left alone; one Linear moved to In Revi
   }
 });
 
+const moveAsRunner = (job: FakeIssue, state: string) => {
+  job.state = state;
+  job.history.push({ createdAt: later(), actor: { name: RUNNER }, toState: { name: state } });
+};
+
+for (const closed of ['Done', 'Canceled'])
+  test(`a ticket with an unanswered ask that the runner's own user moves to ${closed} and back to Todo starts its lead, and an ask after that holds it again`, async () => {
+    const job = issue(1);
+    const t = setup([job]);
+    await t.run('--once');
+    await t.run('--once');
+    assert.equal(t.asks().length, 1, 'the ask nobody answers');
+    moveAsRunner(job, closed);
+    await t.run('--once');
+    moveAsRunner(job, 'Todo');
+    await t.run('--once');
+    assert.equal(t.leads().length, 2, 'the reopened ticket starts');
+    assert.equal(job.state, 'In Progress');
+    t.setLive('ALE-1');
+    await t.run('--once');
+    assert.equal(job.assignee, null, 'the old ask no longer keeps Alex assigned');
+    t.setLive();
+    job.comments.push({ id: 'r1', body: '**Needs @alex:** A or B?', createdAt: later(), user: { name: RUNNER } });
+    await t.run('--once');
+    await t.run('--once');
+    assert.equal(t.leads().length, 2, 'the ask after the reopen holds it');
+    assert.equal(t.asks().length, 2, 'and gets no second ask');
+  });
+
+test('a ticket parked in Backlog and moved back to Todo still waits on its open ask', async () => {
+  const job = issue(1);
+  const t = setup([job]);
+  await t.run('--once');
+  await t.run('--once');
+  moveAsRunner(job, 'Backlog');
+  moveAsRunner(job, 'Todo');
+  await t.run('--once');
+  assert.equal(t.leads().length, 1);
+  assert.equal(t.asks().length, 1);
+});
+
 for (const [what, change, asks] of [
   ['its lead closes', (job) => (job.state = 'Done'), 0],
   ['Alex takes from the runner', (job) => (job.delegate = null), 0],
@@ -424,11 +465,11 @@ test('a Todo ticket closed after the pass listed it starts no lead and stays clo
   const job = issue(1);
   const t = setup([job]);
   t.onLinearCall.push((op) => {
-    if (op === 'IssueById') job.state = 'Canceled';
+    if (op === 'IssueById') job.state = 'Done';
   });
   await t.run('--once');
   assert.equal(t.leads().length, 0);
-  assert.equal(job.state, 'Canceled');
+  assert.equal(job.state, 'Done');
   assert.deepEqual(job.comments, []);
 });
 

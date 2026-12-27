@@ -221,7 +221,13 @@ const blockersOf = (issue: Issue) =>
   issue.inverseRelations.pageInfo.hasNextPage
     ? null
     : issue.inverseRelations.nodes.filter((r) => r.type === 'blocks').map((r) => r.issue);
-const isAsking = (issue: Issue) => (issue.asked.nodes[0]?.createdAt ?? '') > (issue.answered.nodes[0]?.createdAt ?? '');
+const reopenedAt = (issue: Issue) =>
+  issue.stateHistory.nodes.findLast((s) => ['completed', 'canceled', 'duplicate'].includes(s.state?.type ?? ''))
+    ?.endedAt ?? '';
+const isAsking = (issue: Issue) => {
+  const asked = issue.asked.nodes[0]?.createdAt ?? '';
+  return asked > (issue.answered.nodes[0]?.createdAt ?? '') && asked > reopenedAt(issue);
+};
 const touched = (issue: Issue) => [issue, ...issue.children.nodes].map(newest).sort().at(-1)!;
 
 function newEvents(ticket: Ticket, attempted: string | null): Event[] {
