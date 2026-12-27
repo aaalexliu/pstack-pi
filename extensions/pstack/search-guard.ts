@@ -780,7 +780,7 @@ function plainArgs(args: Word[]): string[] {
     .map((arg) => arg.text);
 }
 
-const testFile = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
+const testFileOrVariable = /^\$|\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 const vitestFlagsWithoutValue = new Set([
   '--run',
   '--watch',
@@ -807,7 +807,7 @@ const optionThatMayTakeValue = (word: Word | undefined): boolean =>
   !word.text.includes('=') &&
   !vitestFlagsWithoutValue.has(word.text) &&
   !word.text.startsWith('--no-');
-const wordsThatPickNoTests = /^(?:run|watch|dev|related|bench|list|true|false|\.|\$.*)$/u;
+const wordsThatPickNoTests = /^(?:run|watch|dev|related|bench|list|true|false|\.)$/u;
 
 function picksTests(words: Word[]): boolean {
   const picks = (list: Word[], matches: (text: string) => boolean): boolean =>
@@ -815,7 +815,7 @@ function picksTests(words: Word[]): boolean {
       (word, index) =>
         index > 0 && !word.text.startsWith('-') && !optionThatMayTakeValue(list[index - 1]) && matches(word.text),
     );
-  if (picks(words, (text) => testFile.test(text))) return true;
+  if (picks(words, (text) => testFileOrVariable.test(text))) return true;
   const runner = words.findLastIndex((word) => suiteRunners.has(base(word.text)));
   if (runner === -1) return false;
   const args = words.slice(runner);
