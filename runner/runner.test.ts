@@ -22,6 +22,7 @@ import {
   ALEX,
   clock,
   type FakeComment,
+  type FakeIssue,
   git,
   IDLE,
   issue,
@@ -390,6 +391,45 @@ test('a ticket the lead moved to Done is left alone; one Linear moved to In Revi
     assert.equal(t.leads().length, 1);
     assert.equal(t.asks().length, asks, state);
   }
+});
+
+for (const [what, change, asks] of [
+  ['its lead closes', (job) => (job.state = 'Done'), 0],
+  ['Alex takes from the runner', (job) => (job.delegate = null), 0],
+  [
+    'its lead asks about',
+    (job) =>
+      job.comments.push({ id: 'r1', body: '**Needs @alex:** A or B?', createdAt: later(), user: { name: RUNNER } }),
+    1,
+  ],
+] as [string, (job: FakeIssue) => unknown, number][])
+  test(`a ticket ${what} after the pass listed it gets no ask from the runner and no assignee`, async () => {
+    const job = issue(1);
+    const t = setup([job]);
+    await t.run('--once');
+    let changed = false;
+    t.onLinearCall.push((op) => {
+      if (op !== 'IssueById' || changed) return;
+      changed = true;
+      change(job);
+    });
+    await t.run('--once');
+    assert.ok(changed, 'the change came after the list');
+    assert.equal(t.asks().length, asks);
+    assert.equal(job.assignee, null);
+    assert.equal(t.leads().length, 1);
+  });
+
+test('a Todo ticket closed after the pass listed it starts no lead and stays closed', async () => {
+  const job = issue(1);
+  const t = setup([job]);
+  t.onLinearCall.push((op) => {
+    if (op === 'IssueById') job.state = 'Canceled';
+  });
+  await t.run('--once');
+  assert.equal(t.leads().length, 0);
+  assert.equal(job.state, 'Canceled');
+  assert.deepEqual(job.comments, []);
 });
 
 test('the runner never starts or kills a live lead, even after a comment', async () => {
