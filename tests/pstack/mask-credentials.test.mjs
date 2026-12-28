@@ -85,6 +85,84 @@ test('a bash result loses every credential-shaped value and says how many it mas
   assert.match(text, /\[pstack-pi masked 15 credential-shaped values in this output as \[masked\]\.\]$/u);
 });
 
+const listKeys = {
+  first: '9f3a7c21bbbb4e5d9f3a7c21bbbb4e5d9f3a7c21bbbb4e5d9f3a7c21bbbb4e5d',
+  second: '51d0e8a4cccc7b6f51d0e8a4cccc7b6f51d0e8a4cccc7b6f51d0e8a4cccc7b6f',
+};
+const { first, second } = listKeys;
+const yamlList = `api-keys:\n  - "${first}"\n  - "${second}"\ndebug: false`;
+/** @type {Record<string, { text: string, masks: number }>} */
+const lists = {
+  'an inline YAML list': { text: `api-keys: ["${first}", "${second}"]`, masks: 2 },
+  'a JSON list': { text: JSON.stringify({ api_keys: [first, second] }), masks: 2 },
+  'a JSON list with one item per line': { text: JSON.stringify({ api_keys: [first, second] }, null, 2), masks: 2 },
+  'a TOML list': { text: `tokens = ["${first}"]`, masks: 1 },
+  'a list under a singular name': { text: `password: ['${first}']`, masks: 1 },
+  'a YAML list with one item per line': { text: yamlList, masks: 2 },
+  'a YAML list with comments and a short item': {
+    text: `api-keys: # hub\n  # Alex's: laptop\n  - '${first}' # old: one\n\n  - "short"\n  - "${second}"`,
+    masks: 2,
+  },
+  'a YAML list with file names and line numbers from rg': {
+    text: `c.yaml:4:api-keys:\nc.yaml-5-  - "${first}"\nc.yaml-6-  - "${second}"`,
+    masks: 2,
+  },
+  'a YAML list with line numbers from cat -n': {
+    text: `     4\tapi-keys:\n     5\t  - "${first}"\n     6\t  - "${second}"`,
+    masks: 2,
+  },
+  'a JSON list inside a JSON string': {
+    text: JSON.stringify({ message: JSON.stringify({ api_keys: [first, second] }) }),
+    masks: 2,
+  },
+  'a YAML list inside a JSON string': { text: JSON.stringify({ output: yamlList }), masks: 2 },
+  'a YAML value inside a JSON string': { text: JSON.stringify({ output: `api-key: "${first}"\nport: 1` }), masks: 1 },
+  'several keys in one quoted value': { text: `API_KEYS="${first},${second}"`, masks: 1 },
+  'a secret-key field': { text: `secret-key: "${first}"`, masks: 1 },
+  'a SECRET_KEY variable': { text: `SECRET_KEY=${first}`, masks: 1 },
+  'an unquoted value that starts with a bracket': { text: `PASSWORD=[${first}`, masks: 1 },
+};
+
+for (const [shape, { text, masks }] of Object.entries(lists))
+  test(`${shape} is masked`, async () => {
+    const result = textOf(await extension()('bash', text));
+    for (const key of Object.values(listKeys)) assert.ok(!result.includes(key), `${key} is masked`);
+    assert.equal(result.split('\n[pstack-pi masked')[0]?.split('[masked]').length, masks + 1);
+  });
+
+const readableLists = {
+  'an inline YAML list': `api-keys: [\n  "${first}", # used by "staging relay workers"\n  # rotation [staging] {old}, Alex's\n  "${second}"\n]`,
+  'an inline JavaScript list': `const tokens = [\n  '${first}', // used by "staging relay workers" [old]\n  '${second}',\n];`,
+  'a YAML list with one item per line': `api-keys: # see "the relay worker notes"\n  - "${first}" # used by "staging relay workers" [old]\n  - "${second}"`,
+  'an inline list with an unquoted # value, before another setting': `api-keys: ["${first}", FakeKey#Rotation2, "${second}", FakeKey#Rotation3]\nauth-dir: "~/.cli-proxy-api/auth"`,
+  'an inline list with an unquoted URL, before another list': `tokens: [https://example.com/a, "${first}"]\n- "https://example.com/an-ordinary-link"`,
+  'an inline list whose end was cut off, before another setting': `api-keys: ["${first}", "${second}",\nauth-dir: "~/.cli-proxy-api/auth"`,
+  'an inline TOML list whose end was cut off, before another setting': `tokens = ["${first}",\nauth_dir = "~/.cli-proxy-api/auth"`,
+  'an inline list with line numbers from grep -n': `4:api-keys: [\n5:  "${first}",\n6:  "${second}"\n7:]\n8:auth-dir: "~/.cli-proxy-api/auth"`,
+  'a YAML list before a key that ends in a digit': `api-keys:\n  - "${first}"\nmodels-v2:\n  - "an ordinary long string"`,
+  'a YAML list with an unquoted item': `api-keys:\n  - "${first}"\n  - FakeKey#Rotation2\n  - "${second}"\nauth-dir: "~/.cli-proxy-api/auth"`,
+};
+for (const [shape, list] of Object.entries(readableLists))
+  test(`${shape} loses only its quoted keys, raw and inside JSON strings`, async () => {
+    const readable = list.replace(first, '[masked]').replace(second, '[masked]');
+    const asJson = (/** @type {string} */ output) => JSON.stringify({ output });
+    for (const print of [String, asJson, (/** @type {string} */ output) => asJson(asJson(output))]) {
+      const result = textOf(await extension()('bash', print(list)));
+      assert.equal(result.split('\n[pstack-pi masked')[0], print(readable));
+    }
+  });
+
+test('what follows a masked list prints unchanged', async () => {
+  const nextKey = `debug: false\nnames:\n  - "an ordinary long string"`;
+  const nextDocument = `---\n- "https://example.com/an-ordinary-link"`;
+  for (const after of [nextKey, nextDocument])
+    for (const list of [`api-keys:\n  - "${first}"`, `api-keys: ["${first}"]`]) {
+      const result = textOf(await extension()('bash', `${list}\n${after}`));
+      assert.ok(!result.includes(first));
+      assert.ok(result.includes(after));
+    }
+});
+
 test('hashes, IDs and code that names secrets print unchanged', async () => {
   const ordinary = [
     'commit 680e276f3a9c1b2d4e5f60718293a4b5c6d7e8f9',
@@ -96,6 +174,12 @@ test('hashes, IDs and code that names secrets print unchanged', async () => {
     'usage: {"max_tokens": 4096, "input_tokens": 12}',
     'Set GH_TOKEN=$(gh auth token) first.',
     'Bearer tokens expire after an hour.',
+    'tokens: ["a", "b"]',
+    'export MAX_TOKENS=4096 && curl -d \'{"max_tokens": "4096"}\'',
+    'src/lexer.ts:3:  tokens: string[] = [];',
+    'const SECRET_KEYS = ["ANTHROPIC_API_KEY", "FILES_R2_SECRET_ACCESS_KEY"];',
+    'const tokens = []; const label = "an ordinary long string";',
+    'api-keys:\n  - "short"\nnames:\n  - "an ordinary long string"',
     'docs: the password field is empty: "password": ""',
   ].join('\n');
   assert.equal(await extension()('bash', ordinary), undefined);
