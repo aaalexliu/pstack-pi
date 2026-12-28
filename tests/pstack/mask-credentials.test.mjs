@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { registerMaskCredentials } from '../../extensions/pstack/mask-credentials.ts';
 
@@ -111,3 +112,32 @@ test('a codemode result is masked, but a call nested in the script gets raw outp
 test('other tools are left alone', async () => {
   assert.equal(await extension()('read', `GH_TOKEN=${fake.envToken}`), undefined);
 });
+
+const megabyte = 1024 * 1024;
+const maskStandardInput = `
+import { text } from 'node:stream/consumers';
+import { registerMaskCredentials } from ${JSON.stringify(new URL('../../extensions/pstack/mask-credentials.ts', import.meta.url).href)};
+let onResult;
+registerMaskCredentials({ on: (_name, fn) => { onResult = fn; } });
+const content = [{ type: 'text', text: await text(process.stdin) }];
+const result = onResult({ toolName: 'bash', content }) ?? { content };
+process.stdout.write(result.content.map((item) => item.text).join(''));
+`;
+const unbrokenRuns = { hex: '0123456789abcdef', backslashes: '\\', 'secret names': 'token', dashes: '-' };
+
+for (const [kind, piece] of Object.entries(unbrokenRuns))
+  test(`a 1 MB run of ${kind} with no break is masked in seconds, where a match that restarts at each character took minutes`, () => {
+    const run = piece.repeat(megabyte / piece.length);
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', maskStandardInput], {
+      input: `${run}\n{"password": "${fake.refresh}"}`,
+      encoding: 'utf8',
+      timeout: 30_000,
+      maxBuffer: 4 * megabyte,
+    });
+    assert.equal(child.error, undefined);
+    assert.equal(child.status, 0, child.stderr);
+    assert.ok(
+      child.stdout.startsWith(`${run}\n{"password": "[masked]"}`),
+      'the run stays and the secret after it is masked',
+    );
+  });

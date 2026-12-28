@@ -4,10 +4,13 @@ const masked = '[masked]';
 
 const secretName = String.raw`[A-Za-z0-9_.-]*?(?:token|secret|password|passwd|api[_-]?key|private[_-]?key|access[_-]?key)`;
 
+const atNameStart = String.raw`(?<![A-Za-z0-9_.-])`;
+const quotedField = String.raw`${secretName}(?<esc>\\*)\k<kq>\s*[:=]\s*\k<esc>(?<vq>["'])`;
+
 const fields = new RegExp(
   [
-    String.raw`(?<esc>\\*)(?<kq>["']?)${secretName}\k<esc>\k<kq>\s*[:=]\s*\k<esc>(?<vq>["'])`,
-    String.raw`(?<![A-Za-z0-9_])${secretName}=(?<bare>(?!\$[({])[^\s"'=&;,)}\]][^\s"'&;,)}\]]*)`,
+    String.raw`(?<kq>["']?)${atNameStart}(?=(?<field>${quotedField}))(?<=\k<esc>\k<kq>)\k<field>`,
+    String.raw`${atNameStart}${secretName}=(?<bare>(?!\$[({])[^\s"'=&;,)}\]][^\s"'&;,)}\]]*)`,
   ].join('|'),
   'giu',
 );
