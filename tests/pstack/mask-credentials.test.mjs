@@ -130,13 +130,29 @@ for (const [shape, { text, masks }] of Object.entries(lists))
     assert.equal(result.split('\n[pstack-pi masked')[0]?.split('[masked]').length, masks + 1);
   });
 
+const annotatedLists = {
+  'an inline YAML list': `api-keys: [\n  "${first}", # used by "staging relay workers"\n  # rotation [staging] {old}, Alex's\n  "${second}"\n]`,
+  'an inline JavaScript list': `const tokens = [\n  '${first}', // used by "staging relay workers" [old]\n  '${second}',\n];`,
+  'a YAML list with one item per line': `api-keys: # see "the relay worker notes"\n  - "${first}" # used by "staging relay workers" [old]\n  - "${second}"`,
+};
+for (const [shape, list] of Object.entries(annotatedLists))
+  test(`${shape} keeps its comments, raw and inside a JSON string`, async () => {
+    const readable = list.replace(first, '[masked]').replace(second, '[masked]');
+    for (const print of [String, (/** @type {string} */ output) => JSON.stringify({ output })]) {
+      const result = textOf(await extension()('bash', print(list)));
+      assert.equal(result.split('\n[pstack-pi masked')[0], print(readable));
+    }
+  });
+
 test('what follows a masked list prints unchanged', async () => {
-  const after = `debug: false\nnames:\n  - "an ordinary long string"`;
-  for (const list of [`api-keys:\n  - "${first}"`, `api-keys: ["${first}"]`]) {
-    const result = textOf(await extension()('bash', `${list}\n${after}`));
-    assert.ok(!result.includes(first));
-    assert.ok(result.includes(after));
-  }
+  const nextKey = `debug: false\nnames:\n  - "an ordinary long string"`;
+  const nextDocument = `---\n- "https://example.com/an-ordinary-link"`;
+  for (const after of [nextKey, nextDocument])
+    for (const list of [`api-keys:\n  - "${first}"`, `api-keys: ["${first}"]`]) {
+      const result = textOf(await extension()('bash', `${list}\n${after}`));
+      assert.ok(!result.includes(first));
+      assert.ok(result.includes(after));
+    }
 });
 
 test('hashes, IDs and code that names secrets print unchanged', async () => {

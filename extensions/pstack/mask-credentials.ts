@@ -5,10 +5,10 @@ const masked = '[masked]';
 const secretName = String.raw`[A-Za-z0-9_.-]*?(?:token|secret|password|passwd|(?:api|private|access|secret)[_-]?key)`;
 
 const openingQuote = String.raw`(?<esc>\\*)(?<quote>["'])`;
-const comment = String.raw`(?:#(?:(?!\\n)[^\n])*)?`;
 const newline = String.raw`(?:\n|\\n)`;
-const searchPrefix = String.raw`(?:[^\s"'#\\]*(?:-|\d:)|[ \t]*\d+\t)?`;
-const restOfYamlLine = String.raw`[^\S\n]*${comment}`;
+const restOfLine = String.raw`(?:(?!\\n)[^\n])*`;
+const searchPrefix = String.raw`(?:[^\s"'#\\]*(?:[^\s"'#\\-]-|\d:)|[ \t]*\d+\t)?`;
+const restOfYamlLine = String.raw`[^\S\n]*(?:#${restOfLine})?`;
 
 const fields = new RegExp(
   [
@@ -18,7 +18,7 @@ const fields = new RegExp(
   'giu',
 );
 
-const nextInlineItem = String.raw`(?:[^"'\\[\]{}]|\\+(?!["'\\]))*${openingQuote}`;
+const nextInlineItem = String.raw`(?:(?:#|//)${restOfLine}(?=${newline})|[^"'\\[\]{}#/]|/(?!/)|\\+(?!["'\\]))*${openingQuote}`;
 const nextYamlItem = String.raw`${restOfYamlLine}(?:${newline}${searchPrefix}${restOfYamlLine})*${newline}${searchPrefix}[^\S\n]*-[^\S\n]+${openingQuote}`;
 
 const shortestListedSecret = 16;
