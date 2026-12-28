@@ -2,15 +2,27 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 
 const masked = '[masked]';
 
-const secretName = String.raw`[A-Za-z0-9_.-]*?(?:token|secret|password|passwd|api[_-]?key|private[_-]?key|access[_-]?key)`;
+const secretName = String.raw`[A-Za-z0-9_.-]*?(?:token|secret|password|passwd|(?:api|private|access|secret)[_-]?key)`;
+
+const openingQuote = String.raw`(?<esc>\\*)(?<quote>["'])`;
+const comment = String.raw`(?:#(?:(?!\\n)[^\n])*)?`;
+const newline = String.raw`(?:\n|\\n)`;
+const searchPrefix = String.raw`(?:[^\s"'#\\]*(?:-|\d:)|[ \t]*\d+\t)?`;
+const restOfYamlLine = String.raw`[^\S\n]*${comment}`;
 
 const fields = new RegExp(
   [
-    String.raw`(?<esc>\\*)(?<kq>["']?)${secretName}\k<esc>\k<kq>\s*[:=]\s*\k<esc>(?<vq>["'])`,
+    String.raw`(?<keyEsc>\\*)(?<kq>["']?)${secretName}(?<plural>s?)\k<keyEsc>\k<kq>(?:\s*[:=]\s*(?:${openingQuote}|(?<inlineList>\[)(?=[\s\\"'#]))|\s*:(?<yamlList>(?=${restOfYamlLine}${newline})))`,
     String.raw`(?<![A-Za-z0-9_])${secretName}=(?<bare>(?!\$[({])[^\s"'=&;,)}\]][^\s"'&;,)}\]]*)`,
   ].join('|'),
   'giu',
 );
+
+const nextInlineItem = String.raw`(?:[^"'\\[\]{}]|\\+(?!["'\\]))*${openingQuote}`;
+const nextYamlItem = String.raw`${restOfYamlLine}(?:${newline}${searchPrefix}${restOfYamlLine})*${newline}${searchPrefix}[^\S\n]*-[^\S\n]+${openingQuote}`;
+
+const shortestListedSecret = 16;
+const variableName = /^[A-Z]+\d?(?:_[A-Z]+\d?)+$/u;
 
 function closingQuoteOrLineEnd(text: string, from: number, backslashesBeforeClosing: number, quote: string): number {
   const lineEnd = text.indexOf('\n', from);
@@ -38,23 +50,51 @@ const shapes = new RegExp(
 );
 
 type Groups = Record<string, string | undefined>;
+type Span = { start: number; end: number };
+
+function quotedValue(text: string, start: number, groups: Groups): Span {
+  return { start, end: closingQuoteOrLineEnd(text, start, groups.esc?.length ?? 0, groups.quote ?? '"') };
+}
+
+function listedSecrets(text: string, from: number, nextItem: string): Span[] {
+  const opening = new RegExp(nextItem, 'uy');
+  opening.lastIndex = from;
+  const items: Span[] = [];
+  for (let match = opening.exec(text); match !== null; match = opening.exec(text)) {
+    const groups = match.groups as Groups;
+    const item = quotedValue(text, opening.lastIndex, groups);
+    items.push(item);
+    const closing = `${groups.esc ?? ''}${groups.quote ?? ''}`;
+    opening.lastIndex = item.end + (text.startsWith(closing, item.end) ? closing.length : 0);
+  }
+  return items.filter((item) => looksSecret(text, item));
+}
+
+function looksSecret(text: string, { start, end }: Span): boolean {
+  return end - start >= shortestListedSecret && !variableName.test(text.slice(start, end));
+}
+
+function secretsOf(text: string, field: RegExpMatchArray & { index: number }): Span[] {
+  const groups = field.groups as Groups;
+  const end = field.index + field[0].length;
+  if (groups.bare !== undefined) return [{ start: end - groups.bare.length, end }];
+  if (groups.inlineList !== undefined) return listedSecrets(text, end, nextInlineItem);
+  if (groups.yamlList !== undefined) return listedSecrets(text, end, nextYamlItem);
+  const value = quotedValue(text, end, groups);
+  return groups.plural === '' || looksSecret(text, value) ? [value] : [];
+}
 
 function maskCredentials(text: string): { text: string; count: number } {
   let count = 0;
   let fieldsMasked = '';
   let kept = 0;
-  for (const match of text.matchAll(fields)) {
-    const groups = match.groups as Groups;
-    const start = match.index + match[0].length - (groups.bare?.length ?? 0);
-    if (start < kept) continue;
-    const end =
-      groups.vq === undefined
-        ? start + (groups.bare?.length ?? 0)
-        : closingQuoteOrLineEnd(text, start, groups.esc?.length ?? 0, groups.vq);
-    if (end === start) continue;
-    fieldsMasked += `${text.slice(kept, start)}${masked}`;
-    kept = end;
-    count++;
+  for (const field of text.matchAll(fields)) {
+    for (const { start, end } of secretsOf(text, field)) {
+      if (start < kept || end === start) continue;
+      fieldsMasked += `${text.slice(kept, start)}${masked}`;
+      kept = end;
+      count++;
+    }
   }
   fieldsMasked += text.slice(kept);
   const shapesMasked = fieldsMasked.replace(shapes, (_match, ...args) => {

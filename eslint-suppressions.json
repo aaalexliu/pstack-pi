@@ -66,11 +66,6 @@
       "count": 1
     }
   },
-  "extensions/pstack/mask-credentials.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "extensions/pstack/papercuts.ts": {
     "complexity": {
       "count": 1
