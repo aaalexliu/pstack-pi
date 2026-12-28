@@ -130,15 +130,23 @@ for (const [shape, { text, masks }] of Object.entries(lists))
     assert.equal(result.split('\n[pstack-pi masked')[0]?.split('[masked]').length, masks + 1);
   });
 
-const annotatedLists = {
+const readableLists = {
   'an inline YAML list': `api-keys: [\n  "${first}", # used by "staging relay workers"\n  # rotation [staging] {old}, Alex's\n  "${second}"\n]`,
   'an inline JavaScript list': `const tokens = [\n  '${first}', // used by "staging relay workers" [old]\n  '${second}',\n];`,
   'a YAML list with one item per line': `api-keys: # see "the relay worker notes"\n  - "${first}" # used by "staging relay workers" [old]\n  - "${second}"`,
+  'an inline list with an unquoted # value, before another setting': `api-keys: ["${first}", FakeKey#Rotation2, "${second}", FakeKey#Rotation3]\nauth-dir: "~/.cli-proxy-api/auth"`,
+  'an inline list with an unquoted URL, before another list': `tokens: [https://example.com/a, "${first}"]\n- "https://example.com/an-ordinary-link"`,
+  'an inline list whose end was cut off, before another setting': `api-keys: ["${first}", "${second}",\nauth-dir: "~/.cli-proxy-api/auth"`,
+  'an inline TOML list whose end was cut off, before another setting': `tokens = ["${first}",\nauth_dir = "~/.cli-proxy-api/auth"`,
+  'an inline list with line numbers from grep -n': `4:api-keys: [\n5:  "${first}",\n6:  "${second}"\n7:]\n8:auth-dir: "~/.cli-proxy-api/auth"`,
+  'a YAML list before a key that ends in a digit': `api-keys:\n  - "${first}"\nmodels-v2:\n  - "an ordinary long string"`,
+  'a YAML list with an unquoted item': `api-keys:\n  - "${first}"\n  - FakeKey#Rotation2\n  - "${second}"\nauth-dir: "~/.cli-proxy-api/auth"`,
 };
-for (const [shape, list] of Object.entries(annotatedLists))
-  test(`${shape} keeps its comments, raw and inside a JSON string`, async () => {
+for (const [shape, list] of Object.entries(readableLists))
+  test(`${shape} loses only its quoted keys, raw and inside JSON strings`, async () => {
     const readable = list.replace(first, '[masked]').replace(second, '[masked]');
-    for (const print of [String, (/** @type {string} */ output) => JSON.stringify({ output })]) {
+    const asJson = (/** @type {string} */ output) => JSON.stringify({ output });
+    for (const print of [String, asJson, (/** @type {string} */ output) => asJson(asJson(output))]) {
       const result = textOf(await extension()('bash', print(list)));
       assert.equal(result.split('\n[pstack-pi masked')[0], print(readable));
     }

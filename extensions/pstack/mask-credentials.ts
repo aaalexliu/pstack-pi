@@ -5,21 +5,33 @@ const masked = '[masked]';
 const secretName = String.raw`[A-Za-z0-9_.-]*?(?:token|secret|password|passwd|(?:api|private|access|secret)[_-]?key)`;
 
 const openingQuote = String.raw`(?<esc>\\*)(?<quote>["'])`;
-const newline = String.raw`(?:\n|\\n)`;
+const newline = String.raw`(?:\n|\\+n)`;
 const restOfLine = String.raw`(?:(?!\\n)[^\n])*`;
-const searchPrefix = String.raw`(?:[^\s"'#\\]*(?:[^\s"'#\\-]-|\d:)|[ \t]*\d+\t)?`;
+const searchPrefix = String.raw`(?:[^\s"'#\\]*[^\s"'#\\-]-|(?:[^\s"'#\\]*:)?\d+:|[ \t]*\d+\t)?`;
 const restOfYamlLine = String.raw`[^\S\n]*(?:#${restOfLine})?`;
 
 const fields = new RegExp(
   [
-    String.raw`(?<keyEsc>\\*)(?<kq>["']?)${secretName}(?<plural>s?)\k<keyEsc>\k<kq>(?:\s*[:=]\s*(?:${openingQuote}|(?<inlineList>\[)(?=[\s\\"'#]))|\s*:(?<yamlList>(?=${restOfYamlLine}${newline})))`,
+    String.raw`(?<keyEsc>\\*)(?<kq>["']?)${secretName}(?<plural>s?)\k<keyEsc>\k<kq>(?:\s*[:=]\s*(?:${openingQuote}|(?<inlineList>\[)(?<!=\[(?=[^\s\\"'#])))|\s*:(?<yamlList>(?=${restOfYamlLine}${newline})))`,
     String.raw`(?<![A-Za-z0-9_])${secretName}=(?<bare>(?!\$[({])[^\s"'=&;,)}\]][^\s"'&;,)}\]]*)`,
   ].join('|'),
   'giu',
 );
 
-const nextInlineItem = String.raw`(?:(?:#|//)${restOfLine}(?=${newline})|[^"'\\[\]{}#/]|/(?!/)|\\+(?!["'\\]))*${openingQuote}`;
-const nextYamlItem = String.raw`${restOfYamlLine}(?:${newline}${searchPrefix}${restOfYamlLine})*${newline}${searchPrefix}[^\S\n]*-[^\S\n]+${openingQuote}`;
+const afterSeparator = String.raw`[\s,["']|\\[nrt]`;
+const inlineGap = [
+  String.raw`${newline}(?=(?<prefix>${searchPrefix}))\k<prefix>`,
+  String.raw`(?<=${afterSeparator})(?:#|//)${restOfLine}(?=${newline})`,
+  String.raw`(?<!${afterSeparator})(?:#|//)`,
+  String.raw`/(?!/)`,
+  String.raw`[:=](?![\s"'\\])`,
+  String.raw`\\+(?!["'\\n])`,
+  String.raw`[^\n"'\\[\]{}#/:=]`,
+].join('|');
+const nextInlineItem = String.raw`(?:${inlineGap})*${openingQuote}`;
+
+const unquotedYamlItem = String.raw`[^\S\n]*-[^\S\n]+(?![\s\\"'])${restOfLine}`;
+const nextYamlItem = String.raw`${restOfYamlLine}(?:${newline}${searchPrefix}(?:${unquotedYamlItem}|${restOfYamlLine}))*${newline}${searchPrefix}[^\S\n]*-[^\S\n]+${openingQuote}`;
 
 const shortestListedSecret = 16;
 const variableName = /^[A-Z]+\d?(?:_[A-Z]+\d?)+$/u;
