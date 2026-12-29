@@ -12,6 +12,7 @@ export const timers = {
   quietWhileBusy: (config: { toolQuietMinutes: number }) => minutes(config.toolQuietMinutes),
   escapeToNudge: seconds(0.5),
   retypeEvent: minutes(1),
+  evictWait: minutes(15),
   webhookWindow: minutes(1),
   rateLimitWait: (retryAfter: string | null) => seconds(Number(retryAfter) || 60),
   integrationLink: seconds(2),

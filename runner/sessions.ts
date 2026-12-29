@@ -90,3 +90,11 @@ export function reviewers(quietMs: number) {
     }
   }).length;
 }
+
+export const compactedSince = (log: string, since: number) =>
+  log
+    .split('\n')
+    .slice(0, -1)
+    .filter((line) => line.includes('"type":"compaction"'))
+    .map((line) => JSON.parse(line) as { type: string; timestamp: string })
+    .some((entry) => entry.type === 'compaction' && Date.parse(entry.timestamp) >= since);

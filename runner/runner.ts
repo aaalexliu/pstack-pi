@@ -13,7 +13,7 @@ import { newMemory, type Memory } from './memory.ts';
 import { checkouts, processes, reap, scratch } from './reap.ts';
 import { createDueRoutines } from './routines.ts';
 import { startHold } from './schedule.ts';
-import { agentDir, lastMessage, reviewers, sessionFolder, subagentActivity } from './sessions.ts';
+import { agentDir, compactedSince, lastMessage, reviewers, sessionFolder, subagentActivity } from './sessions.ts';
 import { exactSession, shQuote } from './shell.ts';
 import { heldByPerson, makeRunnerFolder, runnerFolder, stateFiles } from './state-files.ts';
 import { every, sleep, timers } from './timers.ts';
@@ -72,6 +72,8 @@ const SUBAGENT_DONE = fileURLToPath(
   new URL('../extensions/interactive-subagents/pi-extension/subagents/subagent-done.ts', import.meta.url),
 );
 const KEEP_ENV = ['PI_AUTH_PROFILE', 'PI_CODING_AGENT_DIR', 'JOB_RUNNER_CONFIG'];
+const HIGH = [1, 2];
+const LOW = 4;
 const slowedDown = (f = process.env.JOB_RUNNER_BACKPRESSURE ?? '/tmp/runner-backpressure') =>
   existsSync(f) ? readFileSync(f, 'utf8').split('\n')[0]!.trim() || `${f} exists` : null;
 
@@ -102,26 +104,27 @@ export function renderStatus(w: Pick<Work, 'key' | 'dir' | 'branch'>, sessionId:
   ].join('\n');
 }
 
-export function startBlock(o: {
-  host: string;
-  held: Record<'lead' | 'sub-lead' | 'reviewer', number>;
-  maxLeads: number;
-  slowed?: string | null;
-  swapMB: number;
-  started: number;
-}): string | null {
-  const busy = Object.values(o.held).reduce((sum, n) => sum + n, 0);
-  if (busy >= o.maxLeads)
-    return `all ${o.maxLeads} lead slots are busy (${Object.entries(o.held)
-      .filter(([, n]) => n)
-      .map(([what, n]) => `${n} ${what}${n === 1 ? '' : 's'}`)
-      .join(', ')})`;
+type Held = Record<'lead' | 'sub-lead' | 'reviewer', number>;
+const slotsBusy = (o: { held: Held; maxLeads: number }) =>
+  Object.values(o.held).reduce((sum, n) => sum + n, 0) >= o.maxLeads;
+
+type HostLoad = { host: string; slowed?: string | null; swapMB: number; started: number };
+function hostBlock(o: HostLoad): string | null {
   if (o.slowed) return `${o.host} is slowed down: ${o.slowed}`;
   const used = `${o.host} uses ${Math.round(o.swapMB).toLocaleString('en-US')} MB of swap`;
   if (o.swapMB > 8192) return `${used}, over the 8,192 MB limit`;
   return o.started && o.swapMB > 4096
     ? `${used}, over 4,096 MB, so the runner starts one lead a pass and started one already`
     : null;
+}
+
+export function startBlock(o: HostLoad & { held: Held; maxLeads: number }): string | null {
+  if (slotsBusy(o))
+    return `all ${o.maxLeads} lead slots are busy (${Object.entries(o.held)
+      .filter(([, n]) => n)
+      .map(([what, n]) => `${n} ${what}${n === 1 ? '' : 's'}`)
+      .join(', ')})`;
+  return hostBlock(o);
 }
 
 const needsScreen = (description: string) => /^Needs:\s*screen\s*$/im.test(description);
@@ -139,7 +142,13 @@ function writeRunning(config: Config, running: Work[]) {
 }
 
 const sessionId = (w: Work) => stateFiles['session-id'].read(w)?.trim() ?? '';
-type State = { seen: string; dir?: string; stall?: { nudgedAt: number; investigatedAt?: number } };
+type Eviction = { for: string; askedAt: number; compactAt?: number; refused?: true };
+type State = {
+  seen: string;
+  dir?: string;
+  stall?: { nudgedAt: number; investigatedAt?: number };
+  evict?: Eviction | undefined;
+};
 export function readState(config: Config, w: Pick<Work, 'dir' | 'key'>): State | null {
   const saved = stateFiles['.state/KEY.json'].read(config, w.key);
   const file = stateFiles['.state/KEY.json'].path(config, w.key);
@@ -164,19 +173,21 @@ export function readState(config: Config, w: Pick<Work, 'dir' | 'key'>): State |
 const writeState = (config: Config, key: string, state: State) =>
   stateFiles['.state/KEY.json'].write(JSON.stringify(state), config, key);
 
-function inLog(w: Work, text: string) {
+function leadLog(w: Work) {
   const id = sessionId(w);
-  const needle = `"role":"user","content":[{"type":"text","text":${JSON.stringify(text)}}]`;
   return [...new Set([w.dir, realpathSync(w.dir)])]
     .map(sessionFolder)
-    .some(
-      (folder) =>
-        existsSync(folder) &&
-        readdirSync(folder).some(
-          (f) => f.endsWith(`_${id}.jsonl`) && readFileSync(path.join(folder, f), 'utf8').includes(needle),
-        ),
-    );
+    .filter((folder) => existsSync(folder))
+    .flatMap((folder) =>
+      readdirSync(folder)
+        .filter((f) => f.endsWith(`_${id}.jsonl`))
+        .map((f) => readFileSync(path.join(folder, f), 'utf8')),
+    )
+    .join('');
 }
+
+const inLog = (w: Work, text: string) =>
+  leadLog(w).includes(`"role":"user","content":[{"type":"text","text":${JSON.stringify(text)}}]`);
 
 function eventText(w: Work, ticket: Ticket, e: Event) {
   const child = ticket.children.find((c) => c.id === e.issue);
@@ -198,13 +209,11 @@ function advanceSeen(ctx: Ctx, w: Work, ticket: Ticket, events: Event[]) {
 
 async function typeIntoLead(ctx: Ctx, w: Work, ticket: Ticket, events: Event[]) {
   if (!stateFiles.pane.exists(w) || heldByPerson(w) || !(await leadSessions()).some((s) => s.key === w.key)) return;
-  const target = stateFiles.pane.read(w)!.trim();
   let typed = false;
   for (const e of advanceSeen(ctx, w, ticket, events)) {
     const text = eventText(w, ticket, e);
     if (Date.now() - (ctx.memory.typedAt.get(text) ?? 0) < timers.retypeEvent) continue;
-    await tmuxSendKeys(target, w.dir, '-l', text);
-    await tmuxSendKeys(target, w.dir, 'Enter');
+    await typeLine(w, text);
     ctx.memory.typedAt.set(text, Date.now());
     typed = true;
   }
@@ -503,13 +512,23 @@ async function launch(ctx: Ctx, w: Work, events: Event[], running: Work[], seen:
 }
 
 async function leadSessions() {
-  const { out } = await tmuxRead('list-sessions', '-F', `#{session_name} #{${marks.tmuxTag}} #{session_path}`);
+  const { out } = await tmuxRead(
+    'list-sessions',
+    '-F',
+    `#{session_name} #{${marks.tmuxTag}} #{session_created} #{session_path}`,
+  );
   return out
     .split('\n')
     .map((line) => line.split(' '))
     .filter(([name, tag]) => name && tag === name)
-    .map(([key, , ...dir]) => ({ key: key!, dir: dir.join(' ') }));
+    .map(([key, , created, ...dir]) => ({
+      key: key!,
+      startedAt: new Date(Number(created) * 1000).toISOString(),
+      dir: dir.join(' '),
+    }));
 }
+
+type LeadSession = Awaited<ReturnType<typeof leadSessions>>[number];
 
 const live = async (w: Pick<Work, 'key'>) => (await tmuxRead('has-session', '-t', exactSession(w.key))).code === 0;
 
@@ -563,16 +582,18 @@ function heartbeat(w: Pick<Work, 'dir'>, since: string) {
 
 const NUDGE = 'No progress from you or your subagents for';
 
+function stateOrNull(config: Config, w: Work) {
+  try {
+    return readState(config, w);
+  } catch {
+    return null;
+  }
+}
+
 async function checkStall(ctx: Ctx, w: Work) {
   if (heldByPerson(w)) return;
-  const state = (() => {
-    try {
-      return readState(ctx.config, w);
-    } catch {
-      return null;
-    }
-  })();
-  if (!state || state.stall?.investigatedAt) return;
+  const state = stateOrNull(ctx.config, w);
+  if (!state || state.stall?.investigatedAt || evicting(state)) return;
   const { stall } = state,
     beat = heartbeat(w, state.seen);
   const ago = (at: number) => Date.now() - Math.max(at, stall?.nudgedAt ?? 0);
@@ -652,6 +673,82 @@ async function investigate(ctx: Ctx, w: Work, quiet: number) {
     script: stateFiles['stall.sh'].path(w),
     cwd: w.dir,
   });
+}
+
+const evicting = (state: State | null) => (state?.evict && !state.evict.refused ? state.evict : null);
+const evictText = (key: string) =>
+  `Runner: ${key} is waiting for a lead slot, and this ticket is Low, so please give yours up. Finish this step and start nothing new. Commit, push, comment on the ticket where you stopped, then end your turn. Do not call subagent_done: the runner compacts this session, and starts it again when the ticket's turn comes.`;
+const CARRY_ON = 'Runner: you keep your lead slot after all. Carry on with the ticket.';
+
+function isIdle(config: Config, w: Work, startedAt: string) {
+  const { lastWrite, lastBusyWrite } = heartbeat(w, startedAt);
+  return Date.now() - lastWrite >= timers.heartbeat && Date.now() - lastBusyWrite >= timers.quietWhileBusy(config);
+}
+
+function evictionStep(config: Config, w: Work, evict: Eviction, startedAt: string) {
+  const late = Date.now() - (evict.compactAt ?? evict.askedAt) >= timers.evictWait;
+  if (inLog(w, evictText(evict.for)) && isIdle(config, w, startedAt)) {
+    if (!evict.compactAt) return 'compact';
+    if (compactedSince(leadLog(w), evict.compactAt)) return 'requeue';
+  }
+  return late ? 'refuse' : 'wait';
+}
+
+async function typeLine(w: Work, text: string) {
+  const target = stateFiles.pane.read(w)!.trim();
+  await tmuxSendKeys(target, w.dir, '-l', text);
+  await tmuxSendKeys(target, w.dir, 'Enter');
+}
+
+const saveEviction = (config: Config, w: Work, evict?: Eviction) =>
+  writeState(config, w.key, { ...readState(config, w)!, evict });
+
+async function requeue(ctx: Ctx, w: Work, evict: Eviction) {
+  await ctx.linear.setState(w.id, 'Todo');
+  await tmuxKillSession(w.key, w.dir);
+  saveEviction(ctx.config, w);
+  await status(ctx, w, `Lead stopped to give its slot to ${evict.for}. The same session goes on in its turn.`);
+}
+
+async function keepLead(ctx: Ctx, w: Work, why: string, evict?: Eviction) {
+  saveEviction(ctx.config, w, evict);
+  await typeLine(w, CARRY_ON);
+  await status(ctx, w, `Lead running. It keeps its slot: ${why}.`);
+}
+
+type Running = { w: Work; priority: number; state: State | null; startedAt: string };
+
+async function continueEviction(ctx: Ctx, { w, priority, startedAt }: Running, evict: Eviction, needed: boolean) {
+  if (heldByPerson(w)) return saveEviction(ctx.config, w);
+  if (priority !== LOW) return keepLead(ctx, w, 'its ticket is no longer Low');
+  if (!needed) return keepLead(ctx, w, 'no High ticket can take it now');
+  const step = evictionStep(ctx.config, w, evict, startedAt);
+  if (step === 'requeue') return requeue(ctx, w, evict);
+  if (step === 'refuse')
+    return keepLead(ctx, w, `it could not stop in time for ${evict.for}`, { ...evict, refused: true });
+  if (step === 'compact') {
+    saveEviction(ctx.config, w, { ...evict, compactAt: Date.now() });
+    await typeLine(w, '/compact');
+  }
+}
+
+async function makeRoom(ctx: Ctx, tickets: { w: Work; priority: number }[], waiting: Work[]) {
+  const sessions = new Map<string, LeadSession>((await leadSessions()).map((s) => [s.key, s]));
+  const running = tickets.flatMap(({ w, priority }): Running[] => {
+    const session = sessions.get(w.key);
+    return session ? [{ w, priority, state: stateOrNull(ctx.config, w), startedAt: session.startedAt }] : [];
+  });
+  const going = running.find((r) => evicting(r.state));
+  if (going) return continueEviction(ctx, going, going.state!.evict!, waiting.length > 0);
+  const refused = running.map((r) => r.state?.evict?.for);
+  const high = waiting.find((w) => !refused.includes(w.key));
+  const [last] = running
+    .filter((r) => r.priority === LOW && r.state && !r.state.evict && stateFiles.pane.exists(r.w) && !heldByPerson(r.w))
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  if (!high || !last) return;
+  saveEviction(ctx.config, last.w, { for: high.key, askedAt: Date.now() });
+  await typeLine(last.w, evictText(high.key));
+  await status(ctx, last.w, `Lead running. Asked to stop and give its slot to ${high.key}.`);
 }
 
 function startFailure(w: Work): { why: string; stderr: string } | null {
@@ -764,7 +861,8 @@ async function poll(
   const { config, linear } = ctx,
     passBegan = new Date().toISOString();
   let started = 0;
-  const tickets: { w: Work; ticket: Ticket | null; live: boolean; lost?: string | undefined }[] = [];
+  const tickets: { w: Work; ticket: Ticket | null; live: boolean; priority: number; lost?: string | undefined }[] = [];
+  const waiting: Work[] = [];
   const issues = await linear.issues();
   if (!dryRun && !opts.only) await reapClosed(ctx, issues, say);
   const only = opts.only ?? [];
@@ -776,9 +874,10 @@ async function poll(
     !!blockersOf(i)?.some((b) => only.includes(b.id));
   for (const i of issues) all ||= mine(i) && !(await live(workFor(config, i)));
   for (const issue of issues) {
-    const w = workFor(config, issue);
+    const w = workFor(config, issue),
+      { priority } = issue;
     if (!mine(issue)) {
-      if (await live(w)) tickets.push({ w, ticket: null, live: true });
+      if (await live(w)) tickets.push({ w, ticket: null, live: true, priority });
       continue;
     }
     const isLive = await live(w);
@@ -804,7 +903,7 @@ async function poll(
     const ticket = seen && {
       id: issue.id,
       state: issue.state.type,
-      priority: issue.priority,
+      priority,
       asking,
       description: w.description,
       createdAt: issue.createdAt,
@@ -812,8 +911,8 @@ async function poll(
       blockers: blockersOf(issue),
       ...seen,
     };
-    if (isLive) tickets.push({ w, live: true, ticket: ticket && ticket.events.length ? ticket : null });
-    else if (ticket) tickets.push({ w, live: false, lost, ticket });
+    if (isLive) tickets.push({ w, priority, live: true, ticket: ticket && ticket.events.length ? ticket : null });
+    else if (ticket) tickets.push({ w, priority, live: false, lost, ticket });
   }
   const turn = (t: (typeof tickets)[number]) =>
     [
@@ -839,7 +938,7 @@ async function poll(
       ctx.memory.handled.add(id);
     }
   };
-  for (const { w, ticket, live: isLive, lost } of tickets) {
+  for (const { w, ticket, live: isLive, priority, lost } of tickets) {
     try {
       if (isLive) {
         if (dryRun) {
@@ -854,6 +953,11 @@ async function poll(
         continue;
       }
       if (!ticket) continue;
+      const stopped = evicting(stateOrNull(config, w));
+      if (stopped && !dryRun && !ticket.asking) {
+        await requeue(ctx, w, stopped);
+        continue;
+      }
       if (!dryRun && stateFiles.pane.exists(w))
         advanceSeen(ctx, w, ticket, newEvents(ticket, readState(config, w)?.seen ?? null));
       const move = nextMove(ticket, readState(config, w)?.seen ?? null);
@@ -876,21 +980,20 @@ async function poll(
       }
       markHandled(w, move.events);
       await react(ctx, move.events);
-      const reason =
-        move.kind === 'hold'
-          ? move.reason
-          : startBlock({
-              host: config.host,
-              held: {
-                lead: running.length,
-                'sub-lead': await subLeads(),
-                reviewer: reviewers(timers.quietWhileBusy(config)),
-              },
-              maxLeads: config.maxLeads,
-              slowed: slowedDown(),
-              swapMB: await swapUsedMB(),
-              started,
-            });
+      const load = move.kind === 'start' && {
+        host: config.host,
+        slowed: slowedDown(),
+        swapMB: await swapUsedMB(),
+        started,
+        maxLeads: config.maxLeads,
+        held: {
+          lead: running.length,
+          'sub-lead': await subLeads(),
+          reviewer: reviewers(timers.quietWhileBusy(config)),
+        },
+      };
+      const reason = move.kind === 'hold' ? move.reason : load && startBlock(load);
+      if (load && HIGH.includes(priority) && slotsBusy(load) && !hostBlock(load)) waiting.push(w);
       if (reason) {
         say(`Not starting ${w.key} yet: ${reason}`);
         await ack(ctx, w, ticket, move.events, reason);
@@ -912,7 +1015,7 @@ async function poll(
         await ask(ctx, w, ticket, `the runner could not start the lead: ${message(error).split('\n')[0]}`);
         continue;
       }
-      running.push({ w, ticket: null, live: true });
+      running.push({ w, ticket: null, live: true, priority });
       started++;
       writeRunning(
         config,
@@ -923,6 +1026,10 @@ async function poll(
       console.error(`${w.key}: failed; the next poll tries again`, error);
     }
   }
+  if (all && !dryRun)
+    await makeRoom(ctx, running, waiting).catch((error) =>
+      console.error('freeing a slot failed; the next poll tries again', error),
+    );
   if (!dryRun)
     writeRunning(
       config,
@@ -1013,9 +1120,14 @@ export async function serve(config: Config, fetchFn: Fetch, secret: string, port
     heartbeat: () =>
       enqueue('heartbeat', async () => {
         const leads: Work[] = [];
-        for (const { dir } of await leadSessions()) {
+        let evictionDue = false;
+        for (const { dir, startedAt } of await leadSessions()) {
           const saved = stateFiles['work.json'].read({ dir });
-          if (saved) leads.push(JSON.parse(saved) as Work);
+          if (!saved) continue;
+          const w = JSON.parse(saved) as Work,
+            evict = evicting(stateOrNull(config, w));
+          leads.push(w);
+          evictionDue ||= !!evict && evictionStep(config, w, evict, startedAt) !== 'wait';
         }
         for (const w of leads) {
           try {
@@ -1028,7 +1140,7 @@ export async function serve(config: Config, fetchFn: Fetch, secret: string, port
           (r) => !leads.some((l) => l.key === r.key),
         );
         writeRunning(config, leads);
-        if (gone) await poll(ctx, false, say);
+        if (gone || evictionDue) await poll(ctx, false, say);
       }),
     idle: () => memory.queue,
     close: () => memory.queue.then(() => new Promise<void>((resolve) => server.close(() => resolve()))),
