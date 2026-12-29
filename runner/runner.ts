@@ -108,25 +108,23 @@ type Held = Record<'lead' | 'sub-lead' | 'reviewer', number>;
 const slotsBusy = (o: { held: Held; maxLeads: number }) =>
   Object.values(o.held).reduce((sum, n) => sum + n, 0) >= o.maxLeads;
 
-export function startBlock(o: {
-  host: string;
-  held: Held;
-  maxLeads: number;
-  slowed?: string | null;
-  swapMB: number;
-  started: number;
-}): string | null {
-  if (slotsBusy(o))
-    return `all ${o.maxLeads} lead slots are busy (${Object.entries(o.held)
-      .filter(([, n]) => n)
-      .map(([what, n]) => `${n} ${what}${n === 1 ? '' : 's'}`)
-      .join(', ')})`;
+type HostLoad = { host: string; slowed?: string | null; swapMB: number; started: number };
+function hostBlock(o: HostLoad): string | null {
   if (o.slowed) return `${o.host} is slowed down: ${o.slowed}`;
   const used = `${o.host} uses ${Math.round(o.swapMB).toLocaleString('en-US')} MB of swap`;
   if (o.swapMB > 8192) return `${used}, over the 8,192 MB limit`;
   return o.started && o.swapMB > 4096
     ? `${used}, over 4,096 MB, so the runner starts one lead a pass and started one already`
     : null;
+}
+
+export function startBlock(o: HostLoad & { held: Held; maxLeads: number }): string | null {
+  if (slotsBusy(o))
+    return `all ${o.maxLeads} lead slots are busy (${Object.entries(o.held)
+      .filter(([, n]) => n)
+      .map(([what, n]) => `${n} ${what}${n === 1 ? '' : 's'}`)
+      .join(', ')})`;
+  return hostBlock(o);
 }
 
 const needsScreen = (description: string) => /^Needs:\s*screen\s*$/im.test(description);
@@ -691,7 +689,7 @@ function evictionStep(config: Config, w: Work, evict: Eviction, startedAt: strin
   const late = Date.now() - (evict.compactAt ?? evict.askedAt) >= timers.evictWait;
   if (inLog(w, evictText(evict.for)) && isIdle(config, w, startedAt)) {
     if (!evict.compactAt) return 'compact';
-    if (late || compactedSince(leadLog(w), evict.compactAt)) return 'requeue';
+    if (compactedSince(leadLog(w), evict.compactAt)) return 'requeue';
   }
   return late ? 'refuse' : 'wait';
 }
@@ -723,7 +721,7 @@ type Running = { w: Work; priority: number; state: State | null; startedAt: stri
 async function continueEviction(ctx: Ctx, { w, priority, startedAt }: Running, evict: Eviction, needed: boolean) {
   if (heldByPerson(w)) return saveEviction(ctx.config, w);
   if (priority !== LOW) return keepLead(ctx, w, 'its ticket is no longer Low');
-  if (!needed) return keepLead(ctx, w, 'no High ticket waits for one now');
+  if (!needed) return keepLead(ctx, w, 'no High ticket can take it now');
   const step = evictionStep(ctx.config, w, evict, startedAt);
   if (step === 'requeue') return requeue(ctx, w, evict);
   if (step === 'refuse')
@@ -982,7 +980,11 @@ async function poll(
       }
       markHandled(w, move.events);
       await react(ctx, move.events);
-      const slots = {
+      const load = move.kind === 'start' && {
+        host: config.host,
+        slowed: slowedDown(),
+        swapMB: await swapUsedMB(),
+        started,
         maxLeads: config.maxLeads,
         held: {
           lead: running.length,
@@ -990,17 +992,8 @@ async function poll(
           reviewer: reviewers(timers.quietWhileBusy(config)),
         },
       };
-      if (move.kind === 'start' && HIGH.includes(priority) && slotsBusy(slots)) waiting.push(w);
-      const reason =
-        move.kind === 'hold'
-          ? move.reason
-          : startBlock({
-              ...slots,
-              host: config.host,
-              slowed: slowedDown(),
-              swapMB: await swapUsedMB(),
-              started,
-            });
+      const reason = move.kind === 'hold' ? move.reason : load && startBlock(load);
+      if (load && HIGH.includes(priority) && slotsBusy(load) && !hostBlock(load)) waiting.push(w);
       if (reason) {
         say(`Not starting ${w.key} yet: ${reason}`);
         await ack(ctx, w, ticket, move.events, reason);

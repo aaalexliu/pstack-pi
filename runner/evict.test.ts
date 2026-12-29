@@ -125,15 +125,29 @@ test('a lead still busy after 15 minutes is told to carry on, is not asked again
   assert.equal(t.started(3).length, 1);
 });
 
-test('a session Pi will not compact still gives up its slot, 15 minutes after /compact', async () => {
+test('a lead with no summary 15 minutes after /compact keeps its slot, since it would resume cold', async () => {
   const t = await fullOfLeads(low(1));
   await t.file(issue(2, { priority: HIGH }));
   t.log(1, IDLE);
   await t.beatAfter(MINUTE);
-  await t.beatAfter(14 * MINUTE);
-  assert.equal(t.issue('ALE-1')!.state, 'In Progress');
-  await t.beatAfter(MINUTE);
-  assert.equal(t.issue('ALE-1')!.state, 'Todo');
+  await t.beatAfter(15 * MINUTE);
+  assert.deepEqual(t.typed(1).slice(1), ['/compact', CARRY_ON]);
+  await t.srv.audit();
+  assert.deepEqual([t.issue('ALE-1')!.state, t.issue('ALE-2')!.state], ['In Progress', 'Todo']);
+});
+
+test('no lead is asked while the Mac itself holds starts back, by backpressure or swap; once it clears, one is', async () => {
+  const t = await fullOfLeads(low(1));
+  t.slowDown('swap-ins ran high');
+  await t.file(issue(2, { priority: HIGH }));
+  assert.equal(t.typed(1).length, 0);
+  t.slowDown(null);
+  t.setSwapMBPerRead(9000);
+  await t.srv.audit();
+  assert.equal(t.typed(1).length, 0);
+  t.setSwapMBPerRead(0);
+  await t.srv.audit();
+  assert.equal(t.typed(1).length, 1);
 });
 
 test('a lead that exits after the ask goes back to Todo, with no ask to Alex', async () => {
@@ -149,6 +163,7 @@ test('a lead that exits after the ask goes back to Todo, with no ask to Alex', a
 for (const [why, change] of [
   ['another lead ends and the High ticket starts', (t) => t.setLive('ALE-2')],
   ['its own ticket is raised to Medium', (t) => void (t.issue('ALE-2')!.priority = MEDIUM)],
+  ['the Mac is slowed down, so the High ticket could not start', (t) => t.slowDown('swap-ins ran high')],
   ['the High ticket is canceled', (t) => void (t.issue('ALE-3')!.state = 'Canceled')],
 ] as [string, (t: Awaited<ReturnType<typeof fullOfLeads>>) => void][])
   test(`the asked lead is told to carry on when ${why}`, async () => {

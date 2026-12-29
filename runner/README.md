@@ -318,7 +318,7 @@ Run one runner per Linear team.
 
 ### Giving a slot to a High ticket
 
-When a High or Urgent ticket is ready and only busy slots hold it back, the runner asks one Low ticket's lead for its slot:
+When a High or Urgent ticket is ready and only busy slots hold it back, not backpressure or swap, the runner asks one Low ticket's lead for its slot:
 
 ```text
 pick     the live Low lead that started last; never one a person took over, and never while another lead is being asked
@@ -326,16 +326,17 @@ ask      type into its session: finish this step, start nothing new, commit, pus
 wait     until the ask is in its log, no log of the lead, its subagents or its reviewer is busy, and none was written for 30 s
            not so after 15 minutes -> tell it to carry on; the High ticket waits
 compact  type /compact, and wait for the summary in its log
+           no summary after 15 minutes -> the same: it carries on
 requeue  move the ticket to Todo, then end the tmux session; the next pass gives the slot to the head of the queue
 resume   the ticket starts in its turn, with the same session and checkout
 ```
 
 A full pass takes each step, with fresh priorities from Linear. The heartbeat reads the lead's logs every 30 s and starts that pass when a step is due. The step it is on sits in the ticket's state file as `evict`, so a restarted runner goes on from there.
 
-- **It carries on** when no High ticket waits for a slot any more or its own ticket is no longer Low. When a person takes it over, the runner drops the matter and types nothing.
-- **A lead that kept its slot** after 15 minutes is not asked again in that run, and while it runs no other lead is asked for the same High ticket. A lead in a long CI wait, or with busy sub-leads, often ends this way.
+- **It carries on** when no High ticket could take the slot any more, or its own ticket is no longer Low. When a person takes it over, the runner drops the matter and types nothing.
+- **A lead that kept its slot** because time ran out is not asked again in that run, and while it runs no other lead is asked for the same High ticket. A lead in a long CI wait, or with busy sub-leads, often ends this way.
 - **A lead that exits** after the ask, before the runner ends it, goes back to Todo too, not to an ask. One with an open ask waits for the answer.
-- **No summary** 15 minutes after `/compact` does not save the slot. Pi refuses to compact a session with little before its last 20,000 tokens and says so only on screen, and such a session is cheap to read again.
+- **No summary**, no handover: the lead would later read its whole session again at full price. Pi refuses to compact a session with little before its last 20,000 tokens, and says so only on screen.
 - **The stall check** leaves the lead alone meanwhile, since its nudge would set an idle lead to work again. Events still reach it.
 - **One lead at a time** can free fewer slots than are over the limit. The High ticket then still waits, and the next pass asks another lead.
 
