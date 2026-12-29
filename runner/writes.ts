@@ -218,7 +218,9 @@ export const gitResetBisect = counted('gitResetBisect', (dir: string, branch: st
   git('execFile', dir, ['bisect', 'reset', branch]),
 );
 
-export const gitClean = counted('gitClean', (dir: string) => git('execFile', dir, ['clean', '-q', '-f', '-d']));
+export const gitClean = counted('gitClean', (dir: string, ...args: string[]) =>
+  git('execFile', dir, ['clean', '-q', '-ff', '-d', '-x', ...args]),
+);
 
 export const gitClearStash = counted('gitClearStash', (dir: string) => git('execFile', dir, ['stash', 'clear']));
 
@@ -246,10 +248,6 @@ export const removeStaleSeed = counted('removeStaleSeed', (seed: string) => remo
 
 export const removeFailedInstall = counted('removeFailedInstall', (folder: string) =>
   removeNow(path.join(folder, 'node_modules')),
-);
-
-export const removeCopiedRunnerFolder = counted('removeCopiedRunnerFolder', (dir: string) =>
-  removeNow(path.join(dir, '.runner')),
 );
 
 export const removeCopiedWorktrees = counted('removeCopiedWorktrees', (dir: string) =>
