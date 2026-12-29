@@ -105,8 +105,8 @@ function assertOnlyDeclaredTools(run) {
     run.resources?.extensions,
     runtime
       ? [
-          join(run.paths.package, 'extensions/pstack/index.ts'),
           join(run.paths.package, 'extensions/profiles/index.ts'),
+          join(run.paths.package, 'extensions/pstack/index.ts'),
           join(run.paths.package, 'extensions/title/index.ts'),
           join(run.paths.package, 'extensions/recap/index.ts'),
           join(run.paths.package, 'extensions/media/index.ts'),
