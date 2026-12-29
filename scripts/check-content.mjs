@@ -287,8 +287,8 @@ export function assertPackageExposure(rawPackage, inventory) {
     pi.extensions,
     runtime
       ? [
-          'extensions/pstack/index.ts',
           'extensions/profiles/index.ts',
+          'extensions/pstack/index.ts',
           'extensions/title/index.ts',
           'extensions/recap/index.ts',
           'extensions/media/index.ts',
