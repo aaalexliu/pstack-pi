@@ -21,7 +21,6 @@ import {
   makeCheckoutsFolder,
   makeSeedsFolder,
   npmCi,
-  removeCopiedRunnerFolder,
   removeCopiedSequence,
   removeCopiedWorktrees,
   removeCopiedPatches,
@@ -103,7 +102,6 @@ export async function refreshSeed(repo: Repo, seed: string) {
 export async function copyCheckout(src: string, dir: string, branch: string, base: string) {
   makeCheckoutsFolder(dir);
   await copyFolder(src, dir);
-  removeCopiedRunnerFolder(dir);
   removeCopiedWorktrees(dir);
   removeCopiedRebase(dir);
   removeCopiedPatches(dir);
@@ -116,7 +114,8 @@ export async function copyCheckout(src: string, dir: string, branch: string, bas
   await gitStatus('execFile', dir, '--untracked-files=no');
   await gitCheckout('execFile', dir, '-q', '-f', '-B', branch, `origin/${pushed ? branch : base}`);
   await gitResetBisect(dir, branch);
-  await gitClean(dir);
+  const installs = (await lockFolders(dir, EMPTY_TREE)).map((folder) => path.join(folder, 'node_modules'));
+  await gitClean(dir, ...installs.map((install) => `--exclude=/${path.relative(dir, install)}`));
   await gitClearStash(dir);
   const others = (await gitListBranches(dir)).split('\n').filter((name) => name !== branch);
   if (others.length) await gitDeleteBranches(dir, '--', ...others);

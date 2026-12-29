@@ -196,6 +196,42 @@ test('with several lockfiles, a start reinstalls the changed ones only, and a fa
   assert.deepEqual(installedIn(3), [fixed, fixed, first], 'c kept its install, as its lockfile never changed');
 });
 
+test("a sub-lead's copy leaves out the files git ignores in the lead's checkout, such as its database setting, and keeps the installed dependencies", async (c) => {
+  const t = setup([issue(1)]);
+  const tools = fakeTools(t.root);
+  c.after(tools.restore);
+  pushLocks(t.repo, { '.': '1', 'wp-poc': '1' });
+  writeFileSync(path.join(t.repo, '.gitignore'), 'node_modules\n.env*\n.proof-app/\n.next\n.toolchain/\n');
+  git(t.repo, '-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-am', 'ignore');
+  git(t.repo, 'push', '-q', 'origin', 'main');
+  await t.run('--once');
+  const lead = t.dirOf(1);
+  const ofTheLead = [
+    'wp-poc/.env.development.local',
+    'wp-poc/.proof-app/next.log',
+    'wp-poc/.next/node_modules/pg/index.js',
+    '.env.local',
+    '.toolchain/clone/file',
+  ];
+  for (const file of ofTheLead) {
+    mkdirSync(path.dirname(path.join(lead, file)), { recursive: true });
+    writeFileSync(path.join(lead, file), 'DATABASE_URL=postgres://127.0.0.1:5432/lead\n');
+  }
+  git(path.join(lead, '.toolchain', 'clone'), 'init', '-q');
+  t.addIssue(issue(50, { parent: 'id-1', delegate: null, labels: [] }));
+  assert.match(await t.ticket(lead, 'checkout', 'ALE-50'), /a copy-on-write copy with its own \.git\.$/);
+  const sub = `${lead}-ALE-50`;
+  assert.deepEqual(
+    git(sub, 'status', '--porcelain', '--ignored').split('\n').sort(),
+    ['!! node_modules/', '!! wp-poc/node_modules/'],
+    'of the files git ignores, only the dependencies came along',
+  );
+  for (const folder of ['.', 'wp-poc'])
+    assert.ok(existsSync(path.join(sub, folder, 'node_modules', 'installed')), `${folder} looks installed`);
+  assert.equal(tools.npm().length, 2, 'npm ci ran in the seed only');
+  for (const file of ofTheLead) assert.ok(existsSync(path.join(lead, file)), `the lead keeps ${file}`);
+});
+
 test('two repos with the same folder name get their own seeds, and a seed whose origin changed is made again', async () => {
   const t = setup([issue(1), issue(2, { labels: ['other'] })]);
   const other = path.join(t.root, 'other');
