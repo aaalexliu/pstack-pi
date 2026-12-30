@@ -34,6 +34,17 @@ jobs:
         run: node scripts/check-suppressions.mjs
       - run: npm install --global --ignore-scripts @earendil-works/pi-coding-agent@1.5.2
       - run: npm run check
+
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.19.0"
+          cache: npm
+      - run: npm install --global --ignore-scripts @earendil-works/pi-coding-agent@1.5.2
       - name: Check clean archive
         run: |
           archive="$(mktemp -d)"
