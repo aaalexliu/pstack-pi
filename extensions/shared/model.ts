@@ -1,6 +1,6 @@
 import type { Api, AssistantMessage, Model } from '@earendil-works/pi-ai';
 
-const smallModels: Readonly<Record<string, string>> = { anthropic: 'claude-haiku-5-5' };
+const smallModelId = 'claude-haiku-5-5';
 
 type Registry = {
   find(provider: string, modelId: string): Model<Api> | undefined;
@@ -9,8 +9,7 @@ type Registry = {
 
 export function smallModel(registry: Registry, session: Model<Api> | undefined): Model<Api> | undefined {
   if (!session) return undefined;
-  const id = smallModels[session.provider];
-  const small = id === undefined ? undefined : registry.find(session.provider, id);
+  const small = registry.find(session.provider, smallModelId);
   return small && registry.hasConfiguredAuth(small) ? small : session;
 }
 
