@@ -500,7 +500,7 @@ test('the record names the PR head the command read, the new session and the ask
     '--model',
     'review/model',
     '--exclude-tools',
-    'codemode',
+    'codemode,pstack_todo,pstack_config,subagent,subagents_list,subagent_resume,subagent_interrupt',
     '--append-system-prompt',
     path.join(import.meta.dirname, 'prompts', 'review.md'),
   ]);
