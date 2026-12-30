@@ -5,49 +5,54 @@ import {
   type ExtensionAPI,
 } from '@earendil-works/pi-coding-agent';
 import type { Static } from 'typebox';
-import { changesCheckout } from './search-guard.ts';
+import { changesCheckout, fetchesCommits } from './search-guard.ts';
 
-interface RunningCall {
+interface Call {
   name: string;
   args: unknown;
-  ended: Promise<void>;
-  end: () => void;
+  failed: Promise<boolean>;
+  end: (failed: boolean) => void;
 }
 
-const readWaitsFor = (call: RunningCall): boolean => call.name !== 'read';
+const readWaitsFor = (call: Call): boolean => call.name !== 'read';
 
-const bashWaitsFor = (call: RunningCall): boolean =>
+const commandOf = (call: Call): string => String((call.args as { command?: unknown }).command);
+
+const isCheckoutChange = (call: Call): boolean => call.name === 'bash' && changesCheckout(commandOf(call));
+
+const bashWaitsFor = (call: Call): boolean =>
   call.name === 'write' ||
   call.name === 'edit' ||
-  (call.name === 'bash' && changesCheckout(String((call.args as { command?: unknown }).command)));
+  isCheckoutChange(call) ||
+  (call.name === 'bash' && fetchesCommits(commandOf(call)));
 
-type EarlierCallsEnd = (toolCallId: string, waitsFor: (call: RunningCall) => boolean) => Promise<void>;
+type EarlierCallsEnd = (toolCallId: string, waitsFor: (call: Call) => boolean) => Promise<{ failed: Call[] }>;
 
 function trackCalls(pi: ExtensionAPI): EarlierCallsEnd {
-  const runningInMessageOrder = new Map<string, RunningCall>();
+  const messageCalls = new Map<string, Call>();
 
+  pi.on('turn_start', () => messageCalls.clear());
   pi.on('tool_execution_start', (event) => {
     if (event.parentToolCallId) return;
-    let end = (): void => undefined;
-    const ended = new Promise<void>((resolve) => {
+    let end: Call['end'] = () => undefined;
+    const failed = new Promise<boolean>((resolve) => {
       end = resolve;
     });
-    runningInMessageOrder.set(event.toolCallId, { name: event.toolName, args: event.args, ended, end });
+    messageCalls.set(event.toolCallId, { name: event.toolName, args: event.args, failed, end });
   });
-  pi.on('tool_execution_end', (event) => {
-    runningInMessageOrder.get(event.toolCallId)?.end();
-    runningInMessageOrder.delete(event.toolCallId);
-  });
+  pi.on('tool_execution_end', (event) => messageCalls.get(event.toolCallId)?.end(event.isError));
 
   return async (toolCallId, waitsFor) => {
-    if (!runningInMessageOrder.has(toolCallId)) return;
-    const waits: Promise<void>[] = [];
-    for (const [id, call] of runningInMessageOrder) {
-      if (id === toolCallId) break;
-      if (waitsFor(call)) waits.push(call.ended);
-    }
-    await Promise.all(waits);
+    const earlier = [...messageCalls.values()].slice(0, Math.max(0, [...messageCalls.keys()].indexOf(toolCallId)));
+    const waited = earlier.filter(waitsFor);
+    const failures = await Promise.all(waited.map((call) => call.failed));
+    return { failed: waited.filter((_, index) => failures[index]) };
   };
+}
+
+function notRunAfter(command: string): string {
+  const shown = command.length > 200 ? `${command.slice(0, 200)}...` : command;
+  return `Not run: an earlier bash call in the same message failed, so nothing in this call ran. If this call does not depend on that one, send it again. The failed command: ${shown}`;
 }
 
 function registerRead(pi: ExtensionAPI, earlierCallsEnd: EarlierCallsEnd): void {
@@ -81,7 +86,9 @@ function registerBash(pi: ExtensionAPI, earlierCallsEnd: EarlierCallsEnd): void 
     ...createBashToolDefinition(process.cwd()),
     defaultActive: false,
     async execute(toolCallId, params, signal, onUpdate, ctx) {
-      await earlierCallsEnd(toolCallId, bashWaitsFor);
+      const { failed } = await earlierCallsEnd(toolCallId, bashWaitsFor);
+      const failedChange = failed.find(isCheckoutChange);
+      if (failedChange) throw new Error(notRunAfter(commandOf(failedChange)));
       return bash(ctx.cwd).execute(toolCallId, params, signal, onUpdate, ctx);
     },
   });
