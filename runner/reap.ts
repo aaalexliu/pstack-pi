@@ -91,42 +91,44 @@ export async function reap(
     stopped.add(p.pid);
     say(`Stopped ${p.pid}, left in ${p.dir} after its ticket closed: ${p.command.slice(0, 160)}`);
   }
-  const linked = (dir: string) => {
-    try {
-      return lstatSync(path.join(dir, '.git')).isFile();
-    } catch {
-      return false;
+  return async function deleteFolders() {
+    const linked = (dir: string) => {
+      try {
+        return lstatSync(path.join(dir, '.git')).isFile();
+      } catch {
+        return false;
+      }
+    };
+    for (const { key, dir } of candidates
+      .filter((c) => existsSync(c.dir))
+      .sort((a, b) => Number(linked(b.dir)) - Number(linked(a.dir)))) {
+      if (!(await read(key))?.closed) continue;
+      const user = procs.find((p) => !stopped.has(p.pid) && aliases(dir).some((d) => worksInOrNames(p, d)));
+      try {
+        const why = user
+          ? `process ${user.pid} uses it: ${user.command.slice(0, 160)}`
+          : dir.endsWith(DELETING_SUFFIX)
+            ? ''
+            : await unsaved(dir);
+        if (why) {
+          say(`Kept ${dir} of closed ${key}: ${why}`);
+          continue;
+        }
+        const common =
+          linked(dir) && !dir.endsWith(DELETING_SUFFIX)
+            ? await gitRevParse('execFileC', dir, '--path-format=absolute', '--git-common-dir')
+            : '';
+        const going = dir.endsWith(DELETING_SUFFIX) ? dir : dir + DELETING_SUFFIX;
+        await renameClosedFolder(dir, going);
+        await removeClosedFolder(going);
+        if (common) await gitPruneWorktrees('execFileC', common).catch(() => {});
+        say(`Deleted ${dir} of closed ${key}`);
+      } catch (error) {
+        const { stderr, message } = error as { stderr?: string; message: string };
+        say(`Kept ${dir} of closed ${key}: could not check or delete it: ${(stderr || message).trim().split('\n')[0]}`);
+      }
     }
   };
-  for (const { key, dir } of candidates
-    .filter((c) => existsSync(c.dir))
-    .sort((a, b) => Number(linked(b.dir)) - Number(linked(a.dir)))) {
-    if (!(await read(key))?.closed) continue;
-    const user = procs.find((p) => !stopped.has(p.pid) && aliases(dir).some((d) => worksInOrNames(p, d)));
-    try {
-      const why = user
-        ? `process ${user.pid} uses it: ${user.command.slice(0, 160)}`
-        : dir.endsWith(DELETING_SUFFIX)
-          ? ''
-          : await unsaved(dir);
-      if (why) {
-        say(`Kept ${dir} of closed ${key}: ${why}`);
-        continue;
-      }
-      const common =
-        linked(dir) && !dir.endsWith(DELETING_SUFFIX)
-          ? await gitRevParse('execFileC', dir, '--path-format=absolute', '--git-common-dir')
-          : '';
-      const going = dir.endsWith(DELETING_SUFFIX) ? dir : dir + DELETING_SUFFIX;
-      await renameClosedFolder(dir, going);
-      await removeClosedFolder(going);
-      if (common) await gitPruneWorktrees('execFileC', common).catch(() => {});
-      say(`Deleted ${dir} of closed ${key}`);
-    } catch (error) {
-      const { stderr, message } = error as { stderr?: string; message: string };
-      say(`Kept ${dir} of closed ${key}: could not check or delete it: ${(stderr || message).trim().split('\n')[0]}`);
-    }
-  }
 }
 
 async function unsaved(dir: string) {

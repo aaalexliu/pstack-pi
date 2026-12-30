@@ -1,11 +1,20 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { until } from '../tests/until.mjs';
-import { git, issue, setup } from '../tests/fake-runner.ts';
+import { git, issue, sessionLog, setup, TOOL_CALL } from '../tests/fake-runner.ts';
 
 const hasLsof = spawnSync('sh', ['-c', 'command -v lsof']).status === 0;
 const orphan = (pids: number[], cwd: string, command: string) =>
@@ -405,6 +414,81 @@ test(
     assert.deepEqual(t.errorLines(), [
       'ALE-90: could not confirm the ticket is closed, so what its lead left stays Error: Linear 200: [{"message":"Entity not found"}]',
     ]);
+  },
+);
+
+test("a full pass ends a closed ticket's session, starts the lead that waited for its slot, and only then asks Linear about the folders closed tickets left", async () => {
+  const closed = Array.from({ length: 116 }, (_, k) => issue(1000 + k, { state: 'Done' }));
+  const t = setup([issue(1, { state: 'Done' }), issue(2), ...closed], { maxLeads: 1 });
+  t.setLive('ALE-1');
+  t.tag('ALE-1');
+  const folders = closed.map((c) => path.join(t.config.worktreeRoot, `job-${c.identifier.toLowerCase()}-old`));
+  for (const dir of folders) mkdirSync(dir, { recursive: true });
+  const starts = () => t.tmux().filter((a) => a[0] === 'new-session' && a.includes('ALE-2')).length;
+  const asked = { beforeTheStart: 0, afterIt: 0 };
+  t.onLinearCall.push((op, { key }) => {
+    if (op === 'IssueByKey' && closed.some((c) => c.identifier === key))
+      asked[starts() ? 'afterIt' : 'beforeTheStart']++;
+  });
+  await t.run('--once');
+  const tmux = t.tmux().map((a) => a.slice(0, 4).join(' '));
+  assert.ok(
+    tmux.includes('kill-session -t =ALE-1') &&
+      tmux.indexOf('kill-session -t =ALE-1') < tmux.indexOf('new-session -d -s ALE-2'),
+    `the closed ticket gives up the only slot before the start: ${tmux.join(', ')}`,
+  );
+  assert.deepEqual(
+    t.leads().map((l) => /Issue (ALE-\d+)/.exec(l.input)![1]),
+    ['ALE-2'],
+  );
+  assert.deepEqual(
+    asked,
+    { beforeTheStart: 0, afterIt: 116 },
+    'Linear hears about each folder once, after the lead started',
+  );
+  assert.deepEqual(folders.filter(existsSync), [], 'and the same pass still deletes them');
+});
+
+test(
+  "a closed ticket's reviewer still running in its checkout is stopped before the starts, so it holds no slot a waiting ticket needs",
+  { skip: !hasLsof && 'needs lsof' },
+  async (ctx) => {
+    const tmp = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'job-runner-reap-')));
+    const agent = path.join(tmp, 'agent');
+    const tmpdir = process.env.TMPDIR;
+    Object.assign(process.env, { TMPDIR: tmp, PI_CODING_AGENT_DIR: agent });
+    ctx.after(() => {
+      process.env.TMPDIR = tmpdir;
+      delete process.env.PI_CODING_AGENT_DIR;
+    });
+    const t = setup([issue(1, { state: 'Done' }), issue(2)], { maxLeads: 1 });
+    const done = path.join(t.config.worktreeRoot, 'job-ale-1-done');
+    mkdirSync(done, { recursive: true });
+    const pids: number[] = [];
+    ctx.after(() => {
+      for (const pid of pids) kill(pid);
+    });
+    const reviewer = await orphan(pids, done, 'sleep 340');
+    mkdirSync(path.join(tmp, 'job-runner-reviews'));
+    writeFileSync(
+      path.join(tmp, 'job-runner-reviews', 'left.json'),
+      JSON.stringify({ sessionId: 'left', pid: reviewer, cwd: done }),
+    );
+    sessionLog(agent, done, '2026-12-18T00-00-00-000Z_left', 0, TOOL_CALL);
+    t.faults.push('IssueByKey');
+    t.printed.expectErrors = true;
+    await t.run('--once');
+    assert.ok(
+      t.printed.logs.includes('Not starting ALE-2 yet: all 1 lead slots are busy (1 reviewer)'),
+      'while Linear cannot confirm the close, the reviewer stays and holds the slot',
+    );
+    assert.ok(alive(reviewer));
+    await t.run('--once');
+    assert.deepEqual(
+      t.leads().map((l) => /Issue (ALE-\d)/.exec(l.input)![1]),
+      ['ALE-2'],
+      'the pass that confirms the close stops the reviewer and starts the waiting lead',
+    );
   },
 );
 
