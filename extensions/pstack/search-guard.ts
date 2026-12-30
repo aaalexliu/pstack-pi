@@ -861,6 +861,7 @@ function commandsIn(script: string): Command[] {
 
 const gitCommandsChangingCheckout = new Set([
   'commit',
+  'pull',
   'push',
   'merge',
   'rebase',
@@ -881,6 +882,12 @@ export function changesCheckout(command: string): boolean {
     const [subcommand, action] = args.slice(gitSubcommandIndex(args)).map((arg) => arg.text);
     return gitCommandsChangingCheckout.has(subcommand ?? '') || (subcommand === 'worktree' && action === 'add');
   });
+}
+
+export function fetchesCommits(command: string): boolean {
+  return commandsIn(command).some(
+    ([head, ...args]) => base(head.text) === 'git' && args[gitSubcommandIndex(args)]?.text === 'fetch',
+  );
 }
 
 export function heavySlotCommand(

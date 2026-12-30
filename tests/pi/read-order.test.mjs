@@ -171,6 +171,99 @@ test('packed real Pi runs a bash call after the edit, write or commit before it 
   });
 });
 
+test('packed real Pi does not run a bash call when the checkout change before it in the same message failed', async () => {
+  const expected = 'Failed step finished.';
+  await runPiSmoke({
+    expectedText: expected,
+    expectedRequests: 5,
+    prompt: 'Change the checkout, then act on it.',
+    fixture: {
+      script: [
+        {
+          reply: { kind: 'tools', calls: [{ id: 'seed', name: 'bash', arguments: { command: 'git init -q .' } }] },
+        },
+        {
+          reply: {
+            kind: 'tools',
+            calls: [
+              { id: 'commit', name: 'bash', arguments: { command: 'sleep 1; git commit -m nothing-staged' } },
+              { id: 'after-commit', name: 'bash', arguments: { command: 'touch after-commit' } },
+            ],
+          },
+        },
+        {
+          reply: {
+            kind: 'tools',
+            calls: [
+              { id: 'refused', name: 'bash', arguments: { command: 'grep -r x .; git push origin refused-branch' } },
+              { id: 'after-refused', name: 'bash', arguments: { command: 'touch after-refused' } },
+            ],
+          },
+        },
+        {
+          reply: {
+            kind: 'tools',
+            calls: [
+              { id: 'false', name: 'bash', arguments: { command: 'false' } },
+              { id: 'fetch', name: 'bash', arguments: { command: 'git fetch -q nowhere' } },
+              { id: 'after-fetch', name: 'bash', arguments: { command: 'sleep 1; ls after-*; echo listed' } },
+            ],
+          },
+        },
+        {
+          reply: { kind: 'text', text: expected },
+          check: (request) => {
+            assert.match(toolResult(request, 'refused'), /Blocked/u, 'the guard refuses the push');
+            assert.match(toolResult(request, 'after-commit'), /git commit -m nothing-staged/u);
+            assert.match(toolResult(request, 'after-refused'), /git push origin refused-branch/u);
+            assert.match(toolResult(request, 'fetch'), /exited with code/u, 'the fetch fails');
+            const listed = toolResult(request, 'after-fetch');
+            assert.match(listed, /listed/u, 'a failed call that changes no checkout, or only fetches, stops nothing');
+            assert.doesNotMatch(listed, /^after-/mu, 'neither held call wrote its file');
+          },
+        },
+      ],
+    },
+  });
+});
+
+test('packed real Pi merges the commit that the git fetch before it in the same message brought', async () => {
+  const expected = 'Fetch finished.';
+  const seed = [
+    'export GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@example.com',
+    'git init -q -b main origin && git -C origin commit -q --allow-empty -m old',
+    'git clone -q origin clone',
+    'git -C origin commit -q --allow-empty -m new',
+  ].join('\n');
+  await runPiSmoke({
+    expectedText: expected,
+    expectedRequests: 3,
+    prompt: 'Fetch, then merge.',
+    fixture: {
+      script: [
+        { reply: { kind: 'tools', calls: [{ id: 'seed', name: 'bash', arguments: { command: seed } }] } },
+        {
+          reply: {
+            kind: 'tools',
+            calls: [
+              { id: 'fetch', name: 'bash', arguments: { command: 'cd clone && sleep 1 && git fetch -q' } },
+              {
+                id: 'merge',
+                name: 'bash',
+                arguments: { command: 'cd clone && git merge -q origin/main && git log -1 --format=%s' },
+              },
+            ],
+          },
+        },
+        {
+          reply: { kind: 'text', text: expected },
+          check: (request) => assert.equal(toolResult(request, 'merge').trim().split('\n').at(-1), 'new'),
+        },
+      ],
+    },
+  });
+});
+
 test('packed real Pi still runs bash calls that change nothing side by side', async () => {
   const expected = 'Side by side finished.';
   /** @param {string} own @param {string} other */
