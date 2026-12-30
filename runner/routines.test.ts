@@ -193,9 +193,9 @@ test('nothing new before the due time', async (t) => {
 });
 
 const limitRoutineCalls = (t: TestContext, ms: number) => {
-  const usual = timers.routineCall;
-  timers.routineCall = ms as typeof usual;
-  t.after(() => (timers.routineCall = usual));
+  const usual = timers.linearCall;
+  timers.linearCall = ms as typeof usual;
+  t.after(() => (timers.linearCall = usual));
 };
 
 test(
