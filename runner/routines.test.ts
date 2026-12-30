@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { loadConfig } from './config.ts';
-import { createDueRoutines } from './routines.ts';
+import { createDueRoutines, routinesThenUpdates } from './routines.ts';
 import { lastDue, parseSchedule } from './schedule.ts';
 import { timers } from './timers.ts';
 
@@ -48,11 +48,18 @@ test('loadConfig refuses a bad routine schedule, so the runner and --dry-run bot
   assert.equal(loadConfig(file).routines?.length, 1);
 });
 
-type Fake = { description: string; state: string; archived?: boolean; input?: Record<string, unknown> };
+type Fake = {
+  description: string;
+  state: string;
+  archived?: boolean;
+  input?: Record<string, unknown>;
+  filed?: string;
+};
 type GraphQL = { query: string; variables: { mark: string; input: { description: string } } };
 function fakeLinear(o: { failSearchFor?: string; refuse?: boolean } = {}) {
   const issues: Fake[] = [];
   let calls = 0;
+  let checks = 0;
   const fetchFn = (async (_url: string, init: { body: string }) => {
     calls++;
     const { query, variables } = (await new Response(init.body).json()) as GraphQL;
@@ -64,6 +71,7 @@ function fakeLinear(o: { failSearchFor?: string; refuse?: boolean } = {}) {
       assert.match(query, /description: \{ contains: \$mark \}/);
       assert.doesNotMatch(query, /state/);
       assert.match(variables.mark, /^runner-routine \S+ \d{4}-\d\d-\d\dT[\d:.]+Z$/);
+      checks++;
       data = {
         issues: {
           nodes: issues.filter(
@@ -82,7 +90,13 @@ function fakeLinear(o: { failSearchFor?: string; refuse?: boolean } = {}) {
         issueLabels: { nodes: [{ id: 'l' }] },
       };
     } else {
-      if (!o.refuse) issues.push({ description: variables.input.description, state: 'Todo', input: variables.input });
+      if (!o.refuse)
+        issues.push({
+          description: variables.input.description,
+          state: 'Todo',
+          input: variables.input,
+          filed: new Date().toString().slice(4, 21),
+        });
       data = { issueCreate: { success: !o.refuse } };
     }
     return new Response(JSON.stringify({ data }));
@@ -92,6 +106,9 @@ function fakeLinear(o: { failSearchFor?: string; refuse?: boolean } = {}) {
     fetchFn,
     get calls() {
       return calls;
+    },
+    get checks() {
+      return checks;
     },
   };
 }
@@ -222,4 +239,65 @@ test('a token command that hangs times out too', async (t) => {
     fakeLinear().fetchFn,
     new Date('2026-03-10T06:00:00'),
   );
+});
+
+const turn = () => new Promise((resolve) => setImmediate(resolve));
+async function until(done: () => boolean) {
+  for (let turns = 0; !done(); turns++) {
+    assert.ok(turns < 1000, 'the loop went quiet');
+    await turn();
+  }
+  await turn();
+}
+function webhookLoop(t: TestContext, fetchFn: typeof fetch, names: string[]) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date('2026-03-10T06:00:00') });
+  const seen = { updates: 0 };
+  void routinesThenUpdates(
+    { ...config, pollSeconds: 30, routines: names.map((name) => ({ ...routine, name, schedule: 'daily 05:03' })) },
+    fetchFn,
+    () => {
+      seen.updates++;
+      return Promise.resolve();
+    },
+  );
+  return seen;
+}
+
+test('with a webhook, a day of checkout updates every 30 s asks Linear about each routine at start and then every 10 minutes, and files a run due at 05:03 by 05:10', async (t) => {
+  capture(t);
+  const linear = fakeLinear();
+  const seen = webhookLoop(t, linear.fetchFn, ['a', 'b', 'c', 'd']);
+  await until(() => seen.updates === 1);
+  assert.deepEqual({ checks: linear.checks, filed: linear.issues.length }, { checks: 4, filed: 4 });
+  for (let updates = 2; updates <= (24 * 60 * 60) / 30; updates++) {
+    t.mock.timers.tick(30_000);
+    await until(() => seen.updates === updates);
+  }
+  assert.deepEqual({ checks: linear.checks, ...seen }, { checks: 144 * 4, updates: 2880 });
+  assert.deepEqual(
+    linear.issues.map((i) => i.filed),
+    [...Array<string>(4).fill('Mar 10 2026 06:00'), ...Array<string>(4).fill('Mar 11 2026 05:10')],
+  );
+});
+
+test('with a webhook, the checkout update, which exits the runner when its code changed, waits for a run that is being filed', async (t) => {
+  capture(t);
+  const linear = fakeLinear();
+  let sent = false;
+  let answer = () => {};
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  const slowCreate = (async (url: string, init: { body: string }) => {
+    if (init.body.includes('issueCreate')) {
+      sent = true;
+      await answered;
+    }
+    return linear.fetchFn(url, init);
+  }) as unknown as typeof fetch;
+  const seen = webhookLoop(t, slowCreate, ['a']);
+  await until(() => sent);
+  for (let turns = 0; turns < 10; turns++) await turn();
+  assert.deepEqual({ filed: linear.issues.length, ...seen }, { filed: 0, updates: 0 });
+  answer();
+  await until(() => seen.updates === 1);
+  assert.equal(linear.issues.length, 1);
 });

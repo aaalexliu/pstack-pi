@@ -5,7 +5,7 @@ const minutes = (n: number) => seconds(n * 60);
 
 export const timers = {
   poll: (config: { pollSeconds: number }) => seconds(config.pollSeconds),
-  routinesAndUpdate: (config: { pollSeconds: number }) => seconds(config.pollSeconds),
+  checkoutUpdate: (config: { pollSeconds: number }) => seconds(config.pollSeconds),
   heartbeat: seconds(30),
   backupPoll: minutes(10),
   quietWhileIdle: (config: { stallMinutes: number }) => minutes(config.stallMinutes),

@@ -2,6 +2,7 @@ import { routineTransport, type Fetch } from './linear-api.ts';
 import { issueCreate } from './linear-writes.ts';
 import { marks } from './marks.ts';
 import { lastDue, type Routine } from './schedule.ts';
+import { sleep, timers } from './timers.ts';
 
 type Setup = { linearTokenCommand: string; team: string; runnerUser: string; routines?: Routine[] };
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -45,6 +46,20 @@ export async function createDueRoutines(config: Setup, fetchFn: Fetch, now = new
       console.log(`Routine ${r.name}: created the ${date} run`);
     } catch (error) {
       console.error(`Routine ${r.name}: failed; the next poll tries again`, error);
+    }
+  }
+}
+
+export async function routinesThenUpdates(
+  config: Setup & { pollSeconds: number },
+  fetchFn: Fetch,
+  update: () => Promise<unknown>,
+) {
+  for (;;) {
+    await createDueRoutines(config, fetchFn);
+    for (let waited = 0; waited < timers.backupPoll; waited += timers.checkoutUpdate(config)) {
+      await update();
+      await sleep(timers.checkoutUpdate(config));
     }
   }
 }
