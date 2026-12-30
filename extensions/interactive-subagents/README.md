@@ -368,7 +368,8 @@ Defaults to `true` for any named agent; set `auto-exit: false` to keep the sessi
 
 **Behavior:**
 
-- The session closes after the agent's final message (on the `agent_end` event)
+- The session closes after the agent's final message, once Pi has no retry or queued message left (on the `agent_settled` event)
+- If the connection to the model drops and Pi's own retries run out, the agent carries on by itself after 30 seconds, and once more after 2 minutes. An answer from the model resets that count. The parent hears of a failure only after the last try, or at once for an error a retry cannot fix, such as a refused login. Escape in the pane ends the wait and keeps the session open
 - If the user sends **any input** before the agent finishes, auto-exit is permanently disabled for that session — the user takes over interactively
 - The modeHint injected into the agent's task is adjusted accordingly: autonomous agents see "Complete your task autonomously." rather than instructions to call `subagent_done`
 

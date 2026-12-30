@@ -720,8 +720,11 @@ describe("a real Pi child", () => {
       const root = await setup(replies);
       writeFileSync(join(root, "agent", "settings.json"), JSON.stringify({ retry: { baseDelayMs: 1 } }));
       const preload = join(root, "waits.mjs");
-      writeFileSync(preload, `const { setTimeout: real } = globalThis;
-globalThis.setTimeout = (run, ms, ...args) => real(run, ms === 30_000 || ms === 120_000 ? 0 : ms, ...args);
+      writeFileSync(preload, `import { syncBuiltinESMExports } from "node:module";
+import timers from "node:timers/promises";
+const real = timers.setTimeout;
+timers.setTimeout = (ms, ...args) => real(ms === 30_000 || ms === 120_000 ? 0 : ms, ...args);
+syncBuiltinESMExports();
 `);
       if (!realWaits) process.env.NODE_OPTIONS = `--import ${preload}`;
       return root;
@@ -743,10 +746,10 @@ globalThis.setTimeout = (run, ms, ...args) => real(run, ms === 30_000 || ms === 
 
     for (const [where, hears] of Object.entries(parentHears)) {
       for (const [what, replies] of [
-        ["once, so that Pi's own retry answers", [drop, { text: report }]],
-        ["until Pi's retries run out", [...outlastsPi, { text: report }]],
-        ["for all but the last try", [...outlastsPi, ...outlastsPi, drop, drop, drop, { text: report }]],
-        ["again after it got going, with a full set of tries each time", [...outlastsPi, ...outlastsPi, working, ...outlastsPi, ...outlastsPi, { text: report }]],
+        ["once, so that Pi's own retry answers", [drop, passesReport]],
+        ["until Pi's retries run out", [...outlastsPi, passesReport]],
+        ["for all but the last try", [...outlastsPi, ...outlastsPi, drop, drop, drop, passesReport]],
+        ["again after it got going, with a full set of tries each time", [...outlastsPi, ...outlastsPi, working, ...outlastsPi, ...outlastsPi, passesReport]],
       ] as Array<[string, Reply[]]>) it(`${what}, finishes and returns only its report: ${where}`, perTest, async () => {
         const heard = await hears(await setupDrops(replies));
         assert.equal(heard.failed, false, heard.text);
@@ -778,7 +781,7 @@ globalThis.setTimeout = (run, ms, ...args) => real(run, ms === 30_000 || ms === 
       const exitFile = join(root, "child.jsonl.exit");
       const child = startOpenChild(root, { PI_SUBAGENT_AUTO_EXIT: "1", PI_SUBAGENT_SESSION: join(root, "child.jsonl") });
       const settled = child.event(({ type }) => type === "agent_settled");
-      await child.event(({ type, message }) => type === "message_end" && message.customType === "subagent_carry_on");
+      await child.event(({ type, entry }) => type === "entry_appended" && entry.customType === "subagent_carry_on");
       child.abort();
       await settled;
       assert.equal(existsSync(exitFile), false);
