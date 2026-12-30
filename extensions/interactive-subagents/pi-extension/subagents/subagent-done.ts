@@ -3,14 +3,19 @@
  * - Shows agent identity + available tools as a styled widget above the editor (toggle with Ctrl+Shift+J)
  * - Provides a `subagent_done` tool for autonomous agents to self-terminate
  */
+import { isRetryableAssistantError } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
 import { Box, Text } from "@mariozechner/pi-tui";
 import { Type } from "@sinclair/typebox";
 import { writeFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { createSubagentActivityRecorder } from "./activity.ts";
 
 /** Set by index.ts: returns a reason while this session has live children, else null. */
 const LIVE_CHILDREN_KEY = Symbol.for("pi-subagents/live-children-refusal");
+
+/** The waits before a child whose model connection dropped, and that used up Pi's own retries, carries on. */
+const CARRY_ON_WAITS_MS = [30_000, 120_000];
 
 export function shouldMarkUserTookOver(agentStarted: boolean): boolean {
   return agentStarted;
@@ -166,6 +171,13 @@ export default function (pi: ExtensionAPI) {
    * once its own children have returned or it chose to abandon them.
    */
   let closing: { abandonChildren: boolean } | undefined;
+  /** The messages of the last run. Pi may still retry after `agent_end`, so only `agent_settled` acts on them. */
+  let lastRun: any[] | undefined;
+  let carriedOn = 0;
+  let waitBeforeRun = 0;
+
+  const isFinishing = () => closing !== undefined && (closing.abandonChildren || !(globalThis as any)[LIVE_CHILDREN_KEY]?.());
+  const exitsWhenSettled = () => (closing ? isFinishing() : autoExit);
 
   // Show widget + status bar on session start
   pi.on("session_start", (_event, ctx) => {
@@ -190,16 +202,47 @@ export default function (pi: ExtensionAPI) {
     recorder.beforeAgentStart();
   });
 
-  pi.on("agent_start", () => {
+  pi.on("agent_start", async (_event, ctx) => {
     agentStarted = true;
     recorder.agentStart();
+    const wait = waitBeforeRun;
+    waitBeforeRun = 0;
+    // Waiting here, inside the run, lets Escape end the wait.
+    if (wait) await sleep(wait, undefined, { signal: ctx.signal }).catch(() => {});
   });
 
-  pi.on("agent_end", (event, ctx) => {
-    const messages = (event as any).messages as any[] | undefined;
-    const finishing = closing !== undefined && (closing.abandonChildren || !(globalThis as any)[LIVE_CHILDREN_KEY]?.());
-    const shouldExit = (closing ? finishing : autoExit) && shouldAutoExitOnAgentEnd(userTookOver, messages);
+  pi.on("message_end", (event) => {
+    const message = (event as any).message;
+    if (message.role === "assistant" && message.stopReason !== "error") carriedOn = 0;
+  });
+
+  pi.on("agent_end", (event) => {
+    lastRun = (event as any).messages;
+  });
+
+  pi.on("agent_before_settle", (event) => {
+    const error = findLatestAssistantError(lastRun);
+    const wait = CARRY_ON_WAITS_MS[carriedOn];
+    if (!error || !wait || !exitsWhenSettled() || !isRetryableAssistantError(error as any)) return;
+    carriedOn++;
+    waitBeforeRun = wait;
+    return {
+      entries: [...event.entries, {
+        type: "custom_message",
+        customType: "subagent_carry_on",
+        content: "The connection to the model dropped before you finished. Carry on from where you stopped.",
+        display: true,
+      }],
+      continue: true,
+    };
+  });
+
+  pi.on("agent_settled", (event, ctx) => {
+    const messages = lastRun;
+    const finishing = isFinishing();
+    const shouldExit = !event.aborted && exitsWhenSettled() && shouldAutoExitOnAgentEnd(userTookOver, messages);
     if (finishing) closing = undefined;
+    waitBeforeRun = 0;
 
     if (shouldExit) {
       // Surface stopReason: "error" turns (auto-retry exhausted, provider

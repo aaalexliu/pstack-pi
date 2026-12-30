@@ -521,33 +521,42 @@ setInterval(() => {}, 1000);
   });
 });
 
-describe("a real Pi child that calls subagent_done", () => {
+describe("a real Pi child", () => {
   const perTest = { timeout: 120_000 };
-  type Reply = { text?: string; tool?: string; args?: object };
+  type Reply = { text?: string; tool?: string; args?: object; drop?: true; refusal?: { status: number; message: string } };
   const piCli = fileURLToPath(new URL("../../../node_modules/@earendil-works/pi-coding-agent/dist/cli.js", import.meta.url));
   const extensionPath = (name: string) => fileURLToPath(new URL(`../pi-extension/subagents/${name}.ts`, import.meta.url));
   const working = { text: "Running the full check now.", tool: "bash", args: { command: "true" } };
   const report = "REPORT: the deploy is live and all 12 checks passed.";
-  const ENV = ["PI_CODING_AGENT_DIR", "PI_SUBAGENT_MUX", "TMUX", "PI_OFFLINE"] as const;
+  const ENV = ["PI_CODING_AGENT_DIR", "PI_SUBAGENT_MUX", "TMUX", "PI_OFFLINE", "NODE_OPTIONS"] as const;
   const savedEnv = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
   const savedScript = process.argv[1];
   const cleanups: Array<() => void> = [];
+  let modelRequests = 0;
 
   /**
    * A model that gives these replies in order. A false from `answers` leaves the request hanging, as a slow model does.
+   * A `drop` reply starts an answer and then loses the connection. A `refusal` is an HTTP error.
    * A request whose task is "Nested task." gets the reply `nested` resolves to. A reply given as a function runs when its request comes.
    */
   async function setup(replies: Array<Reply | (() => Promise<Reply>)>, answers = () => true, nested?: Promise<Reply>) {
     const root = mkdtempSync(join(tmpdir(), "subagent-done-"));
     let requests = 0;
+    modelRequests = 0;
     const server = createServer(async (request, response) => {
       let body = "";
       for await (const part of request) body += part;
+      modelRequests++;
       if (!answers()) return;
       const task = JSON.stringify(JSON.parse(body).messages.find((message: { role: string }) => message.role === "user"));
       const next = task.includes("Nested task.") ? await nested : replies[requests++];
       const reply = typeof next === "function" ? await next() : next;
-      const { text, tool, args = {} } = reply ?? { text: "Goodbye." };
+      const { text, tool, args = {}, drop, refusal } = reply ?? { text: "Goodbye." };
+      if (refusal) {
+        response.writeHead(refusal.status, { "content-type": "application/json" });
+        response.end(JSON.stringify({ error: { message: refusal.message } }));
+        return;
+      }
       const delta = {
         role: "assistant",
         ...(text ? { content: text } : {}),
@@ -555,6 +564,10 @@ describe("a real Pi child that calls subagent_done", () => {
       };
       const chunk = (choice: object) => `data: ${JSON.stringify({ id: "r", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, ...choice }] })}\n\n`;
       response.writeHead(200, { "content-type": "text/event-stream" });
+      if (drop) {
+        response.write(chunk({ delta: { role: "assistant", content: "Half an ans" }, finish_reason: null }), () => response.destroy());
+        return;
+      }
       response.end(`${chunk({ delta, finish_reason: null })}${chunk({ delta: {}, finish_reason: tool ? "tool_calls" : "stop" })}data: [DONE]\n\n`);
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -593,8 +606,29 @@ describe("a real Pi child that calls subagent_done", () => {
       child.stdin.write(`${JSON.stringify({ id: message, type: "prompt", message, streamingBehavior: "steer" })}\n`);
       return taken;
     };
+    const abort = () => { child.stdin.write(`${JSON.stringify({ type: "abort" })}\n`); };
     void type("Check the deploy.");
-    return { sessionFile, exited, turnEnded, type };
+    return { sessionFile, exited, turnEnded, type, event, abort };
+  }
+
+  /** Watches an open child the way the parent watches a pane, and resolves to what the parent is told. */
+  const watch = (sessionFile: string) => (subagentsModule as any).__test__.watchSubagent(
+    { id: "child", name: "child", task: "Check the deploy.", surface: "none", startTime: Date.now(), sessionFile, statusState: createStatusState({ source: "pi", startTimeMs: Date.now() }) },
+    new AbortController().signal,
+  );
+
+  /** Runs a headless child to its end through the parent's `subagent` tool. */
+  function runHeadlessChild(root: string) {
+    process.argv[1] = piCli;
+    const tools = new Map<string, any>();
+    for (const name of CHILD_ENV) delete process.env[name];
+    interactiveSubagents({ ...fakePi().api, registerTool: (tool: any) => tools.set(tool.name, tool) });
+    const sessionFile = join(root, "parent.jsonl");
+    writeFileSync(sessionFile, "");
+    return tools.get("subagent").execute("call", { name: "Check", task: "Check the deploy.", wait: true }, new AbortController().signal, undefined, {
+      cwd: root, hasUI: false, model: { provider: "fixture", id: "m" }, thinkingLevel: "off",
+      sessionManager: { getSessionFile: () => sessionFile, getSessionId: () => "parent", getSessionDir: () => root, getSessionName: () => undefined },
+    });
   }
 
   afterEach(() => {
@@ -608,36 +642,25 @@ describe("a real Pi child that calls subagent_done", () => {
 
   const passesReport = { tool: "subagent_done", args: { report } };
   for (const [how, replies, expected = report] of [
-    ["without its report is asked for it, and the parent gets the text it then writes", [{ tool: "subagent_done" }, { text: report }]],
-    ["without its report is asked for it, and the parent gets the report argument of the second call", [{ tool: "subagent_done" }, passesReport]],
-    ["with a report argument exits on that call, and the parent gets the report", [passesReport]],
-    ["with text beside its report argument gives the parent both", [{ text: "Checks:", ...passesReport }], `Checks:\n${report}`],
+    ["that calls subagent_done without its report is asked for it, and the parent gets the text it then writes", [{ tool: "subagent_done" }, { text: report }]],
+    ["that calls subagent_done without its report is asked for it, and the parent gets the report argument of the second call", [{ tool: "subagent_done" }, passesReport]],
+    ["that calls subagent_done with a report argument exits on that call, and the parent gets the report", [passesReport]],
+    ["that calls subagent_done with text beside its report argument gives the parent both", [{ text: "Checks:", ...passesReport }], `Checks:\n${report}`],
   ] as Array<[string, Reply[], string?]>) it(how, perTest, async () => {
     let heard = false;
     const root = await setup([working, ...replies],
       // The parent reads the session once the child says it is done, so a reply after that comes too late.
       () => !heard && !existsSync(join(root, "child.jsonl.exit")));
     const { sessionFile, exited } = startOpenChild(root, { PI_SUBAGENT_SESSION: join(root, "child.jsonl") });
-    const running = { id: "child", name: "child", task: "Check the deploy.", surface: "none", startTime: Date.now(), sessionFile,
-      statusState: createStatusState({ source: "pi", startTimeMs: Date.now() }) };
-    const result = await (subagentsModule as any).__test__.watchSubagent(running, new AbortController().signal);
+    const result = await watch(sessionFile);
     heard = true;
     assert.equal(result.summary, expected);
     assert.equal(await exited, 0);
   });
 
-  it("right after its report returns that report, not a later goodbye", perTest, async () => {
+  it("that calls subagent_done right after its report returns that report, not a later goodbye", perTest, async () => {
     const root = await setup([working, { text: report, tool: "subagent_done" }]);
-    process.argv[1] = piCli;
-    const tools = new Map<string, any>();
-    for (const name of CHILD_ENV) delete process.env[name];
-    interactiveSubagents({ ...fakePi().api, registerTool: (tool: any) => tools.set(tool.name, tool) });
-    const sessionFile = join(root, "parent.jsonl");
-    writeFileSync(sessionFile, "");
-    const result = await tools.get("subagent").execute("call", { name: "Check", task: "Check the deploy.", wait: true }, new AbortController().signal, undefined, {
-      cwd: root, hasUI: false, model: { provider: "fixture", id: "m" }, thinkingLevel: "off",
-      sessionManager: { getSessionFile: () => sessionFile, getSessionId: () => "parent", getSessionDir: () => root, getSessionName: () => undefined },
-    });
+    const result = await runHeadlessChild(root);
     assert.equal(result.content[0].text.split("\n").at(-1), report);
   });
 
@@ -647,7 +670,7 @@ describe("a real Pi child that calls subagent_done", () => {
     startOpenChild(root, env, ["index", "subagent-done"], "bash,subagent,subagent_done");
 
   for (const [kind, env] of [["an open child", {}], ["an auto-exit child", { PI_SUBAGENT_AUTO_EXIT: "1" }]] as const) {
-    it(`without a report, then starts its own child, stays open until that child's result arrives: ${kind}`, perTest, async () => {
+    it(`that calls subagent_done without a report, then starts its own child, stays open until that child's result arrives: ${kind}`, perTest, async () => {
       let finishNested = (_reply: Reply) => {};
       const root = await setup([
         working, { tool: "subagent_done" }, startNested, { tool: "subagent_done" }, { text: "Waiting for Nested." }, { text: report },
@@ -661,14 +684,14 @@ describe("a real Pi child that calls subagent_done", () => {
     });
   }
 
-  it("without a report but with abandon_children closes after the report, though its own child still runs", perTest, async () => {
+  it("that calls subagent_done without a report but with abandon_children closes after the report, though its own child still runs", perTest, async () => {
     const root = await setup([startNested, { tool: "subagent_done", args: { abandon_children: true } }, { text: report }], undefined, new Promise(() => {}));
     const { sessionFile, exited } = startDelegatingChild(root);
     assert.equal(await exited, 0);
     assert.equal(lastMessage(sessionFile), report);
   });
 
-  it("without a report stays open when the user then types", perTest, async () => {
+  it("that calls subagent_done without a report stays open when the user then types", perTest, async () => {
     const root = await setup([
       working, { tool: "subagent_done" },
       async () => { await child.type("Which region?"); return { text: "Half a report" }; },
@@ -682,8 +705,90 @@ describe("a real Pi child that calls subagent_done", () => {
     assert.equal(lastMessage(child.sessionFile), report);
   });
 
-  it("twice with no report, and with no parent waiting, still exits", perTest, async () => {
+  it("that calls subagent_done twice with no report, and with no parent waiting, still exits", perTest, async () => {
     const root = await setup([working, { tool: "subagent_done" }, { tool: "subagent_done" }]);
     assert.equal(await startOpenChild(root, {}).exited, 0);
+  });
+
+  describe("whose model connection drops", () => {
+    const drop: Reply = { drop: true };
+    /** One request and the 3 tries Pi makes after it. */
+    const outlastsPi = [drop, drop, drop, drop];
+
+    /** Pi's own retries start 1 ms apart. The child's 30 second and 2 minute waits pass at once unless `realWaits`. */
+    async function setupDrops(replies: Reply[], { realWaits = false } = {}) {
+      const root = await setup(replies);
+      writeFileSync(join(root, "agent", "settings.json"), JSON.stringify({ retry: { baseDelayMs: 1 } }));
+      const preload = join(root, "waits.mjs");
+      writeFileSync(preload, `import { syncBuiltinESMExports } from "node:module";
+import timers from "node:timers/promises";
+const real = timers.setTimeout;
+timers.setTimeout = (ms, ...args) => real(ms === 30_000 || ms === 120_000 ? 0 : ms, ...args);
+syncBuiltinESMExports();
+`);
+      if (!realWaits) process.env.NODE_OPTIONS = `--import ${preload}`;
+      return root;
+    }
+
+    /** What the parent is told of a child in a pane, and of a headless one. */
+    const parentHears = {
+      "in a pane": async (root: string) => {
+        const { sessionFile, exited } = startOpenChild(root, { PI_SUBAGENT_AUTO_EXIT: "1", PI_SUBAGENT_SESSION: join(root, "child.jsonl") });
+        const result = await watch(sessionFile);
+        await exited;
+        return { failed: result.exitCode !== 0, text: `${result.errorMessage ?? result.summary}\n${result.sessionFile}` };
+      },
+      headless: async (root: string) => {
+        const result = await runHeadlessChild(root);
+        return { failed: result.isError, text: result.content[0].text };
+      },
+    };
+
+    for (const [where, hears] of Object.entries(parentHears)) {
+      for (const [what, replies] of [
+        ["once, so that Pi's own retry answers", [drop, passesReport]],
+        ["until Pi's retries run out", [...outlastsPi, passesReport]],
+        ["for all but the last try", [...outlastsPi, ...outlastsPi, drop, drop, drop, passesReport]],
+        ["again after it got going, with a full set of tries each time", [...outlastsPi, ...outlastsPi, working, ...outlastsPi, ...outlastsPi, passesReport]],
+      ] as Array<[string, Reply[]]>) it(`${what}, finishes and returns only its report: ${where}`, perTest, async () => {
+        const heard = await hears(await setupDrops(replies));
+        assert.equal(heard.failed, false, heard.text);
+        assert.ok(heard.text.includes(report), heard.text);
+        assert.equal(modelRequests, replies.length);
+      });
+
+      it(`for good, fails after 12 requests with the error and the session path: ${where}`, perTest, async () => {
+        const heard = await hears(await setupDrops(Array(20).fill(drop)));
+        assert.equal(heard.failed, true, heard.text);
+        assert.match(heard.text, /terminated[\s\S]*\.jsonl/);
+        assert.equal(modelRequests, 12);
+      });
+
+      for (const [what, refusal] of [
+        ["login is refused", { status: 401, message: "Provided authentication token is expired." }],
+        ["request breaks a policy", { status: 400, message: "This request was blocked under the usage policy." }],
+        ["quota is used up", { status: 429, message: "insufficient_quota" }],
+      ] as const) it(`but whose ${what} fails after that one request: ${where}`, perTest, async () => {
+        const heard = await hears(await setupDrops([{ refusal }]));
+        assert.equal(heard.failed, true, heard.text);
+        assert.ok(heard.text.includes(refusal.message), heard.text);
+        assert.equal(modelRequests, 1);
+      });
+    }
+
+    it("stays open when the user presses Escape while it waits to carry on", perTest, async () => {
+      const root = await setupDrops([...outlastsPi, { text: "The answer to Thanks." }], { realWaits: true });
+      const exitFile = join(root, "child.jsonl.exit");
+      const child = startOpenChild(root, { PI_SUBAGENT_AUTO_EXIT: "1", PI_SUBAGENT_SESSION: join(root, "child.jsonl") });
+      const settled = child.event(({ type }) => type === "agent_settled");
+      await child.event(({ type, entry }) => type === "entry_appended" && entry.customType === "subagent_carry_on");
+      child.abort();
+      await settled;
+      assert.equal(existsSync(exitFile), false);
+      assert.equal(modelRequests, 4);
+      await child.type("Thanks.");
+      assert.equal(await child.exited, 0);
+      assert.equal(lastMessage(child.sessionFile), "The answer to Thanks.");
+    });
   });
 });
