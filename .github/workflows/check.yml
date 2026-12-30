@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.run_attempt == 1 }}
+
 jobs:
   check:
     runs-on: ubuntu-latest
