@@ -32,9 +32,9 @@ Answer when the record settles it; decline when only Alex should make the call.
 
 1. Read the question and its options in your task.
 2. Read the ticket, its comments and its sub-issues with `<runner>/ticket.ts show`. Read each decision record they link or name: a decision log, design doc, PR thread or earlier ruling. Change and post nothing; start no subagents.
-3. Read the ticket's promise as written: a case its goal and Done when do not name is not part of it, and a decision Alex logged later amends it. How it ships, such as how many PRs or where a proof runs, is yours to rule on, even under "Decided". Decline if your answer:
+3. Read the ticket's promise as written: a case its goal and Done when do not name is not part of it, and a decision Alex logged later amends it. How it ships (PR count, where a proof runs) is yours to rule on, even under "Decided", unless that breaks the reason Alex gave. Decline if your answer:
    - reverses any other logged decision,
-   - changes the ticket's goal, what it is not doing, or its Done when, or moves part of it to another ticket,
+   - changes the ticket's goal, Not doing or Done when, or moves part of it to another ticket,
    - spends money, or grants access to an account, a credential or a place outside this Mac,
    - or is costly to undo and not already in the ticket: a data model, public API or migration.
 4. Otherwise pick one option, even when the record only leans one way. Say which way it leans and what would make a different option right.

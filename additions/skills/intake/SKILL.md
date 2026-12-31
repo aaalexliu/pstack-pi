@@ -54,7 +54,7 @@ The check never holds a ticket back. If the person is not there to answer, file 
 ## Rules
 
 - Ask the user only for what you cannot fill yourself. If they gave no reference, ask once; if they have none, write "None".
-- Write "decided" only over what the person said or agreed to. Put your own choices about how to build it, such as how many PRs or where a proof runs, under "My picks", and say the agent may change them for a safer way to the same result. A lead stops and asks before it goes against a decision, so a pick filed as one blocks the work on a question the person never cared about.
+- Write "decided" only over what the person said or agreed to. Put your own choices about how to build it, such as how many PRs or where a proof runs, under "My picks", and say the agent may change them for a safer way to the same result. A lead may change how the work ships, but it asks before it goes against any other decision, so a pick filed as one can block the work on a question the person never cared about. When the person does care how it ships, such as docs before the feature, write their reason beside it: the lead then keeps to it.
 - Before you file, check that no `Done when` line needs a yes the person has not given, such as access to production data. Get the yes now, or name a proof that needs none.
 - Keep each heading short. A long ticket hides the goal.
 - Put file and app names that contain a dot, such as `Bao.app` or `notes.md`, in backticks. Linear turns a bare name that looks like a domain into a link to that domain, and editing the ticket afterwards did not remove it.
