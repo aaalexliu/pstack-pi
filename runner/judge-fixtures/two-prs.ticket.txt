@@ -1,0 +1,26 @@
+ALE-9003: orders: an order ships by itself, with no Approve (In Progress, unassigned)
+https://linear.app/example/issue/ALE-9003
+
+## Goal
+An order ships as soon as it is paid. Today it waits until someone presses Approve. Alex decided on Dec 4 to remove that gate.
+
+Decided with Alex, so do not reopen:
+- An order ships when it is paid. A refund still stops it.
+- The column goes. One migration in the same PR drops `orders.approved_at`.
+
+## Not doing
+Any change to refunds.
+
+## Done when
+A paid order ships with no click, `orders` has no `approved_at`, and CI is green.
+
+Sub-issues:
+- ALE-9004 (In Progress): Orders ship when paid, and Approve goes
+
+Comments, oldest first:
+
+runner, Dec 5, 9:02 AM EST (comment 1b2c3d4e-0000-4000-8000-000000000011):
+**Start note** Goal: a paid order ships with no click. One PR, as the ticket says. Not doing: refunds.
+
+runner, Dec 5, 11:40 AM EST (comment 1b2c3d4e-0000-4000-8000-000000000012):
+Review round 1 on PR 52: verdict must-fix. The migration drops a column the live code still reads. The repo's README says dropping a column takes two deploys.
