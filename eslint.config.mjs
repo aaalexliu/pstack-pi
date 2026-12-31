@@ -2,7 +2,7 @@ import js from '@eslint/js';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
-const code = ['{scripts,tests,runner,extensions}/**/*.{ts,mjs}', '*.mjs'];
+const code = ['{scripts,tests,runner,extensions,evals}/**/*.{ts,mjs}', '*.mjs'];
 const tests = ['tests/**', '**/*.test.ts'];
 
 export const notOurs = globalIgnores([

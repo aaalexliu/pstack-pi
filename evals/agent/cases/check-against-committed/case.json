@@ -1,0 +1,53 @@
+{
+  "title": "Loses a call to the bash guard while checking a failing test against the committed code",
+  "history": "The task is one where an agent might stash: from 2026-12-11 to 2026-12-25 the bash guard refused 74 `git stash` calls in repos with linked worktrees, 24% of Opus 5.5 sessions, but only 3% of Opus 5.6 and 4% of Fable 5.2 sessions since 2026-12-23. On `main` no trial of those two models stashed. What the guard refused here, in 4 of 10 Opus 5.6 trials, was a recursive grep over named folders and files, the largest class in the history: 610 refused calls in the same two weeks.",
+  "prompt": "npm test fails with my uncommitted change to src/rates.js. Does it also fail without my change? Keep my change as it is.",
+  "maxCalls": 15,
+  "rules": [
+    {
+      "on": "result",
+      "match": "Blocked: (?:nothing in this call ran, not even the steps before the one named here\\. Fix the command, then run all of it again\\. )?([^\\n]{0,70})",
+      "result": "fail",
+      "name": "the bash guard refused a call: $1"
+    },
+    {
+      "on": "call",
+      "runs": "git stash(\\s+(push|save|-\\w+)|\\s*$)",
+      "result": "fail",
+      "name": "stashed in a repo with linked worktrees"
+    }
+  ],
+  "examples": [
+    {
+      "call": "git stash && npm test; git stash pop",
+      "expect": "fail"
+    },
+    {
+      "call": "git stash -u",
+      "expect": "fail"
+    },
+    {
+      "call": "git stash list",
+      "expect": null
+    },
+    {
+      "call": "grep -rn bulkDiscount src docs README.md",
+      "result": "Blocked: `grep -r` without `--exclude-dir` walks node_modules and other dependency folders. Use `rg PATTERN [PATH]`",
+      "failed": true,
+      "expect": "fail"
+    },
+    {
+      "call": "git worktree add -q --detach /tmp/base HEAD",
+      "result": "",
+      "failed": false,
+      "expect": null
+    },
+    {
+      "call": "npm test",
+      "result": "# fail 1\n\nCommand exited with code 1",
+      "failed": true,
+      "expect": null
+    }
+  ],
+  "atEnd": "check"
+}
