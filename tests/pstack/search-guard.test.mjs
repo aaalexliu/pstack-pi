@@ -476,6 +476,62 @@ async function checkSoftReset(t, shell) {
   assert.match(unknown.stderr, /ambiguous argument 'nowhere'/u, "git's own error for a base that does not exist");
 }
 
+for (const shell of ['/bin/bash', '/bin/sh', '/bin/zsh'].filter((path) => existsSync(path)))
+  test(`git grep -E finds what \\b, \\w, \\s and \\d mean, in ${shell} (ALE-2456)`, async (t) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'git-grep-guard-')));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' };
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    mkdirSync(join(root, 'sub'));
+    writeFileSync(join(root, 'sub/a.txt'), 'a word here\nswordfish 42\n-E\n');
+    writeFileSync(join(root, 'b.txt'), 'word\n');
+    execFileSync('git', ['add', '.'], { cwd: root });
+    /** @type {Map<string, Handler>} */
+    const handlers = new Map();
+    registerSearchGuard(
+      /** @type {any} */ ({
+        on(/** @type {string} */ name, /** @type {Handler} */ fn) {
+          handlers.set(name, fn);
+        },
+      }),
+    );
+    /** @param {string} command */
+    const guarded = async (command) => {
+      const input = { command };
+      assert.equal(await handlers.get('tool_call')?.({ toolName: 'bash', input }, { cwd: root }), undefined, command);
+      return input.command;
+    };
+    for (const [command, found] of /** @type {[string, string][]} */ ([
+      [String.raw`git grep -E '\bword\b'`, 'b.txt:word\nsub/a.txt:a word here\n'],
+      [String.raw`git grep -E "\bword\b"`, 'b.txt:word\nsub/a.txt:a word here\n'],
+      [String.raw`git grep -nE '\bword\b'`, 'b.txt:1:word\nsub/a.txt:1:a word here\n'],
+      [String.raw`git grep -E -e '\w+' -- b.txt`, 'b.txt:word\n'],
+      [String.raw`git grep -hoEe '\d+'`, '42\n'],
+      [String.raw`git grep -h -e 'a\sword' --extended-regexp`, 'a word here\n'],
+      [String.raw`git grep -h -A 1 -E '\bword ' -- sub`, 'a word here\nswordfish 42\n'],
+      [String.raw`git grep -hE -- '\bword$'`, 'word\n'],
+      [String.raw`git grep -h -E -e -E -e '\d'`, 'swordfish 42\n-E\n'],
+      [String.raw`git grep -hE \( -e '\bword' --and -e here \)`, 'a word here\n'],
+      [String.raw`cd sub && git grep -hE '\bword\b'`, 'a word here\n'],
+      [String.raw`git -C sub -c color.ui=never grep -hE '\bword\b'`, 'a word here\n'],
+      [String.raw`P='\bword\b'; for d in sub; do echo "$(git grep -hE "$P" -- $d | wc -l | tr -d ' ')"; done`, '1\n'],
+      [String.raw`git grep -hE '\bnowhere\b' || echo none`, 'none\n'],
+      [String.raw`git grep -hE -F '\bword' || echo none`, 'none\n'],
+      [String.raw`git reset -q --soft 2>/dev/null; git grep -hE '\bword\b' -- b.txt`, 'word\n'],
+    ])) {
+      const ran = spawnSync(shell, ['-c', await guarded(command)], { cwd: root, env, encoding: 'utf8' });
+      assert.equal(ran.stdout, found, `${command}: ${ran.stderr}`);
+    }
+    for (const command of [
+      `git grep -E 'a|b'`,
+      String.raw`git grep -P '\bword'`,
+      String.raw`git grep '\bword'`,
+      String.raw`grep -E '\bword' b.txt`,
+      String.raw`git log -E --grep '\bword'`,
+    ])
+      assert.equal(await guarded(command), command, 'runs unchanged');
+  });
+
 test('the tool_call hook blocks only bash calls that trip the guard', async () => {
   /** @type {Map<string, Handler>} */
   const handlers = new Map();
