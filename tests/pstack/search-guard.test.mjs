@@ -738,6 +738,69 @@ test("the tool_call hook patches a runner lead's test suite into the heavy slot 
   }
 });
 
+test("a runner lead's vitest outside the heavy slot gets at most 2 workers, and never more than it asked for", async () => {
+  /** @type {Map<string, Handler>} */
+  const handlers = new Map();
+  registerSearchGuard(
+    /** @type {any} */ ({
+      on(/** @type {string} */ name, /** @type {Handler} */ fn) {
+        handlers.set(name, fn);
+      },
+    }),
+  );
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'vitest-workers-')));
+  const slot = `'${join(import.meta.dirname, '../../runner/heavy-slot')}' run ALE-7`;
+  for (const tool of ['npx', 'npm'])
+    writeFileSync(join(dir, tool), '#!/bin/sh\necho "${VITEST_MAX_WORKERS-uncapped}"\n', { mode: 0o755 });
+  /** @type {NodeJS.ProcessEnv} */
+  const env = {
+    ...process.env,
+    PATH: `${dir}:${process.env.PATH}`,
+    HEAVY_SLOT_LOCK: join(dir, 'lock'),
+    JOB_RUNNER_BACKPRESSURE: join(dir, 'backpressure'),
+  };
+  delete env.HEAVY_SLOT;
+  delete env.VITEST_MAX_WORKERS;
+  const workers = async (/** @type {string} */ command) => {
+    const input = { command };
+    await handlers.get('tool_call')?.({ type: 'tool_call', toolCallId: 'c', toolName: 'bash', input }, { cwd: repo });
+    return execFileSync('bash', ['-c', input.command], { env, encoding: 'utf8' }).trim();
+  };
+  const saved = { lead: process.env.JOB_RUNNER_HEAVY_SLOT, slot: process.env.HEAVY_SLOT };
+  delete process.env.HEAVY_SLOT;
+  process.env.JOB_RUNNER_HEAVY_SLOT = slot;
+  try {
+    for (const [command, count] of [
+      ['npx vitest run src/app src/db', '2'],
+      ['cd /tmp && npx vitest run src/a.test.ts | tail -5', '2'],
+      ['npm test -- src/a.test.ts', '2'],
+      ['npx vitest run src/app --maxWorkers=5', '2'],
+      ['npx vitest run src/a.test.ts --maxWorkers=1', '1'],
+      ['npx vitest run src/a.test.ts --max-workers 1', '1'],
+      ['npx vitest run src/a.test.ts --no-file-parallelism', '1'],
+      ['npx vitest run src/a.test.ts --fileParallelism=false', '1'],
+      ['W=1; npx vitest run src/a.test.ts --maxWorkers=$W', 'uncapped'],
+      ['npx vitest run src/a.test.ts --maxWorkers=10%', 'uncapped'],
+    ])
+      assert.equal(await workers(command ?? ''), count, command);
+    if (existsSync('/usr/bin/lockf')) {
+      assert.equal(await workers('npx vitest run'), 'uncapped', 'a whole suite, which the guard runs in the slot');
+      assert.equal(
+        await workers(`npx vitest run src/a.test.ts && ${slot} -- npx vitest run src/app`),
+        '2\nuncapped',
+        'the step a lead put in the slot itself keeps every worker',
+      );
+    }
+    delete process.env.JOB_RUNNER_HEAVY_SLOT;
+    assert.equal(await workers('npx vitest run src/app'), 'uncapped', 'not a runner lead');
+  } finally {
+    if (saved.lead === undefined) delete process.env.JOB_RUNNER_HEAVY_SLOT;
+    else process.env.JOB_RUNNER_HEAVY_SLOT = saved.lead;
+    if (saved.slot !== undefined) process.env.HEAVY_SLOT = saved.slot;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 const appWithDevServers = () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'slowdown-guard-')));
   writeFileSync(
