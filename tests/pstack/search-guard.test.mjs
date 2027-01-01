@@ -895,6 +895,49 @@ test('while the backpressure file exists, a runner lead starts no next dev, Play
   }
 });
 
+test('while the Mac is slowed down, a runner lead starts no proof app, but still stops one or gets the URL of the one its checkout runs (ALE-2429)', async () => {
+  const checkout = appWithDevServers();
+  execFileSync('git', ['init', '-q'], { cwd: checkout });
+  writeFileSync(
+    join(checkout, 'web/package.json'),
+    JSON.stringify({ scripts: { 'proof-app': 'node scripts/proof-app/proof-app.ts' } }),
+  );
+  const file = join(checkout, 'backpressure');
+  const env = { ...lead, JOB_RUNNER_BACKPRESSURE: file };
+  const starts = [
+    'cd web && npm run proof-app',
+    'cd web && U=$(npm run -s proof-app | sed -n "s/^proof app: //p") && npx tsx walk.ts $U',
+    'cd web && npm run proof-app -- stop; npm run proof-app',
+  ];
+  /** @param {string} command */
+  const guard = (command) => launchGuard(command, checkout, home, env);
+  /** @type {import('node:child_process').ChildProcess | undefined} */
+  let server;
+  try {
+    for (const command of starts) assert.equal(guard(command), undefined, `no slowdown: ${command}`);
+    writeFileSync(file, 'swap-ins 900,000 pages a minute\n');
+    for (const command of starts)
+      assert.deepEqual(
+        guard(command),
+        { reason: slowdownHint('`next dev`', 'swap-ins 900,000 pages a minute', file) },
+        command,
+      );
+    assert.equal(guard('cd web && npm run proof-app -- stop'), undefined);
+    server = spawn('bash', ['-c', 'exec -a "next-server (v16.5.1)" sleep 60'], {
+      cwd: join(checkout, 'web'),
+      stdio: 'ignore',
+    });
+    const { pid } = server;
+    await until(() =>
+      spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).stdout.includes('next-server'),
+    );
+    for (const command of starts) assert.equal(guard(command), undefined, `a server runs: ${command}`);
+  } finally {
+    server?.kill('SIGKILL');
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
 test("a runner lead starts no next dev in a checkout where one runs, found by the server's folder or command line, nor two in one call (ALE-1377)", async () => {
   const checkout = appWithDevServers();
   const other = appWithDevServers();

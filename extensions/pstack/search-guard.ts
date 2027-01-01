@@ -547,7 +547,7 @@ const playwrightPrintsOnly = /^(?:-V|--version|-h|--help|help)$/u;
 
 const maxNestedScripts = 3;
 
-type Launched = { launch: Launch; dir: string };
+type Launched = { launch: Launch; dir: string; reusesServer?: true };
 
 function launches(items: Item[], dir: string, home: string, nestedScripts = 0): Launched[] {
   let current = dir;
@@ -584,6 +584,7 @@ function launch(words: Word[], dir: string, home: string, nestedScripts: number)
       nestedScripts,
     );
   const named = ['run', 'run-script'].includes(plain[0]) ? plain[1] : plain[0] === 't' ? 'test' : plain[0];
+  if (named === 'proof-app') return plain.at(-1) === 'stop' ? [] : [{ launch: '`next dev`', dir, reusesServer: true }];
   let scripts: Record<string, unknown>;
   try {
     const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
@@ -653,8 +654,9 @@ export function launchGuard(
   const found = launches(parseScript(command, 0).items, cwd, home);
   if (!found.length) return undefined;
   const why = slowdownReason(env);
-  if (why) return { reason: slowdownHint(found[0]!.launch, why, backpressureFile(env)) };
-  const servers = found.filter((entry) => entry.launch === '`next dev`');
+  const started = why && found.find((entry) => !entry.reusesServer || !runningNextDev(checkoutOf(entry.dir).checkout));
+  if (started) return { reason: slowdownHint(started.launch, why, backpressureFile(env)) };
+  const servers = found.filter((entry) => entry.launch === '`next dev`' && !entry.reusesServer);
   if (servers.length > 1) return { reason: nextDevTwiceHint };
   if (!servers.length) return undefined;
   const { checkout, lock } = checkoutOf(servers[0]!.dir);
