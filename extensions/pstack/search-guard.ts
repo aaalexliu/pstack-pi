@@ -668,8 +668,7 @@ export function launchGuard(
   };
 }
 
-const softResetGuard = `git() {
-  (
+const refuseUnsafeSoftReset = `  (
     soft='' reset='' base=HEAD
     for arg in "$@"; do
       shift
@@ -685,17 +684,67 @@ const softResetGuard = `git() {
     [ $? = 1 ] || exit 0
     printf '%s\\n' "Blocked: this git reset --soft did not run; the steps before it did. $base has commits this branch does not contain, and your files predate them, so the next commit would undo them. To move the branch onto $base, commit and run: git rebase $base. To squash the branch, run: git reset --soft \\$(git merge-base HEAD $base). This is a routine redirect, not a papercut." >&2
     exit 1
-  ) && command git "$@"
-}`;
+  ) || return`;
 
-function softResetCommand(command: string): string | undefined {
-  const resets = commandsIn(command).some(
-    ([head, ...args]) =>
-      base(head.text) === 'git' &&
-      args[gitSubcommandIndex(args)]?.text === 'reset' &&
-      args.some((arg) => arg.text === '--soft'),
-  );
-  return resets ? `${softResetGuard}\n${command}` : undefined;
+const escapesGitExtendedRegexpLacks = '[bBwWsSdD]';
+const grepThoseEscapesAsPerl = `  local at=global type='' escaped='' arg='' flags='' pattern=''
+  for arg in "$@"; do
+    shift
+    flags='' pattern=''
+    case $at in
+      global)
+        case $arg in
+          grep) at=options ;;
+          ${[...gitArgOptions].join(' | ')}) at=globalValue ;;
+          -*) ;;
+          *) at=done ;;
+        esac ;;
+      globalValue) at=global ;;
+      value) at=options ;;
+      options)
+        case $arg in
+          --extended-regexp) flags=E ;;
+          --basic-regexp | --fixed-strings | --perl-regexp) flags=G ;;
+          --max-depth | --max-count | --threads | --context | --after-context | --before-context) at=value ;;
+          --) at=done pattern=$1 ;;
+          --* | '(' | ')') ;;
+          -*) flags=\${arg#-} ;;
+          *) at=done pattern=$arg ;;
+        esac
+        while [ "$flags" ]; do
+          case $flags in
+            E*) type=E ;;
+            [FGP]*) type='' ;;
+            e) at=value pattern=$1 ;;
+            [fmABC]) at=value ;;
+            e*) pattern=$flags flags='' ;;
+            [fmABCO]*) flags='' ;;
+          esac
+          flags=\${flags#?}
+        done
+        case $pattern in *\\\\${escapesGitExtendedRegexpLacks}*) escaped=yes ;; esac
+        if [ "$at$type$escaped" = doneEyes ]; then set -- "$@" -P; fi ;;
+    esac
+    set -- "$@" "$arg"
+  done
+  if [ "$at$type$escaped" = optionsEyes ]; then set -- "$@" -P; fi`;
+
+function guardedGitCommand(command: string): string {
+  const runsGit = (subcommand: string, hasOption: (arg: string) => boolean): boolean =>
+    commandsIn(command).some(
+      ([head, ...args]) =>
+        base(head.text) === 'git' &&
+        args[gitSubcommandIndex(args)]?.text === subcommand &&
+        args.some((arg) => hasOption(arg.text)),
+    );
+  const steps = [
+    ...(runsGit('reset', (arg) => arg === '--soft') ? [refuseUnsafeSoftReset] : []),
+    ...(new RegExp(`\\\\${escapesGitExtendedRegexpLacks}`, 'u').test(command) &&
+    runsGit('grep', (arg) => /^-(?:[^-]*E|-extended-regexp$)/u.test(arg))
+      ? [grepThoseEscapesAsPerl]
+      : []),
+  ];
+  return steps.length ? `git() {\n${steps.join('\n')}\n  command git "$@"\n}\n${command}` : command;
 }
 
 export function searchGuardReason(
@@ -1054,7 +1103,7 @@ export function registerSearchGuard(pi: ExtensionAPI): void {
     const launched = launchGuard(event.input.command, ctx.cwd);
     if (launched && 'reason' in launched) return { block: true, reason: `${notRunNote} ${launched.reason}` };
     if (launched) event.input.command = launched.command;
-    event.input.command = softResetCommand(event.input.command) ?? event.input.command;
+    event.input.command = guardedGitCommand(event.input.command);
     event.input.command =
       heavySlotCommand(event.input.command, event.input.timeout) ??
       cappedTestCommand(event.input.command) ??
