@@ -902,6 +902,25 @@ export function heavySlotCommand(
   return `HEAVY_SLOT_REFUSAL=${quote(heavySlotRefusal)} ${run} --wait ${wait} -- bash -c ${quote(command)}`;
 }
 
+const maxTestWorkersOutsideSlot = 2;
+
+function testWorkersAskedFor(words: Word[]): number | 'default' | 'unreadable' {
+  const args = words.map((word) => word.text);
+  if (args.some((arg) => /^--(?:no-file-?parallelism|file-?parallelism=false)$/iu.test(arg))) return 1;
+  const flag = args.findLastIndex((arg) => /^--max-?workers(?:=|$)/iu.test(arg));
+  if (flag === -1) return 'default';
+  const count = args[flag]!.split('=')[1] ?? args[flag + 1] ?? '';
+  return /^\d+$/u.test(count) ? Number(count) : 'unreadable';
+}
+
+function cappedTestCommand(command: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (!env.JOB_RUNNER_HEAVY_SLOT || env.HEAVY_SLOT) return undefined;
+  const asked = commandsIn(command).filter(runsTests).map(testWorkersAskedFor);
+  if (!asked.length || asked.includes('unreadable')) return undefined;
+  const counts = asked.filter((count) => typeof count === 'number');
+  return `export VITEST_MAX_WORKERS=${Math.min(maxTestWorkersOutsideSlot, ...counts)}; ${command}`;
+}
+
 function targetWords(words: Word[]): Word[] {
   return words.filter((word, index) => {
     const equals = word.text.indexOf('=');
@@ -1034,7 +1053,9 @@ export function registerSearchGuard(pi: ExtensionAPI): void {
     if (launched && 'reason' in launched) return { block: true, reason: `${notRunNote} ${launched.reason}` };
     if (launched) event.input.command = launched.command;
     event.input.command = softResetCommand(event.input.command) ?? event.input.command;
-    const slotted = heavySlotCommand(event.input.command, event.input.timeout);
-    if (slotted) event.input.command = slotted;
+    event.input.command =
+      heavySlotCommand(event.input.command, event.input.timeout) ??
+      cappedTestCommand(event.input.command) ??
+      event.input.command;
   });
 }

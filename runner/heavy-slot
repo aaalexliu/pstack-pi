@@ -7,7 +7,7 @@
 # knows its bash timeout and how long its run takes, so it sets the wait: an open-ended wait outlasted reviewers'
 # 30-minute timeouts with no test run (ALE-803).
 # The command sees HEAVY_SLOT=KEY, so a load tool can refuse to start burners outside the slot, and a heavy-slot run
-# inside it runs at once.
+# inside it runs at once. VITEST_MAX_WORKERS, the bash guard's cap on vitest outside the slot, is unset inside it.
 # The slot is a kernel file lock (lockf) on an open file that the command and its children inherit, as in screen-lock:
 # it stays held while any of them runs and frees itself when the last one ends, however it ends, so no slot goes stale.
 # The lock file names its last holder. HEAVY_SLOT_LOCK overrides its path, for tests. HEAVY_SLOT_REFUSAL, when set, opens a
@@ -89,5 +89,5 @@ rm -f "$queue/$n"
 exec 8>&-
 echo "$key since $(date "+%-I:%M %p %Z")" >"$lock"
 export HEAVY_SLOT="$key"
-unset HEAVY_SLOT_REFUSAL
+unset HEAVY_SLOT_REFUSAL VITEST_MAX_WORKERS
 exec "$@"
