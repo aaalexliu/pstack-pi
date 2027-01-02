@@ -32,8 +32,18 @@ jobs:
       - run: scripts/check-python.sh
       - name: Check that no ESLint or deslop-please finding was added to the known ones
         run: node scripts/check-suppressions.mjs
-      - run: npm install --global --ignore-scripts @earendil-works/pi-coding-agent@1.5.2
-      - run: npm run check
+      - run: npm run static
+      - run: npm run test:fast
+
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.19.0"
+          cache: npm
       - name: Check clean archive
         run: |
           archive="$(mktemp -d)"
@@ -41,7 +51,33 @@ jobs:
           test ! -e "$archive/.git"
           cd "$archive"
           npm ci --ignore-scripts
-          npm run check
+          npm run static
+          npm run test:fast
+
+  pi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [checkout, archive]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.19.0"
+          cache: npm
+      - run: npm install --global --ignore-scripts @earendil-works/pi-coding-agent@1.5.2
+      - name: Run the packed real-Pi tests in the ${{ matrix.tree }}
+        run: |
+          if [ "${{ matrix.tree }}" = archive ]; then
+            archive="$(mktemp -d)"
+            git archive HEAD | tar -x -C "$archive"
+            test ! -e "$archive/.git"
+            cd "$archive"
+          fi
+          npm ci --ignore-scripts
+          npm run test:pi
 
   runner:
     runs-on: ubuntu-latest

@@ -21,7 +21,7 @@
 
 `scripts/run-tests.mjs` discovers test files. New files under `tests/pi/` default to the packed suite unless listed in `PI_UNIT_TESTS`. It also runs the interactive-subagents subtree's files listed in `SUBTREE_TESTS`. It drops `PI_SUBAGENT_*` and `PI_DENY_TOOLS` from the test environment, so tests run from inside a subagent still see a root Pi.
 
-`npm run check` runs `npm run static`, then `npm test`. CI runs the same command in the checkout and in a clean Git archive with no `.git` directory. A second CI job, `runner`, runs `node --test runner/*.test.ts` on Node 24; `npm run check` does not run those tests. The `check` job also runs `scripts/check-python.sh`, which `npm run check` leaves out because it needs `uv`. Both jobs run on Ubuntu, where tests that need the macOS `lockf` or zsh skip, so a third job, `macos`, runs `test:fast` and the runner suite on macOS.
+`npm run check` runs `npm run static`, then `npm test`. CI runs the same parts in the checkout and in a clean Git archive with no `.git` directory, on four machines at once. The `check` job runs `npm run static` and `npm run test:fast` in the checkout, and the `archive` job runs both in the archive. The two `pi` jobs run `npm run test:pi`, one in the checkout and one in the archive. The packed tests get machines of their own because one packed test already fills a CI machine's CPU: three files at once on one machine ran 1.5 times faster, not 3, and failed 4 rounds in 10 ([pstack-pi#374](https://github.com/aaalexliu/pstack-pi/pull/374)). Another CI job, `runner`, runs `node --test runner/*.test.ts` on Node 24; `npm run check` does not run those tests. The `check` job also runs `scripts/check-python.sh`, which `npm run check` leaves out because it needs `uv`. All of these run on Ubuntu, where tests that need the macOS `lockf` or zsh skip, so one more job, `macos`, runs `test:fast` and the runner suite on macOS.
 
 GitHub sometimes has no Mac free, and cancels the `macos` job after 15 to 20 minutes with no step run. It happens less with Intel machines, so the job names one: 11 of 84 Intel jobs got no machine on 2026-12-23, against 6 of 15 short Apple-chip jobs on 2026-12-22. When it happens, `.github/workflows/rerun.yml` reruns the job within about a minute, up to GitHub's limit of 50 reruns. So when `macos` shows as cancelled, wait and read the checks again. A job that a person cancelled, or whose tests failed, does not rerun.
 
@@ -91,7 +91,7 @@ Two steps, for any change:
 
    `runner/runner.test.ts` and the five files split from it, `ticket`, `queue`, `reap`, `checkout` and `webhook`, are most of the runner suite, so pick the tests you need from one with `--test-name-pattern`.
 
-Then push to a pull request, a draft if it is not ready, and read its checks. CI runs every suite on it, so do not run a full suite on alex-m1: one fills the Mac for minutes and holds up other work. Elsewhere, `npm run check` runs what the CI job `check` runs in the checkout.
+Then push to a pull request, a draft if it is not ready, and read its checks. CI runs every suite on it, so do not run a full suite on alex-m1: one fills the Mac for minutes and holds up other work. Elsewhere, `npm run check` runs what the CI jobs `check` and `pi (checkout)` run.
 
 Packed-Pi timeouts caused by other local sessions loading the machine are not product bugs. Rerun the failing file alone before chasing a flake.
 
