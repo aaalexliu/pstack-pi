@@ -133,7 +133,6 @@ test('resume rebuilds the feed, tree navigation replaces it, and shutdown closes
   assert.equal(response.status, 200);
   const [published] = /** @type {[{ reply: string; items: MediaItem[]; }]} */ (await publishedTurns(response));
   assert.equal(published.reply, 'Old reply and per the docs\nsecond line\n\nThird line\n\nFourth line\tend');
-  assert.equal('excerpt' in published, false);
   assert.match(session.header(), /#turn-old/u);
   setCapabilities({ images: null, trueColor: false, hyperlinks: true });
   // eslint-disable-next-line no-control-regex

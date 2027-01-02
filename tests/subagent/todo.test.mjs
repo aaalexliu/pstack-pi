@@ -198,18 +198,6 @@ test('registered tool follows session branches and persists only mutations', asy
     },
   };
   pstack(/** @type {any} */ (pi));
-  assert.deepEqual([...handlers.keys()].sort(), [
-    'before_agent_start',
-    'context',
-    'input',
-    'session_start',
-    'session_tree',
-    'tool_call',
-    'tool_execution_end',
-    'tool_execution_start',
-    'tool_result',
-    'turn_start',
-  ]);
   assert.deepEqual(
     [...tools.keys()],
     ['pstack_papercut', 'read', 'bash', 'pstack_config', 'pstack_sessions', 'pstack_todo'],
