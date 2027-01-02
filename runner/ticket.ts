@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { copiesOff, copyCheckout, copyOff } from './checkout.ts';
 import { configFile, loadConfig, repoLabels, type Config } from './config.ts';
 import { linearClient } from './linear.ts';
+import { deleteClosedPictures } from './proof-media.ts';
 import type { Work } from './runner.ts';
 
 const USAGE = `usage: ticket show [KEY]
@@ -107,6 +108,15 @@ function repoLabel(config: Config, name: string) {
       `"${name}" names ${found.length ? 'more than one' : 'no'} repo in the runner config; the repo labels, each with its folder, are ${repoLabels(config)}`,
     );
   return found[0];
+}
+
+function picturesDeleted(cwd: string): string {
+  try {
+    const branches = deleteClosedPictures(cwd);
+    return branches.length ? ` Deleted the PR pictures of ${branches.join(', ')}.` : '';
+  } catch (error) {
+    return ` Could not delete the pictures of closed PRs: ${error instanceof Error ? error.message : String(error)}`;
+  }
 }
 
 async function withEditLock<T>(step: () => Promise<T>): Promise<T> {
@@ -438,7 +448,7 @@ export async function ticket(
       }
     }
     await linear.setState(id, 'Done', true);
-    return `Moved ${key} to Done.`;
+    return `Moved ${key} to Done.${picturesDeleted(o.cwd)}`;
   }
   if (command === 'cancel') {
     const [key, reason] = args.length === 2 ? [args[0]!, body(args[1]!)] : [work.key, body(args[0]!)];

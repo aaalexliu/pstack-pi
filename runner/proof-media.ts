@@ -53,10 +53,12 @@ const lastPictureCommit = (cwd: string) =>
 const createObject = (cwd: string, kind: 'blobs' | 'trees' | 'commits', input: object) =>
   ghApi<{ sha: string }>(cwd, [`repos/{owner}/{repo}/git/${kind}`], input).sha;
 
-function commitPictures(cwd: string, message: string, entries: TreeEntry[]): string {
+function commitPictures(cwd: string, message: string, entriesOn: (parent?: string) => TreeEntry[]): string {
   const { node_id: id } = pictureRepo(cwd);
   for (let tries = 1; ; tries += 1) {
     const parent = lastPictureCommit(cwd);
+    const entries = entriesOn(parent);
+    if (!entries.length && parent) return parent;
     const tree = createObject(cwd, 'trees', {
       ...(parent ? { base_tree: parent } : {}),
       tree: [PICTURES_README, ...entries],
@@ -88,9 +90,7 @@ function putPicturesOnGitHub(cwd: string, media: Media[]): Map<Media, string> {
     const sha = createObject(cwd, 'blobs', { content: picture.bytes.toString('base64'), encoding: 'base64' });
     return { picture, sha, path: `${branch}/${unique}-${picture.name.replace(/[^\w.-]/g, '_')}` };
   });
-  const commit = commitPictures(
-    cwd,
-    `Pictures for ${branch}`,
+  const commit = commitPictures(cwd, `Pictures for ${branch}`, () =>
     placed.map(({ sha, path }) => ({ path, mode: '100644', type: 'blob', sha })),
   );
   return new Map(
@@ -99,6 +99,27 @@ function putPicturesOnGitHub(cwd: string, media: Media[]): Map<Media, string> {
       `https://github.com/${repo.full_name}/blob/${commit}/${path.split('/').map(encodeURIComponent).join('/')}?raw=true`,
     ]),
   );
+}
+
+export function deleteClosedPictures(cwd: string): string[] {
+  const origin = execFileSync('git', ['remote', 'get-url', 'origin'], { cwd, encoding: 'utf8' });
+  if (!origin.includes('github.com') || !lastPictureCommit(cwd)) return [];
+  const closed = new Map<string, boolean>();
+  const isClosed = (branch: string) => {
+    const known = closed.get(branch);
+    if (known !== undefined) return known;
+    const list = ['pr', 'list', '--head', branch, '--state', 'all', '--json', 'state'];
+    const prs = JSON.parse(execFileSync('gh', list, { cwd, encoding: 'utf8' })) as { state: string }[];
+    const allClosed = prs.length > 0 && prs.every((pr) => pr.state !== 'OPEN');
+    closed.set(branch, allClosed);
+    return allClosed;
+  };
+  commitPictures(cwd, 'Delete the pictures of closed PRs', (parent) =>
+    ghApi<{ tree: TreeEntry[] }>(cwd, [`repos/{owner}/{repo}/git/trees/${parent}?recursive=1`])
+      .tree.filter(({ type, path: file }) => type === 'blob' && file.includes('/') && isClosed(path.dirname(file)))
+      .map(({ path, mode, type }) => ({ path, mode, type, sha: null })),
+  );
+  return [...closed].flatMap(([branch, allClosed]) => (allClosed ? [branch] : []));
 }
 
 type Upload = { uploadFile: { uploadUrl: string; assetUrl: string; headers: { key: string; value: string }[] } };
