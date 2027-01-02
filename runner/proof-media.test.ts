@@ -113,6 +113,20 @@ test("in a private repo, a picture also goes to GitHub in the folder of the PR's
   );
 });
 
+test('a later run keeps the pictures of an earlier one', async (t) => {
+  const github = fakeGitHub(t);
+  const o = { config, cwd: github.checkout };
+  const { dir } = media();
+  writeFileSync(path.join(dir, 'before.png'), 'the page before');
+
+  const first = await proofMedia(['ALE-1', path.join(dir, 'after.png')], { ...o, fetchFn: fakeLinear().fetchFn });
+  await proofMedia(['ALE-1', path.join(dir, 'before.png')], { ...o, fetchFn: fakeLinear().fetchFn });
+
+  const names = Object.keys(github.pictures());
+  assert.ok(names.includes(pictureLink(first).file));
+  assert.ok(names.some((name) => name.endsWith('before.png')));
+});
+
 test('two pictures with one name both show, and so do the pictures of a lead that writes at the same moment', async (t) => {
   const github = fakeGitHub(t, { rival: { 'job/ale-2-other/before.png': 'rival' } });
   const [one, two] = [media(), media()];

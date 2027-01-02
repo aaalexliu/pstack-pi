@@ -71,11 +71,14 @@ function answer() {
     const { tree, parents } = input<{ tree: string; parents: string[] }>();
     return { sha: addCommit(github.trees[tree] ?? refuse('Not Found (HTTP 404)'), parents) };
   }
+  if (target === 'repos/{owner}/{repo}')
+    return { node_id: 'repo-1', private: github.isPrivate, full_name: 'acme/widget' };
+  if (target === 'repos/{owner}/{repo}/git/matching-refs/proof/pictures')
+    return github.pictures ? [{ ref: 'refs/proof/pictures', object: { sha: github.pictures } }] : [];
   if (target !== 'graphql') refuse(`unexpected gh ${args.join(' ')}`);
   if (args.includes('--input'))
     return updateRef(input<{ variables: { update: Parameters<typeof updateRef>[0] } }>().variables.update);
-  const ref = github.pictures && { target: { oid: github.pictures } };
-  return { data: { repository: { id: 'repo-1', isPrivate: github.isPrivate, nameWithOwner: 'acme/widget', ref } } };
+  return { data: { repository: { ref: null } } };
 }
 
 console.log(JSON.stringify(answer()));

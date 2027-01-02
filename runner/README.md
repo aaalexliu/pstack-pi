@@ -212,7 +212,7 @@ In a private repo it also puts each picture on GitHub, and the PR body line show
 
 - **Where:** one ref per repo, `refs/proof/pictures`, which no clone fetches, with a folder named for the PR's branch: `proof-media` runs before the PR has a number.
 - **Link:** each names its commit, so it still opens when a later write changes or deletes the folder. The cost is that every picture stays in the ref's history.
-- **Two leads at once:** each write is a commit on top of the last, through GraphQL `updateRefs` with the commit it read. When another write came first, GitHub refuses it and `proof-media` builds it again. REST's update of a ref outside `refs/heads` took a commit that dropped the last one.
+- **Two leads at once:** each write is a commit on top of the last, through GraphQL `updateRefs` with the commit it read. When another write came first, GitHub refuses it and `proof-media` builds it again. REST's update of a ref outside `refs/heads` took a commit that dropped the last one. The read goes through REST, because GraphQL's `ref` answers null for such a ref.
 - **README.md in the ref:** GitHub's API cannot make an empty folder tree, so one file always stays.
 - **Public repos** (pstack-pi, bao-browser): nothing goes to GitHub, and the PR body line is a plain link that needs a Linear login. A screenshot pushed to a public repo cannot be taken back.
 - **Videos:** a plain link to Linear everywhere.

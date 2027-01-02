@@ -31,7 +31,7 @@ const PICTURES_README = {
 };
 type Media = { name: string; bytes: Buffer; contentType: string };
 type TreeEntry = { path: string; mode: string; type: string; sha: string | null };
-type PictureRepo = { id: string; isPrivate: boolean; nameWithOwner: string; ref: { target: { oid: string } } | null };
+type PictureRepo = { node_id: string; private: boolean; full_name: string };
 
 function ghApi<T>(cwd: string, args: string[], input?: object): T {
   const out = execFileSync('gh', ['api', ...args, ...(input ? ['--input', '-'] : [])], {
@@ -43,20 +43,20 @@ function ghApi<T>(cwd: string, args: string[], input?: object): T {
   return JSON.parse(out) as T;
 }
 
-const pictureRepo = (cwd: string) =>
-  ghApi<{ data: { repository: PictureRepo } }>(cwd, [
-    'graphql',
-    ...['-F', 'owner={owner}', '-F', 'name={repo}', '-F', `ref=${PICTURES}`, '-f'],
-    'query=query($owner: String!, $name: String!, $ref: String!) { repository(owner: $owner, name: $name) { id isPrivate nameWithOwner ref(qualifiedName: $ref) { target { oid } } } }',
-  ]).data.repository;
+const pictureRepo = (cwd: string) => ghApi<PictureRepo>(cwd, ['repos/{owner}/{repo}']);
+
+const lastPictureCommit = (cwd: string) =>
+  ghApi<{ ref: string; object: { sha: string } }[]>(cwd, [
+    PICTURES.replace('refs/', 'repos/{owner}/{repo}/git/matching-refs/'),
+  ]).find(({ ref }) => ref === PICTURES)?.object.sha;
 
 const createObject = (cwd: string, kind: 'blobs' | 'trees' | 'commits', input: object) =>
   ghApi<{ sha: string }>(cwd, [`repos/{owner}/{repo}/git/${kind}`], input).sha;
 
 function commitPictures(cwd: string, message: string, entries: TreeEntry[]): string {
+  const { node_id: id } = pictureRepo(cwd);
   for (let tries = 1; ; tries += 1) {
-    const { id, ref } = pictureRepo(cwd);
-    const parent = ref?.target.oid;
+    const parent = lastPictureCommit(cwd);
     const tree = createObject(cwd, 'trees', {
       ...(parent ? { base_tree: parent } : {}),
       tree: [PICTURES_README, ...entries],
@@ -79,8 +79,8 @@ function commitPictures(cwd: string, message: string, entries: TreeEntry[]): str
 function putPicturesOnGitHub(cwd: string, media: Media[]): Map<Media, string> {
   const pictures = media.filter((m) => m.contentType.startsWith('image/'));
   if (!pictures.length) return new Map();
-  const { isPrivate, nameWithOwner } = pictureRepo(cwd);
-  if (!isPrivate) return new Map();
+  const repo = pictureRepo(cwd);
+  if (!repo.private) return new Map();
   const branch = execFileSync('git', ['branch', '--show-current'], { cwd, encoding: 'utf8' }).trim();
   if (!branch) throw new Error(`${cwd} has no branch checked out; run this where the PR's branch is checked out`);
   const placed = pictures.map((picture) => {
@@ -96,7 +96,7 @@ function putPicturesOnGitHub(cwd: string, media: Media[]): Map<Media, string> {
   return new Map(
     placed.map(({ picture, path }) => [
       picture,
-      `https://github.com/${nameWithOwner}/blob/${commit}/${path.split('/').map(encodeURIComponent).join('/')}?raw=true`,
+      `https://github.com/${repo.full_name}/blob/${commit}/${path.split('/').map(encodeURIComponent).join('/')}?raw=true`,
     ]),
   );
 }
