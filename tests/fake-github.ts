@@ -5,18 +5,35 @@ import path from 'node:path';
 import type { TestContext } from 'node:test';
 import type { GitHub } from './fake-gh.ts';
 
-export function fakeGitHub(t: TestContext, o: { isPrivate?: boolean; rival?: Record<string, string> } = {}) {
+export const SEEDED_COMMIT = 'a'.repeat(40);
+
+export function fakeGitHub(
+  t: TestContext,
+  o: {
+    isPrivate?: boolean;
+    pictures?: Record<string, string>;
+    rival?: Record<string, string>;
+    prs?: GitHub['prs'];
+  } = {},
+) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'fake-github-'));
   const [stateFile, bin, checkout] = [path.join(dir, 'state.json'), path.join(dir, 'bin'), path.join(dir, 'checkout')];
   mkdirSync(bin);
   execFileSync('git', ['init', '-q', '-b', 'job/ale-1-fix', checkout]);
+  const seeded = Object.entries(o.pictures ?? {});
   const start: GitHub = {
     isPrivate: o.isPrivate ?? true,
     rival: o.rival ?? null,
-    pictures: null,
-    blobs: {},
+    prs: o.prs ?? {},
+    pictures: seeded.length ? SEEDED_COMMIT : null,
+    blobs: Object.fromEntries(seeded.map(([, text]) => [`blob of ${text}`, Buffer.from(text).toString('base64')])),
     trees: {},
-    commits: {},
+    commits: {
+      [SEEDED_COMMIT]: {
+        files: Object.fromEntries(seeded.map(([name, text]) => [name, `blob of ${text}`])),
+        parents: [],
+      },
+    },
   };
   writeFileSync(stateFile, JSON.stringify(start));
   const fake = path.join(import.meta.dirname, 'fake-gh.ts');
@@ -35,6 +52,7 @@ export function fakeGitHub(t: TestContext, o: { isPrivate?: boolean; rival?: Rec
   };
   return {
     checkout,
+    breakDown: () => writeFileSync(stateFile, ''),
     filesAt,
     pictures: () => filesAt(state().pictures ?? ''),
     untouched: () => state().pictures === null && !Object.keys(state().blobs).length,

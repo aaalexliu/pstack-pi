@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
+import { fakeGitHub, SEEDED_COMMIT } from '../tests/fake-github.ts';
 import { until } from '../tests/until.mjs';
 import { ALEX, type FakeIssue, git, issue, later, RUNNER, setup } from '../tests/fake-runner.ts';
 
@@ -330,6 +331,57 @@ test('ticket done refuses, naming the comment, while a comment leaves Alex a cho
     'Moved ALE-51 to Done.',
     'his own words leave no choice for him',
   );
+});
+
+test('ticket done deletes the picture folders of branches whose PRs are all closed, keeps the rest, and leaves every link to a deleted picture working', async (c) => {
+  const t = setup([issue(1)]);
+  await t.run('--once');
+  git(t.dirOf(1), 'remote', 'set-url', 'origin', 'git@github.com:acme/widget.git');
+  const github = fakeGitHub(c, {
+    pictures: {
+      'README.md': 'about',
+      'job/merged/after.png': 'merged',
+      'job/closed/after.png': 'closed',
+      'job/reopened/after.png': 'reopened',
+      'job/no-pr-yet/after.png': 'no PR yet',
+    },
+    prs: {
+      'job/merged': ['MERGED'],
+      'job/closed': ['CLOSED'],
+      'job/reopened': ['OPEN', 'CLOSED'],
+      'job/new': ['OPEN'],
+    },
+    rival: { 'job/new/after.png': 'written at the same moment' },
+  });
+  assert.equal(
+    await t.ticket(t.dirOf(1), 'done'),
+    'Moved ALE-1 to Done. Deleted the PR pictures of job/merged, job/closed.',
+  );
+  assert.deepEqual(Object.keys(github.pictures()).sort(), [
+    'README.md',
+    'job/new/after.png',
+    'job/no-pr-yet/after.png',
+    'job/reopened/after.png',
+  ]);
+  assert.equal(
+    github.filesAt(SEEDED_COMMIT)['job/merged/after.png'],
+    Buffer.from('merged').toString('base64'),
+    'the commit a merged PR links still holds its picture',
+  );
+  assert.equal(await t.ticket(t.dirOf(1), 'done'), 'Moved ALE-1 to Done.', 'nothing left to delete');
+});
+
+test('ticket done closes the ticket and says so when GitHub cannot delete the pictures', async (c) => {
+  const job = issue(1);
+  const t = setup([job]);
+  await t.run('--once');
+  git(t.dirOf(1), 'remote', 'set-url', 'origin', 'git@github.com:acme/widget.git');
+  fakeGitHub(c).breakDown();
+  assert.match(
+    await t.ticket(t.dirOf(1), 'done'),
+    /^Moved ALE-1 to Done\. Could not delete the pictures of closed PRs: /,
+  );
+  assert.equal(job.state, 'Done');
 });
 
 test("ticket in-review moves the lead's own ticket to In Review and keeps its assignee", async () => {

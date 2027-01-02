@@ -7,6 +7,7 @@ export type GitHub = {
   isPrivate: boolean;
   pictures: string | null;
   rival: Files | null;
+  prs: Record<string, ('OPEN' | 'CLOSED' | 'MERGED')[]>;
   blobs: Files;
   trees: Record<string, Files>;
   commits: Record<string, { files: Files; parents: string[] }>;
@@ -32,7 +33,8 @@ function addBlob(content: string) {
 function addTree({ base_tree: base, tree }: { base_tree?: string; tree: Entry[] }) {
   const files = { ...(base ? (github.commits[base]?.files ?? refuse('Not Found (HTTP 404)')) : {}) };
   for (const { path, sha, content = '' } of tree) {
-    if (sha === null) delete files[path];
+    if (sha === null && !files[path]) refuse('Not Found (HTTP 404)');
+    else if (sha === null) delete files[path];
     else files[path] = sha ?? addBlob(base64(content));
   }
   if (!Object.keys(files).length) refuse('Not Found (HTTP 404)');
@@ -62,8 +64,15 @@ function updateRef({ name, beforeOid, afterOid }: { name: string; beforeOid: str
   return { data: { updateRefs: null } };
 }
 
+function filesOf(commit: string) {
+  const files = github.commits[commit]?.files ?? refuse('Not Found (HTTP 404)');
+  return { tree: Object.entries(files).map(([path, sha]) => ({ path, mode: '100644', type: 'blob', sha })) };
+}
+
 function answer() {
   const [command, target = ''] = args;
+  const head = args.join(' ').match(/^pr list --head (\S+) --state all --json state$/)?.[1];
+  if (head) return (github.prs[head] ?? []).map((state) => ({ state }));
   if (command !== 'api') refuse(`unexpected gh ${args.join(' ')}`);
   if (target === 'repos/{owner}/{repo}/git/blobs') return { sha: addBlob(input<{ content: string }>().content) };
   if (target === 'repos/{owner}/{repo}/git/trees') return { sha: addTree(input()) };
@@ -75,6 +84,8 @@ function answer() {
     return { node_id: 'repo-1', private: github.isPrivate, full_name: 'acme/widget' };
   if (target === 'repos/{owner}/{repo}/git/matching-refs/proof/pictures')
     return github.pictures ? [{ ref: 'refs/proof/pictures', object: { sha: github.pictures } }] : [];
+  const commit = target.match(/^repos\/\{owner\}\/\{repo\}\/git\/trees\/([0-9a-f]{40})\?recursive=1$/)?.[1];
+  if (commit) return filesOf(commit);
   if (target !== 'graphql') refuse(`unexpected gh ${args.join(' ')}`);
   if (args.includes('--input'))
     return updateRef(input<{ variables: { update: Parameters<typeof updateRef>[0] } }>().variables.update);
