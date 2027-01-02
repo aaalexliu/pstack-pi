@@ -22,7 +22,10 @@ const CONTENT_TYPE_BY_EXTENSION: Record<string, string> = {
 
 type Upload = { uploadFile: { uploadUrl: string; assetUrl: string; headers: { key: string; value: string }[] } };
 
-export async function proofMedia(argv: string[], o: { config?: Config; fetchFn?: typeof fetch } = {}): Promise<string> {
+export async function proofMedia(
+  argv: string[],
+  o: { config?: Config; fetchFn?: typeof fetch; cwd?: string } = {},
+): Promise<string> {
   const [key, ...files] = argv;
   if (!key || !/^[A-Za-z0-9-]+$/.test(key) || !files.length) throw new Usage(USAGE);
   const media = files.map((file) => ({ name: path.basename(file), bytes: readFileSync(file) }));

@@ -451,6 +451,35 @@ test("ticket pr opens the PR with an Ignore line for each key the branch, title 
   assert.ok(!existsSync(path.join(t.root, 'gh.log')), 'nothing reached GitHub');
 });
 
+test('ticket pr refuses a body that shows a Linear upload as an image, which GitHub cannot load, and takes a GitHub picture, a Linear link and quoted Markdown', async (c) => {
+  const t = setup([issue(1)]);
+  await t.run('--once');
+  const github = fakeGh(c, t);
+  const pr = path.join(t.root, 'pr.md');
+  const open = (shown: string) => {
+    writeFileSync(pr, `${shown}\n\nPart of ALE-1\n`);
+    return t.ticket(t.dirOf(1), 'pr', 'Runner: add the command', pr);
+  };
+  await open(
+    [
+      '![after](https://github.com/o/r/blob/c/after.png?raw=true) [demo.mp4](https://uploads.linear.app/org/2)',
+      'Leads wrote `![after](https://uploads.linear.app/org/1)`.',
+      '```',
+      '![after](https://uploads.linear.app/org/1)',
+      '```',
+    ].join('\n'),
+  );
+  assert.ok(github.calls().some((call) => call.startsWith('pr create')));
+
+  github.forget();
+  for (const picture of [
+    '| ![after](https://uploads.linear.app/org/1) |',
+    '<img width="400" src="https://uploads.linear.app/org/1">',
+  ])
+    await assert.rejects(open(picture), /the body shows an uploads\.linear\.app image/);
+  assert.ok(!existsSync(path.join(t.root, 'gh.log')), 'nothing reached GitHub');
+});
+
 test('ticket pr edits nothing when the new body drops an issue the open PR names, and says which branch, PR and key; --drop edits it anyway', async (c) => {
   const t = setup([issue(1)]);
   await t.run('--once');
