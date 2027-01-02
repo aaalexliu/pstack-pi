@@ -126,7 +126,7 @@
   },
   "runner/proof-media.ts": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "runner/reap.ts": {

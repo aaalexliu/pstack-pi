@@ -37,6 +37,8 @@ const LINEAR_PRIORITY: Record<string, number> = { urgent: 1, high: 2, medium: 3,
 const LEAVES_A_CHOICE = /your call|up to you|say if you want|say the word|option, not built/i;
 const choiceOffered = (body: string) => LEAVES_A_CHOICE.exec(body.replace(/"[^"\n]*"|“[^”\n]*”|`[^`\n]*`/g, ''))?.[0];
 
+const withoutCode = (body: string) => body.replace(/^```[\s\S]*?^```|`[^`\n]*`/gm, '');
+
 const issueLines = (body: string) =>
   [...body.matchAll(/^(Fixes|Part of):? +\[?([A-Z][A-Z0-9]*-\d+)(?!\d)/gim)].map((m) => ({
     key: m[2]!.toUpperCase(),
@@ -495,6 +497,10 @@ export async function ticket(
     const tiedLinks = await Promise.all(
       [...kindByKey].map(async ([k, kind]) => ({ key: k, kind, id: await tiedTicketId(k) })),
     );
+    if (/!\[[^\]]*\]\(\s*<?https:\/\/uploads\.linear\.app|<img[^>]*uploads\.linear\.app/i.test(withoutCode(text)))
+      throw new Error(
+        'the body shows an uploads.linear.app image, which GitHub cannot load, so pr edited nothing; use the line proof-media prints for the PR body',
+      );
     const branch = execFileSync('git', ['branch', '--show-current'], { cwd: o.cwd, encoding: 'utf8' }).trim();
     if (!branch) throw new Error(`${o.cwd} has no branch checked out; check out the PR's branch and push it first`);
     const namedKeys = [branch, title, text].flatMap((s) =>
